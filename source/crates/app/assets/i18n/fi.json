@@ -4595,5 +4595,8 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Palomuurissa ei ole Cloudflare-sääntöjä: kuka tahansa pääsee portteihin 80 ja 443. Verkkoyhteys → Cloudflaren takana asettaa Cloudflare-säännöt.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "merkkien kuvat (<code>.gif); emulaattori lisää tänne myös hotellin omat merkit",
   "Timezone (config.ini db.params)": "Aikavyöhyke (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää.",
+  "Remember for this server": "Muista tälle palvelimelle",
+  "Saved in {path}": "Tallennettu: {path}",
+  "Could not save the MariaDB login: {message}": "MariaDB-kirjautumista ei voitu tallentaa: {message}"
 }

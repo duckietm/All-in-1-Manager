@@ -4595,5 +4595,8 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "El firewall no tiene reglas de Cloudflare: cualquiera llega a 80 y 443. Acceso web → detrás de Cloudflare configura las reglas de Cloudflare.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "las imágenes de las placas (<code>.gif); el emulador también añade aquí las placas propias del hotel",
   "Timezone (config.ini db.params)": "Zona horaria (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un sonido se indica con su nombre de clase, que el cliente busca en los recursos del hotel, o con una dirección propia: basta con uno de los dos."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un sonido se indica con su nombre de clase, que el cliente busca en los recursos del hotel, o con una dirección propia: basta con uno de los dos.",
+  "Remember for this server": "Recordar para este servidor",
+  "Saved in {path}": "Guardado en {path}",
+  "Could not save the MariaDB login: {message}": "No se pudo guardar el inicio de sesión de MariaDB: {message}"
 }

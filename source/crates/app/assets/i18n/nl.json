@@ -4595,5 +4595,8 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "De firewall heeft geen Cloudflare-regels: iedereen kan 80 en 443 bereiken. Webtoegang → achter Cloudflare zet de Cloudflare-regels op.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "de badge-afbeeldingen (<code>.gif); de emulator zet de eigen badges van het hotel hier ook neer",
   "Timezone (config.ini db.params)": "Tijdzone (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Een geluid wordt aangeduid met zijn klassenaam, die de client in de assets van het hotel opzoekt, of met een eigen adres: een van beide is genoeg."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Een geluid wordt aangeduid met zijn klassenaam, die de client in de assets van het hotel opzoekt, of met een eigen adres: een van beide is genoeg.",
+  "Remember for this server": "Onthouden voor deze server",
+  "Saved in {path}": "Opgeslagen in {path}",
+  "Could not save the MariaDB login: {message}": "De MariaDB-login kon niet worden opgeslagen: {message}"
 }

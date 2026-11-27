@@ -4598,5 +4598,8 @@
   "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Bir ses, istemcinin otelin varlıklarında aradığı sınıf adıyla ya da kendi adresiyle belirtilir: ikisinden biri yeter.",
   "Client settings": "İstemci ayarları",
   "Every setting is under the name this Octane reads.": "Her ayar, bu Octane'in okuduğu adın altında.",
-  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} ayar, daha yeni bir Octane'in değiştirdiği bir adın altında. Bunları taşımak için Octane adımını (ya da Octane'i Güncelle) çalıştır, listeyi görmek için istemcide yarn config:sync çalıştır."
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} ayar, daha yeni bir Octane'in değiştirdiği bir adın altında. Bunları taşımak için Octane adımını (ya da Octane'i Güncelle) çalıştır, listeyi görmek için istemcide yarn config:sync çalıştır.",
+  "Remember for this server": "Bu sunucu için hatırla",
+  "Saved in {path}": "{path} dosyasına kaydedildi",
+  "Could not save the MariaDB login: {message}": "MariaDB girişi kaydedilemedi: {message}"
 }

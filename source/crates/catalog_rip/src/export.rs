@@ -428,6 +428,11 @@ pub struct ItemsBase {
     pub badges: HashMap<String, u32>,
     /// (type, item_name in lower case) -> lowest id: for class names from a furnidata.
     pub by_name: HashMap<(String, String), u32>,
+    /// (type, item_name in lower case) -> every (id, sprite_id) with that name, in the order added: the merge
+    /// chooses among rows that share a name instead of taking the lowest id.
+    pub name_rows: HashMap<(String, String), Vec<(u32, i32)>>,
+    /// id -> (sprite_id, item_name).
+    pub rows: HashMap<u32, (i32, String)>,
 }
 
 impl ItemsBase {
@@ -448,12 +453,11 @@ impl ItemsBase {
             keep_lowest(self.by_effect.entry(effect_id).or_insert(id));
         }
         if !item_name.is_empty() {
-            keep_lowest(
-                self.by_name
-                    .entry((item_type.clone(), item_name.trim().to_lowercase()))
-                    .or_insert(id),
-            );
+            let key = (item_type.clone(), item_name.trim().to_lowercase());
+            self.name_rows.entry(key.clone()).or_default().push((id, sprite_id));
+            keep_lowest(self.by_name.entry(key).or_insert(id));
         }
+        self.rows.insert(id, (sprite_id, item_name.trim().to_string()));
         keep_lowest(self.by_sprite.entry((item_type, sprite_id)).or_insert(id));
     }
 

@@ -38,7 +38,7 @@ use crate::export::{
     numbered_pages, ItemsBase, NumberedPage, RippedCatalog,
 };
 use crate::furnidata::Furnidata;
-use crate::packets::{IndexNode, Offer};
+use crate::packets::{IndexNode, Offer, Product};
 
 /// How catalog_manager.sql changes the hotel's catalogue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +252,58 @@ pub struct ManagerExport<'a> {
     pub furnidata: Option<&'a Furnidata>,
     pub mode: ManagerMode,
     pub existing: Option<&'a ExistingCatalogue>,
+    /// `Merge` only: the hotel's furnidata and bundles each offer is checked against ([`MergeTarget`]). None: not
+    /// checked (the class name or, without one, the sprite id picks the lowest items_base id, as the other modes do).
+    pub target: Option<&'a MergeTarget>,
+}
+
+/// What a merge checks an offer's furni against before adding it, so nothing lands in the catalogue that the hotel's
+/// client would show as another furni or not at all.
+#[derive(Debug, Clone, Default)]
+pub struct MergeTarget {
+    /// The hotel's own FurnitureData (None: it could not be read). With it, a furni whose item_name items_base has more
+    /// than once is the row whose sprite_id it lists with that class name, and a furni whose sprite_id it does not
+    /// list (as that class name) is left out; without it, only furni whose item_name items_base has more than once are
+    /// left out.
+    pub furnidata: Option<Furnidata>,
+    /// The bundle names (file names without .nitro / .hab, as on the server) in the hotel's furniture folder (None:
+    /// it could not be listed, so nothing is left out for it).
+    pub bundles: Option<HashSet<String>>,
+    /// Match a floor or wall product the source furnidata does not name by its sprite id (right only when both hotels
+    /// number their furni alike): off, such an offer is left out.
+    pub sprite_fallback: bool,
+}
+
+/// Why the merge leaves an offer out although items_base has its furni.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Exclusion {
+    /// The source furnidata does not name the product's class id (and matching by sprite id is off).
+    NoClassName,
+    /// items_base has the item_name more than once and the hotel's furnidata does not tell which row is right.
+    DuplicateName,
+    /// The hotel's furnidata does not list the row's sprite_id as that furni: invisible or another furni in the client.
+    NotInFurnidata,
+    /// No .nitro or .hab bundle of the furni in the hotel's furniture folder: invisible in the client.
+    NoBundle,
+}
+
+impl Exclusion {
+    pub const ALL: [Exclusion; 4] = [Exclusion::NoClassName, Exclusion::DuplicateName, Exclusion::NotInFurnidata, Exclusion::NoBundle];
+
+    /// The key of its `-- excluded <key>:` lines.
+    pub fn key(self) -> &'static str {
+        match self {
+            Exclusion::NoClassName => "no-class-name",
+            Exclusion::DuplicateName => "duplicate-name",
+            Exclusion::NotInFurnidata => "not-in-furnidata",
+            Exclusion::NoBundle => "no-bundle",
+        }
+    }
+
+    /// The prefix of its notes (`excluded <key>: `).
+    pub fn prefix(self) -> String {
+        format!("excluded {}: ", self.key())
+    }
 }
 
 /// What `catalog_manager.sql` holds.
@@ -621,24 +673,23 @@ enum OfferIds {
     Unresolved(String),
 }
 
+/// A product for notes: `s:12 (chair_norja)`, `b:ACH1`.
+fn product_text(p: &Product, furnidata: Option<&Furnidata>) -> String {
+    let name = furnidata.and_then(|f| f.classname(p));
+    match (p.class_id, name) {
+        (Some(c), Some(name)) => format!("{}:{c} ({name})", p.product_type),
+        (Some(c), None) => format!("{}:{c}", p.product_type),
+        (None, _) => format!("{}:{}", p.product_type, p.extra_param),
+    }
+}
+
 fn resolve_offer(offer: &Offer, export: &ManagerExport) -> OfferIds {
     if offer.products.is_empty() {
         return OfferIds::NoProducts;
     }
     let ids = item_ids_sql_with(offer, export.items, export.furnidata);
     if ids.unresolved > 0 {
-        let products: Vec<String> = offer
-            .products
-            .iter()
-            .map(|p| {
-                let name = export.furnidata.and_then(|f| f.classname(p));
-                match (p.class_id, name) {
-                    (Some(c), Some(name)) => format!("{}:{c} ({name})", p.product_type),
-                    (Some(c), None) => format!("{}:{c}", p.product_type),
-                    (None, _) => format!("{}:{}", p.product_type, p.extra_param),
-                }
-            })
-            .collect();
+        let products: Vec<String> = offer.products.iter().map(|p| product_text(p, export.furnidata)).collect();
         return OfferIds::Unresolved(products.join(", "));
     }
     // All literal: item_ids_sql wrote a MariaDB string; take its text back out.
@@ -648,6 +699,103 @@ fn resolve_offer(offer: &Offer, export: &ManagerExport) -> OfferIds {
             .trim_end_matches('\'')
             .to_string(),
     )
+}
+
+/// [`resolve_offer`] for a merge with its [`MergeTarget`] checks: Err with why and what when the offer is left out.
+fn resolve_checked(offer: &Offer, export: &ManagerExport, target: &MergeTarget) -> Result<OfferIds, (Exclusion, String)> {
+    if offer.products.is_empty() {
+        return Ok(OfferIds::NoProducts);
+    }
+    let single = offer.products.len() == 1;
+    let mut parts = Vec::new();
+    let mut unresolved = false;
+    for product in &offer.products {
+        match checked_item(product, export, target)? {
+            Some(id) if single => parts.push(id.to_string()),
+            Some(id) => parts.push(format!("{id}:{}", product.count.max(1))),
+            None => unresolved = true,
+        }
+    }
+    if unresolved {
+        let products: Vec<String> = offer.products.iter().map(|p| product_text(p, export.furnidata)).collect();
+        return Ok(OfferIds::Unresolved(products.join(", ")));
+    }
+    Ok(OfferIds::Literal(parts.join(";")))
+}
+
+/// The class name a furnidata gives a sprite id of this product type (`s` floor, `i` wall).
+fn furnidata_name<'f>(furnidata: &'f Furnidata, kind: &str, sprite_id: i32) -> Option<&'f str> {
+    match kind {
+        "s" => furnidata.floor.get(&sprite_id),
+        _ => furnidata.wall.get(&sprite_id),
+    }
+    .map(String::as_str)
+}
+
+/// One product's items_base id with the [`MergeTarget`] checks (None: items_base does not have it).
+fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget) -> Result<Option<u32>, (Exclusion, String)> {
+    let Some(items) = export.items else { return Ok(None) };
+    let kind = product.product_type.as_str();
+    if kind != "s" && kind != "i" {
+        // Badges and effects: no furnidata entry nor bundle to check.
+        return Ok(items.lookup(product));
+    }
+    let id = match export.furnidata.and_then(|f| f.classname(product)) {
+        Some(name) => match items.name_rows.get(&(kind.to_string(), name.to_lowercase())).map(Vec::as_slice) {
+            None | Some([]) => return Ok(None),
+            Some([(id, _)]) => *id,
+            Some(rows) => choose_duplicate(name, kind, rows, target.furnidata.as_ref())?,
+        },
+        None if target.sprite_fallback => match items.lookup(product) {
+            Some(id) => id,
+            None => return Ok(None),
+        },
+        None => {
+            return Err((
+                Exclusion::NoClassName,
+                format!("{} is not in the source furnidata (matching by sprite id is off)", product_text(product, None)),
+            ))
+        }
+    };
+    let (sprite_id, name) = items.rows.get(&id).cloned().unwrap_or_default();
+    let mut class = name.clone();
+    if let Some(furnidata) = &target.furnidata {
+        match furnidata_name(furnidata, kind, sprite_id) {
+            None => return Err((Exclusion::NotInFurnidata, format!("items_base #{id} '{name}': your FurnitureData has no id {sprite_id}"))),
+            Some(listed) if !listed.eq_ignore_ascii_case(&name) => {
+                return Err((Exclusion::NotInFurnidata, format!("items_base #{id} '{name}': your FurnitureData's id {sprite_id} is '{listed}'")))
+            }
+            Some(listed) => class = listed.to_string(),
+        }
+    }
+    if let Some(bundles) = &target.bundles {
+        let bundle = class.split('*').next().unwrap_or("").trim();
+        if !bundles.contains(bundle) {
+            return Err((Exclusion::NoBundle, format!("items_base #{id} '{name}': no {bundle}.nitro or {bundle}.hab in your furniture folder")));
+        }
+    }
+    Ok(Some(id))
+}
+
+/// The row among items_base rows that share an item_name (`rows`: id, sprite_id) whose sprite_id the hotel's furnidata
+/// lists with that class name; Err when it is none or more than one, or the furnidata could not be read.
+fn choose_duplicate(name: &str, kind: &str, rows: &[(u32, i32)], furnidata: Option<&Furnidata>) -> Result<u32, (Exclusion, String)> {
+    let ids: Vec<String> = rows.iter().map(|(id, sprite)| format!("#{id} (sprite {sprite})")).collect();
+    let listed = || format!("items_base has '{name}' {} times: {}", rows.len(), ids.join(", "));
+    let Some(furnidata) = furnidata else {
+        return Err((Exclusion::DuplicateName, format!("{}; your FurnitureData could not be read to tell which one is right", listed())));
+    };
+    let mut hits: Vec<u32> = rows
+        .iter()
+        .filter(|(_, sprite)| furnidata_name(furnidata, kind, *sprite).is_some_and(|c| c.eq_ignore_ascii_case(name)))
+        .map(|(id, _)| *id)
+        .collect();
+    hits.dedup();
+    match hits.as_slice() {
+        [one] => Ok(*one),
+        [] => Err((Exclusion::DuplicateName, format!("{}; your FurnitureData lists none of their sprites as '{name}'", listed()))),
+        _ => Err((Exclusion::DuplicateName, format!("{}; your FurnitureData lists several of their sprites as '{name}'", listed()))),
+    }
 }
 
 /// An offer's columns (all but id and catalog_type).
@@ -709,6 +857,8 @@ pub struct MergeSummary {
     pub ambiguous: Vec<String>,
     /// The items_base ids of the offers added (not of the skipped ones).
     pub added_items: BTreeSet<i64>,
+    /// Offers left out by the [`MergeTarget`] checks, by reason.
+    pub excluded: BTreeMap<Exclusion, usize>,
 }
 
 const ROOT: i64 = -1;
@@ -1035,7 +1185,19 @@ impl<'a, 'e> Merger<'a, 'e> {
         };
         let (mut added, mut skipped) = (0, 0);
         for offer in &page.offers {
-            let literal = match resolve_offer(offer, self.export) {
+            let resolved = match self.export.target {
+                Some(target) => resolve_checked(offer, self.export, target),
+                None => Ok(resolve_offer(offer, self.export)),
+            };
+            let resolved = match resolved {
+                Ok(resolved) => resolved,
+                Err((why, detail)) => {
+                    *self.summary.excluded.entry(why).or_default() += 1;
+                    self.skipped.push(format!("{}{} offer {} '{}' on page {}: {detail}", why.prefix(), self.kind, offer.offer_id, offer.localization_id, row.id));
+                    continue;
+                }
+            };
+            let literal = match resolved {
                 OfferIds::Literal(literal) => literal,
                 OfferIds::NoProducts => {
                     stats.offers_without_products += 1;
@@ -1138,6 +1300,9 @@ fn merge_rows(
         summary.offers_skipped += s.offers_skipped;
         summary.ambiguous.extend(s.ambiguous);
         summary.added_items.extend(s.added_items);
+        for (why, count) in s.excluded {
+            *summary.excluded.entry(why).or_default() += count;
+        }
     }
     stats.merge = Some(summary);
     pages.extend(offers);
@@ -1556,6 +1721,7 @@ mod merge_tests {
                 furnidata: None,
                 mode: ManagerMode::Merge,
                 existing: Some(&hotel.existing),
+                target: None,
             },
         )
     }
@@ -2061,5 +2227,111 @@ mod merge_tests {
         }
         let (_, iced) = page_of(&created, "Iced");
         assert_ne!(iced["pageLayout"], "default_3x3", "a new page keeps the rip's layout");
+    }
+
+    // ------------------------------------------------------------ merge guards
+
+    /// A furnidata JSON with these floor furni (id, classname).
+    fn furnidata(floor: &[(i32, &str)]) -> Furnidata {
+        let list: Vec<Value> = floor.iter().map(|(id, name)| json!({"id": id, "classname": name})).collect();
+        Furnidata::parse(&json!({"roomitemtypes": {"furnitype": list}, "wallitemtypes": {"furnitype": []}}).to_string()).unwrap()
+    }
+
+    /// The rip sells classes 1 and 2 on "Shop"; the source furnidata calls them bc_block_1 and chair.
+    fn guarded_rip() -> RippedCatalog {
+        rip(vec![mode("NORMAL", vec![node(10, "Shop", vec![])], vec![(10, vec![rip_offer(500, &[1]), rip_offer(501, &[2])])])])
+    }
+
+    fn merge_guarded(items: &ItemsBase, target: &MergeTarget) -> ManagerSql {
+        let hotel = hotel(&[(1, -1, "Shop", "NORMAL")], &[]);
+        let source = furnidata(&[(1, "bc_block_1"), (2, "chair")]);
+        manager_sql_with(
+            &guarded_rip(),
+            &ManagerExport { items: Some(items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target) },
+        )
+    }
+
+    /// items_base with bc_block_1 twice (ids 10 and 11, sprites 900 and 901) and chair once (id 20, sprite 950).
+    fn duplicated_items() -> ItemsBase {
+        let mut items = ItemsBase::default();
+        items.add(10, 900, "s", "bc_block_1", 0);
+        items.add(11, 901, "s", "bc_block_1", 0);
+        items.add(20, 950, "s", "chair", 0);
+        items
+    }
+
+    fn added_ids(file: &ManagerSql) -> Vec<String> {
+        let hotel = hotel(&[(1, -1, "Shop", "NORMAL")], &[]);
+        offers_on(&created(&hotel, &file.text), false, 1)
+    }
+
+    #[test]
+    fn duplicate_names_take_the_row_your_furnidata_shows() {
+        let target = MergeTarget { furnidata: Some(furnidata(&[(901, "bc_block_1"), (950, "chair")])), ..MergeTarget::default() };
+        let file = merge_guarded(&duplicated_items(), &target);
+        // Not the lowest id (10, whose sprite 900 your client does not know): 11.
+        assert_eq!(added_ids(&file), vec!["11", "20"], "{}", file.text);
+        assert!(summary(&file).excluded.is_empty());
+    }
+
+    #[test]
+    fn duplicate_names_your_furnidata_cannot_tell_apart_are_left_out() {
+        // Both sprites are bc_block_1 in your furnidata: ambiguous.
+        let both = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1"), (901, "bc_block_1"), (950, "chair")])), ..MergeTarget::default() };
+        let file = merge_guarded(&duplicated_items(), &both);
+        assert_eq!(added_ids(&file), vec!["20"]);
+        assert_eq!(summary(&file).excluded.get(&Exclusion::DuplicateName), Some(&1));
+        assert!(file.text.contains("-- excluded duplicate-name: NORMAL offer 500 'offer_500' on page 10:"), "{}", file.text);
+        // Neither sprite is there as bc_block_1: left out too.
+        let neither = MergeTarget { furnidata: Some(furnidata(&[(900, "other"), (950, "chair")])), ..MergeTarget::default() };
+        assert_eq!(summary(&merge_guarded(&duplicated_items(), &neither)).excluded.get(&Exclusion::DuplicateName), Some(&1));
+        // Your furnidata could not be read: only the duplicate-name offer is left out.
+        let unread = merge_guarded(&duplicated_items(), &MergeTarget::default());
+        assert_eq!(added_ids(&unread), vec!["20"]);
+        assert_eq!(summary(&unread).excluded.values().sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn furni_your_client_cannot_show_are_left_out() {
+        let mut items = ItemsBase::default();
+        items.add(10, 900, "s", "bc_block_1", 0);
+        items.add(20, 950, "s", "chair", 0);
+        // chair's sprite 950 is not in your furnidata.
+        let target = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1")])), ..MergeTarget::default() };
+        let file = merge_guarded(&items, &target);
+        assert_eq!(added_ids(&file), vec!["10"]);
+        assert_eq!(summary(&file).excluded.get(&Exclusion::NotInFurnidata), Some(&1));
+        // Your furnidata has id 950 as another furni: the client would show that one.
+        let other = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1"), (950, "sofa")])), ..MergeTarget::default() };
+        assert_eq!(summary(&merge_guarded(&items, &other)).excluded.get(&Exclusion::NotInFurnidata), Some(&1));
+        // No bundle on the server for chair.
+        let bundles = MergeTarget { bundles: Some(["bc_block_1".to_string()].into_iter().collect()), ..MergeTarget::default() };
+        let file = merge_guarded(&items, &bundles);
+        assert_eq!(added_ids(&file), vec!["10"]);
+        assert_eq!(summary(&file).excluded.get(&Exclusion::NoBundle), Some(&1));
+        assert!(file.text.contains("-- excluded no-bundle: NORMAL offer 501"), "{}", file.text);
+        // The bundle list could not be read: nothing is left out on that basis.
+        assert_eq!(added_ids(&merge_guarded(&items, &MergeTarget::default())), vec!["10", "20"]);
+    }
+
+    #[test]
+    fn class_ids_the_source_furnidata_lacks_need_the_sprite_opt_in() {
+        let hotel = hotel(&[(1, -1, "Shop", "NORMAL")], &[]);
+        // The source furnidata names class 1 only; class 2 would be matched by sprite id 2.
+        let source = furnidata(&[(1, "bc_block_1")]);
+        let mut items = ItemsBase::default();
+        items.add(10, 900, "s", "bc_block_1", 0);
+        items.add(30, 2, "s", "wrong_furni", 0);
+        let export = |target: &MergeTarget| {
+            manager_sql_with(
+                &guarded_rip(),
+                &ManagerExport { items: Some(&items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target) },
+            )
+        };
+        let off = export(&MergeTarget::default());
+        assert_eq!(added_ids(&off), vec!["10"]);
+        assert_eq!(summary(&off).excluded.get(&Exclusion::NoClassName), Some(&1));
+        let on = export(&MergeTarget { sprite_fallback: true, ..MergeTarget::default() });
+        assert_eq!(added_ids(&on), vec!["10", "30"]);
     }
 }

@@ -19,7 +19,7 @@ use crate::productdata::{self, Productdata};
 use crate::gearth::{self, ConnectionInfo, Event, ExtensionInfo, Session};
 use crate::images;
 use crate::learn::Learner;
-use crate::manager::{self, ManagerExport, ManagerMode, ManagerStats};
+use crate::manager::{self, ManagerExport, ManagerMode, ManagerStats, MergeTarget};
 use crate::packets::{self, CatalogIndex, CatalogPage, Headers};
 use crate::profiles::{self, DetectedBy, HeaderMap, HotelKind, HotelProfile};
 use crate::recording::{self, Recorder, SessionInfo};
@@ -1473,8 +1473,9 @@ pub struct MergePlan {
     /// The import file (Catalog Studio restricted SQL), its stats and the merge summary.
     pub text: String,
     pub stats: ManagerStats,
-    /// `note:` lines (the furnidata could not be read, ...), then the `merge:` and `skipped:` lines
-    /// of the file: pages joined or new, offers skipped with the reason.
+    /// `note:` lines (the furnidata could not be read, ...), then the `merge:`, `skipped:` and
+    /// `excluded <reason>:` lines of the file: pages joined or new, offers skipped or left out with
+    /// the reason.
     pub notes: Vec<String>,
     /// The items_base ids of the offers the merge adds (not of the ones it skips as already sold:
     /// the hotel's own furni are left as they are).
@@ -1484,7 +1485,14 @@ pub struct MergePlan {
 /// Builds the merge of the rip in `folder` (its recorded packets) into the hotel's catalogue:
 /// items_base and the catalogue (normal and Builders Club) come from `items`, the source hotel's
 /// furnidata from `options` or the rip's profile, as when it was ripped. Writes nothing.
+/// [`merge_plan_with`] without the hotel's furnidata and bundles.
 pub async fn merge_plan(folder: &Path, options: &RipOptions, items: &dyn ItemsSource, log: Log<'_>) -> Result<MergePlan> {
+    merge_plan_with(folder, options, items, &MergeTarget::default(), log).await
+}
+
+/// [`merge_plan`] with every offer checked against the hotel's furnidata and bundles (`target`). Without the source
+/// hotel's furnidata it refuses, unless `target.sprite_fallback` asks to match by sprite id.
+pub async fn merge_plan_with(folder: &Path, options: &RipOptions, items: &dyn ItemsSource, target: &MergeTarget, log: Log<'_>) -> Result<MergePlan> {
     let recording = recording::read(folder)?;
     let catalog = recording.catalog();
     if catalog.modes.is_empty() {
@@ -1520,18 +1528,34 @@ pub async fn merge_plan(folder: &Path, options: &RipOptions, items: &dyn ItemsSo
     let furnidata = output.furnidata(&catalog.host).await;
     let mut notes: Vec<String> = warnings.into_inner().unwrap_or_default();
     if furnidata.is_none() {
+        if !target.sprite_fallback {
+            let why = notes.iter().filter_map(|n| n.strip_prefix("note: ")).collect::<Vec<_>>().join(" ");
+            bail!(
+                "no furnidata of {} could be read{}{why}. Without it the rip's furni are matched by sprite id, which sells the wrong furni whenever the two hotels number them differently. Choose the source hotel's FurnitureData.json (a retro download has it in gamedata/config), or tick matching by sprite id if both hotels use the same furnidata ids.",
+                catalog.host,
+                if why.is_empty() { "" } else { ": " }
+            );
+        }
         notes.push(format!(
             "note: no furnidata of {} was read: products are matched with your items_base by sprite id, which is right only when both hotels use the same furnidata ids.",
             catalog.host
         ));
+    } else if target.sprite_fallback {
+        notes.push("note: products the source furnidata does not name are matched by sprite id, which is right only when both hotels use the same furnidata ids.".into());
     }
-    let export = ManagerExport { items: Some(&base), furnidata: furnidata.as_ref(), mode: ManagerMode::Merge, existing: Some(&existing) };
+    if target.furnidata.is_none() {
+        notes.push("note: your FurnitureData.json could not be read: offers whose furni items_base has under one name more than once are left out, and the others are not checked against it.".into());
+    }
+    if target.bundles.is_none() {
+        notes.push("note: the furniture bundles on your server could not be listed: offers are not checked for a missing bundle.".into());
+    }
+    let export = ManagerExport { items: Some(&base), furnidata: furnidata.as_ref(), mode: ManagerMode::Merge, existing: Some(&existing), target: Some(target) };
     let sql = manager::manager_sql_with(&catalog, &export);
     notes.extend(
         sql.text
             .lines()
             .filter_map(|l| l.strip_prefix("-- "))
-            .filter(|l| l.starts_with("merge:") || l.starts_with("skipped:"))
+            .filter(|l| l.starts_with("merge:") || l.starts_with("skipped:") || l.starts_with("excluded "))
             .map(str::to_string),
     );
     let hotel = if catalog.hotel.trim().is_empty() { catalog.host.clone() } else { catalog.hotel.clone() };
@@ -1773,6 +1797,7 @@ impl Output<'_> {
                 furnidata: furnidata.as_ref(),
                 mode: options.manager_mode,
                 existing: existing.as_ref(),
+                target: None,
             },
         );
         if !manager.stats.note.is_empty() {

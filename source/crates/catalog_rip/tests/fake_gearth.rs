@@ -13,7 +13,7 @@ use aio_catalog_rip::gearth::{self, ids, ConnectionInfo, PacketInfo};
 use aio_catalog_rip::profiles::{self, builtin_profiles, HotelKind};
 use aio_catalog_rip::wire::{Packet, Reader, Writer};
 use aio_catalog_rip::{
-    reexport, rip_with, Cancelled, ExistingCatalogue, ItemsBaseRow, ItemsSource, ManagerMode,
+    reexport, rip_with, Cancelled, ExistingCatalogue, ItemsBaseRow, ItemsSource, ManagerMode, MergeTarget,
     PartialOutput, ProfileChoice, RipEvent, RipHooks, RipOptions, RipProgress, RipResult,
 };
 use futures::future::BoxFuture;
@@ -1204,14 +1204,16 @@ async fn merge_preview_of_a_rip_folder() {
     assert_eq!(plan.stats.mode, ManagerMode::Merge);
     // Furni and Shop 3x3 are the hotel's (captions compared trimmed and case-insensitively).
     assert_eq!(merge.joined_pages, 2, "{}", plan.text);
-    // The dragon is sold there already; the badge and the bundle are added; three offers lack their furni (wallpaper, chair_x5, color_chair).
+    // The dragon is sold there already; the badge and the bundle are added; three offers' furni the source furnidata
+    // does not name (wallpaper, chair_x5, color_chair) are left out rather than matched by sprite id.
     assert_eq!((merge.offers_added, merge.offers_skipped), (2, 1), "{}", plan.text);
-    assert_eq!(plan.stats.offers_unresolved, 3);
+    assert_eq!(plan.stats.offers_unresolved, 0);
+    assert_eq!(merge.excluded.get(&aio_catalog_rip::Exclusion::NoClassName), Some(&3), "{}", plan.text);
     assert!(plan.notes.iter().any(|n| n.starts_with("skipped:") && n.contains("already sells items_base 500")), "{:?}", plan.notes);
-    assert!(plan.notes.iter().filter(|n| n.starts_with("skipped:") && n.contains("not in items_base")).count() == 3, "{:?}", plan.notes);
+    assert!(plan.notes.iter().filter(|n| n.starts_with("excluded no-class-name:")).count() == 3, "{:?}", plan.notes);
     // The interactions are looked at only for the furni of the offers added: not the dragon, which the hotel sells.
     assert_eq!(plan.items.iter().copied().collect::<Vec<_>>(), vec![501, 502, 503]);
-    assert!(!plan.notes.iter().any(|n| n.starts_with("note:")), "the furnidata was read: {:?}", plan.notes);
+    assert!(!plan.notes.iter().any(|n| n.starts_with("note:") && n.contains("sprite id")), "the furnidata was read: {:?}", plan.notes);
 
     // The import preview on the hotel's catalogue: only creations, as many as the merge says.
     let current = aio_remote::catalog_transfer::target(&Default::default(), HOTEL_CATALOGUE).unwrap();
@@ -1224,12 +1226,20 @@ async fn merge_preview_of_a_rip_folder() {
     // The added offers on the joined page 11.
     assert!(changes.iter().filter(|c| !c.entity.page).any(|c| c.after.as_ref().unwrap()["pageId"] == 11));
 
-    // A furnidata that cannot be read is said in the preview, not only in a log.
+    // A source furnidata that cannot be read: the merge refuses (matching by sprite id sold the wrong furni)...
     let broken = RipOptions { use_furnidata: true, furnidata_url: Some(dir.path().join("gone.xml").display().to_string()), ..RipOptions::default() };
-    let plan = aio_catalog_rip::merge_plan(&first.folder, &broken, &HotelWithCatalogue, &log).await.unwrap();
+    let refused = aio_catalog_rip::merge_plan(&first.folder, &broken, &HotelWithCatalogue, &log).await.unwrap_err();
+    let refused = format!("{refused:#}");
+    assert!(refused.contains("furnidata") && refused.contains("FurnitureData.json"), "{refused}");
+    // ... unless matching by sprite id is asked for, which the preview warns about.
+    let by_sprite = MergeTarget { sprite_fallback: true, ..MergeTarget::default() };
+    let plan = aio_catalog_rip::merge_plan_with(&first.folder, &broken, &HotelWithCatalogue, &by_sprite, &log).await.unwrap();
     let notes: Vec<&String> = plan.notes.iter().filter(|n| n.starts_with("note:")).collect();
     assert!(notes.iter().any(|n| n.contains("furnidata could not be read")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("by sprite id")), "{notes:?}");
+    // Without the hotel's FurnitureData and bundle list the preview says what was not checked.
+    assert!(notes.iter().any(|n| n.contains("your FurnitureData.json")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("bundles")), "{notes:?}");
 }
 
 #[tokio::test]

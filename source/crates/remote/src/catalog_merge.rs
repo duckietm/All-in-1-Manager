@@ -238,18 +238,29 @@ fn param(value: Option<&String>) -> SqlValue {
     value.map(|v| SqlValue::Text(v.clone())).unwrap_or(SqlValue::Null)
 }
 
-/// The UPDATEs of the interaction changes (each only while the row still holds the value it had).
+/// The UPDATEs of the interaction changes, each only while the row still holds the value it had and no `items` row
+/// uses the furni (checked in the statement itself, so a furni placed after the last check is left alone too).
 pub fn interaction_statements(database: &str, changes: &[InteractionChange]) -> Vec<(String, Vec<SqlValue>)> {
     let db = quote(database);
     changes
         .iter()
         .map(|c| {
             (
-                format!("UPDATE {db}.items_base SET interaction_type = ? WHERE id = ? AND interaction_type <=> ?"),
-                vec![SqlValue::Text(c.after.clone()), SqlValue::Int(c.item_id), param(c.before.as_ref())],
+                format!(
+                    "UPDATE {db}.items_base SET interaction_type = ? WHERE id = ? AND interaction_type <=> ? \
+                     AND NOT EXISTS (SELECT 1 FROM {db}.items WHERE item_id = ?)"
+                ),
+                vec![SqlValue::Text(c.after.clone()), SqlValue::Int(c.item_id), param(c.before.as_ref()), SqlValue::Int(c.item_id)],
             )
         })
         .collect()
+}
+
+/// The interaction changes split by the rows their UPDATE changed (`changed`, one per change, in order): the ones
+/// written and the ones left alone (the furni was taken into use, or changed, meanwhile).
+pub fn written_interactions(changes: &[InteractionChange], changed: &[u64]) -> (Vec<InteractionChange>, Vec<InteractionChange>) {
+    let (written, skipped): (Vec<_>, Vec<_>) = changes.iter().zip(changed.iter().copied().chain(std::iter::repeat(0))).partition(|(_, rows)| *rows > 0);
+    (written.into_iter().map(|(c, _)| c.clone()).collect(), skipped.into_iter().map(|(c, _)| c.clone()).collect())
 }
 
 /// The statement that creates [`RECORD_TABLE`] when it is not there (before the transaction: DDL commits).
@@ -271,13 +282,27 @@ pub fn record_statement(database: &str, changes: &[InteractionChange]) -> (Strin
     )
 }
 
-/// Every statement of a merge, in order: the catalogue changes with their history row, the interactions, the record.
-pub fn apply_statements(database: &str, preview: &Preview, summary: &str) -> Vec<(String, Vec<SqlValue>)> {
+/// The catalogue changes with their history row, then the interactions (last, one per change).
+pub fn change_statements(database: &str, preview: &Preview, summary: &str) -> Vec<(String, Vec<SqlValue>)> {
     let mut statements = catalog_transfer::apply_statements(database, &preview.changes, preview.history.then_some(summary));
     statements.extend(interaction_statements(database, &preview.interactions));
-    if preview.history && !preview.interactions.is_empty() {
-        statements.push(record_statement(database, &preview.interactions));
+    statements
+}
+
+/// The record of the interactions `written` (with the history only: there is nothing to undo with without it).
+pub fn record_statements(database: &str, preview: &Preview, written: &[InteractionChange]) -> Vec<(String, Vec<SqlValue>)> {
+    if preview.history && !written.is_empty() {
+        vec![record_statement(database, written)]
+    } else {
+        Vec::new()
     }
+}
+
+/// Every statement of a merge whose interactions are all written, in order: the catalogue changes with their history
+/// row, the interactions, the record.
+pub fn apply_statements(database: &str, preview: &Preview, summary: &str) -> Vec<(String, Vec<SqlValue>)> {
+    let mut statements = change_statements(database, preview, summary);
+    statements.extend(record_statements(database, preview, &preview.interactions));
     statements
 }
 
@@ -292,7 +317,9 @@ fn moved_on(changes: &[InteractionChange], now: &[ItemRow], after: bool) -> Opti
 }
 
 /// Writes the previewed merge in one transaction, when the catalogue and the furni are still as at the preview.
-pub async fn apply(session: &SqlSession, database: &str, preview: &Preview, summary: &str) -> Result<()> {
+/// Returns the interaction changes left alone because their furni was taken into use (or changed) at the last moment;
+/// only the ones written are recorded for undo.
+pub async fn apply(session: &SqlSession, database: &str, preview: &Preview, summary: &str) -> Result<Vec<InteractionChange>> {
     only_creations(&preview.changes).map_err(ServerError)?;
     if journal::capture_all(session, database).await? != preview.current {
         return Err(ServerError("The catalogue changed since the preview: preview the merge again.".into()).into());
@@ -311,8 +338,14 @@ pub async fn apply(session: &SqlSession, database: &str, preview: &Preview, summ
             }
         }
     }
-    session.execute(&apply_statements(database, preview, summary)).await?;
-    Ok(())
+    let statements = change_statements(database, preview, summary);
+    let first = statements.len() - preview.interactions.len();
+    let record = |changed: &[u64]| {
+        let (written, _) = written_interactions(&preview.interactions, &changed[first..]);
+        record_statements(database, preview, &written)
+    };
+    let changed = session.execute_then(&statements, &record).await?;
+    Ok(written_interactions(&preview.interactions, &changed[first..]).1)
 }
 
 /// The error of creating [`RECORD_TABLE`], said plainly when the MariaDB account may not create tables.
@@ -321,8 +354,8 @@ fn record_table_error(error: anyhow::Error) -> anyhow::Error {
     if denied {
         return ServerError(format!(
             "The MariaDB account may not create the table {RECORD_TABLE}, which keeps the old furni interactions so the merge can be undone \
-             (it needs the CREATE privilege on the hotel database). Log in to MariaDB with an account that may create tables, or empty \
-             the Furniture bundles field to merge without changing interactions. Nothing was written. ({error:#})"
+             (it needs the CREATE privilege on the hotel database). Log in to MariaDB with an account that may create tables, or untick \
+             \"Also fix interactions\" to merge without changing interactions. Nothing was written. ({error:#})"
         ))
         .into();
     }
@@ -340,21 +373,25 @@ pub struct MergeBackup {
 
 const MERGE_BACKUP: &str = r#"set -o pipefail
 {{DatabaseName}}
-mariadb -N "$db" -e 'SELECT 1' >/dev/null 2>&1 || fail "Database $db does not exist or MariaDB does not run."
+client=$(command -v mariadb || command -v mysql) || fail "Neither mariadb nor mysql (the MariaDB client) is installed on this server."
+dump=$(command -v mariadb-dump || command -v mysqldump) || fail "Neither mariadb-dump nor mysqldump is installed on this server."
+"$client" -N "$db" -e 'SELECT 1' >/dev/null 2>&1 || fail "Database $db does not exist or MariaDB does not run."
 install -d -m 700 {{Folder}}
 tables=
 for t in {{Tables}}; do
-  [ "$(mariadb -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$db' AND table_name = '$t'")" = 1 ] && tables="$tables $t"
+  [ "$("$client" -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$db' AND table_name = '$t'")" = 1 ] && tables="$tables $t"
 done
 [ -n "$tables" ] || fail "No catalogue tables in $db."
 stamp=$(date +%Y%m%d-%H%M%S)
 file={{Folder}}/$db-catalogue-$stamp-before-merge.sql.gz
 items={{Folder}}/$db-items_base-$stamp-before-merge.sql.gz
 umask 077
-mariadb-dump --single-transaction --quick --hex-blob --add-drop-table "$db" $tables | gzip -6 > "$file" || { rm -f "$file"; fail "mariadb-dump of the catalogue stopped (see above)."; }
-gzip -t "$file" || fail "The backup $file is damaged."
-mariadb-dump --single-transaction --quick --hex-blob --add-drop-table "$db" items_base | gzip -6 > "$items" || { rm -f "$items"; fail "mariadb-dump of items_base stopped (see above)."; }
-gzip -t "$items" || fail "The backup $items is damaged."
+# Both files or none: a catalogue file without its items_base must not look like a whole backup.
+drop() { rm -f "$file" "$items"; fail "$1"; }
+"$dump" --single-transaction --quick --hex-blob --add-drop-table "$db" $tables | gzip -6 > "$file" || drop "The dump of the catalogue stopped (see above)."
+gzip -t "$file" || drop "The catalogue backup was damaged and is removed."
+"$dump" --single-transaction --quick --hex-blob --add-drop-table "$db" items_base | gzip -6 > "$items" || drop "The dump of items_base stopped (see above)."
+gzip -t "$items" || drop "The items_base backup was damaged and is removed."
 echo "FILE=$file"
 echo "ITEMS=$items"
 "#;
@@ -578,7 +615,7 @@ mod tests {
         let statements = apply_statements("hotel", &preview, "All-in-1 Manager: merge");
         let updates: Vec<&(String, Vec<SqlValue>)> = statements.iter().filter(|(s, _)| s.contains("items_base")).collect();
         assert_eq!(updates.len(), 2);
-        assert_eq!(updates[0].1, vec![SqlValue::Text("dice".into()), SqlValue::Int(1), SqlValue::Text("default".into())]);
+        assert_eq!(updates[0].1, vec![SqlValue::Text("dice".into()), SqlValue::Int(1), SqlValue::Text("default".into()), SqlValue::Int(1)]);
         assert_eq!(updates[1].1[2], SqlValue::Null, "a NULL before is matched with <=>");
         // The record comes after the history row, so it gets that row's revision.
         let history = statements.iter().position(|(s, _)| s.contains("catalog_manager_history")).unwrap();
@@ -618,7 +655,7 @@ mod tests {
     fn a_missing_create_privilege_is_said_plainly() {
         let error = record_table_error(anyhow::anyhow!("ERROR 1142 (42000): CREATE command denied to user 'hotel'@'localhost' for table 'aio_manager_items_history'"));
         let text = format!("{error:#}");
-        assert!(text.contains("CREATE privilege") && text.contains("Nothing was written"), "{text}");
+        assert!(text.contains("CREATE privilege") && text.contains("Nothing was written") && text.contains("Also fix interactions"), "{text}");
         let other = format!("{:#}", record_table_error(anyhow::anyhow!("lost connection")));
         assert!(!other.contains("CREATE privilege") && other.contains("creating aio_manager_items_history"), "{other}");
     }
@@ -682,6 +719,23 @@ mod tests {
     }
 
     #[test]
+    fn an_interaction_update_never_touches_a_furni_in_use() {
+        let change = InteractionChange { item_id: 7, item_name: "dice_master".into(), before: None, after: "dice".into() };
+        let (sql, params) = &interaction_statements("hotel", std::slice::from_ref(&change))[0];
+        assert!(sql.contains("AND NOT EXISTS (SELECT 1 FROM `hotel`.items WHERE item_id = ?)"), "{sql}");
+        assert_eq!(params.last(), Some(&SqlValue::Int(7)));
+        // A furni placed between the check and the write: its UPDATE changes no row, so it is reported and not recorded.
+        let other = InteractionChange { item_id: 8, ..change.clone() };
+        let (written, skipped) = written_interactions(&[change.clone(), other.clone()], &[1, 0]);
+        assert_eq!((written, skipped.clone()), (vec![change.clone()], vec![other.clone()]));
+        let preview = Preview { current: BTreeMap::new(), changes: Vec::new(), interactions: vec![change.clone(), other], protected: Vec::new(), without_bundle: 0, history: true };
+        let record = record_statements("hotel", &preview, std::slice::from_ref(&change));
+        assert_eq!(record.len(), 1);
+        assert_eq!(parse_record(match &record[0].1[0] { SqlValue::Text(t) => t, _ => "" }), vec![change]);
+        assert!(record_statements("hotel", &preview, &[]).is_empty(), "nothing written, nothing recorded");
+    }
+
+    #[test]
     fn in_use_is_read_in_windows() {
         let ids: Vec<i64> = (1..=1_200).collect();
         let statements = in_use_statements("hotel", &ids);
@@ -714,6 +768,10 @@ mod tests {
             assert!(script.contains(table), "{table}");
         }
         assert!(script.contains("items_base") && script.contains("before-merge"), "{script}");
+        // mysqldump / mysql where the MariaDB names are missing; a broken half is never left behind.
+        assert!(script.contains("command -v mariadb-dump || command -v mysqldump") && script.contains("command -v mariadb || command -v mysql"), "{script}");
+        assert!(script.contains(r#"rm -f "$file" "$items""#), "{script}");
+        assert!(!script.contains("\nmariadb-dump "), "the dump goes through $dump: {script}");
         let output = "> dump\nFILE=/root/backups/catalogue/hotel-catalogue-1-before-merge.sql.gz\nITEMS=/root/backups/catalogue/hotel-items_base-1-before-merge.sql.gz\n";
         let backup = parse_backup(output).unwrap();
         assert!(backup.catalogue.ends_with("catalogue-1-before-merge.sql.gz") && backup.items_base.contains("items_base"));

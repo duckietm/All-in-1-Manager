@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "niet genoemd door de bron-furnidata",
   "{count} offers left out: {reason}": "{count} aanbiedingen weggelaten: {reason}",
   "{file} is not a file.": "{file} is geen bestand.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} is geen map: kies je bundled/furniture-map, of vink \"Ook interacties corrigeren\" uit."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} is geen map: kies je bundled/furniture-map, of vink \"Ook interacties corrigeren\" uit.",
+  "Apply anyway": "Toch toepassen",
+  "Backup failed": "Back-up mislukt",
+  "Continue without checking my FurnitureData": "Doorgaan zonder mijn FurnitureData te controleren",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Uit: als je FurnitureData.json niet van de server gelezen kan worden, stopt het voorbeeld. Aan: het samenvoegen gaat door en aanbiedingen worden er niet mee gecontroleerd (alleen meubi waarvan de naam twee keer in items_base staat worden weggelaten).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "De back-up is mislukt ({problem}). Toch toepassen, met alleen de catalogusgeschiedenis om het ongedaan te maken?",
+  "The settings changed while the merge was read: preview it again.": "De instellingen zijn veranderd terwijl het samenvoegen werd gelezen: maak het voorbeeld opnieuw.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "De instellingen of het voorbeeld zijn veranderd sinds je ernaar keek: er is niets geschreven. Maak het voorbeeld van het samenvoegen opnieuw.",
+  "Write the merge with only the catalogue history to undo it.": "Het samenvoegen schrijven met alleen de catalogusgeschiedenis om het ongedaan te maken.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "De FurnitureData.json van je hotel kon niet van de server gelezen worden ({error}): kies een lokale kopie bij \"Jouw FurnitureData.json\", of vink \"Doorgaan zonder mijn FurnitureData te controleren\" aan.",
+  "the backup failed and you chose not to apply without it.": "de back-up is mislukt en je hebt gekozen niet zonder toe te passen.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} meubi-interacties zijn ongemoeid gelaten: het meubi is intussen geplaatst of in een inventaris gezet.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} kan niet als FurnitureData gelezen worden: {error}",
+  "{file} is larger than 256 MB": "{file} is groter dan 256 MB"
 }

@@ -40,7 +40,28 @@ pub(super) struct MergeTool {
     pub sprite_fallback: bool,
     /// Also give the merge's furni the interaction their bundle says (off: interactions are not touched).
     pub fix_interactions: bool,
+    /// Merge without checking the offers against the hotel's FurnitureData when the server's cannot be read (off: the
+    /// preview stops).
+    pub skip_target_check: bool,
     pub preview: Option<MergePreview>,
+    /// The number of the last preview made.
+    pub previews: u64,
+    /// The server's FurnitureData.json as last read: (server, size and time of the file) and what it holds.
+    pub server_furnidata: Option<(String, Arc<Furnidata>)>,
+}
+
+/// What a preview was made with. Apply refuses a preview whose settings are no longer the tab's: an opt-in turned
+/// off, or another FurnitureData chosen, must not write what was previewed with the old ones.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct MergeSettings {
+    pub folder: PathBuf,
+    pub source: Option<PathBuf>,
+    pub target: Option<PathBuf>,
+    pub sprite_fallback: bool,
+    pub skip_target_check: bool,
+    pub fix_interactions: bool,
+    /// The bundled/furniture folder (only with interactions).
+    pub furniture: Option<PathBuf>,
 }
 
 /// A merge read and worked out; nothing is written yet.
@@ -53,6 +74,10 @@ pub(super) struct MergePreview {
     pub result: catalog_merge::Preview,
     /// A backup can be made on the server before Apply (there is an SSH session).
     pub can_backup: bool,
+    /// What it was made with.
+    pub settings: MergeSettings,
+    /// Its number ([`MergeTool::previews`]): Apply writes only the preview it asked about.
+    pub id: u64,
 }
 
 impl MergePreview {
@@ -73,6 +98,26 @@ impl MergeTool {
             return None;
         }
         Some(PathBuf::from(self.furniture().trim())).filter(|f| !f.as_os_str().is_empty())
+    }
+
+    /// The tab's settings as they are now.
+    pub fn settings(&mut self) -> MergeSettings {
+        let file = |text: &str| Some(PathBuf::from(text.trim())).filter(|f| !f.as_os_str().is_empty());
+        MergeSettings {
+            folder: PathBuf::from(self.folder.trim()),
+            source: file(&self.source_furnidata),
+            target: file(&self.target_furnidata),
+            sprite_fallback: self.sprite_fallback,
+            skip_target_check: self.skip_target_check,
+            fix_interactions: self.fix_interactions,
+            furniture: self.interaction_folder(),
+        }
+    }
+
+    /// The preview was made with other settings than the tab's now.
+    pub fn stale(&mut self) -> bool {
+        let now = self.settings();
+        self.preview.as_ref().is_some_and(|p| p.settings != now)
     }
 
     /// Fills the source FurnitureData.json from the rip's place when it is empty and a retro download has one there.
@@ -152,16 +197,17 @@ impl Ctl {
     /// Reads the hotel's catalogue and items_base, merges the rip into it and shows what would change.
     pub(super) async fn preview_merge(self, folder: PathBuf) {
         let Some((generation, session, database)) = self.session() else { return };
-        let (furniture, source, target, sprite_fallback) = {
+        let (settings, id) = {
             let mut state = self.lock();
             let furniture = state.merge.furniture().trim().to_string();
             save_furniture(&furniture);
+            state.merge.folder = folder.display().to_string();
             state.merge.prefill_source(&folder);
-            let file = |text: &str| Some(PathBuf::from(text.trim())).filter(|f| !f.as_os_str().is_empty());
-            let (source, target) = (file(&state.merge.source_furnidata), file(&state.merge.target_furnidata));
-            (state.merge.interaction_folder(), source, target, state.merge.sprite_fallback)
+            state.merge.previews += 1;
+            (state.merge.settings(), state.merge.previews)
         };
-        if state_fix_without_folder(&furniture, self.lock().merge.fix_interactions) {
+        let (furniture, source, target) = (settings.furniture.clone(), settings.source.clone(), settings.target.clone());
+        if state_fix_without_folder(&furniture, settings.fix_interactions) {
             self.with(generation, |s| s.status = Status::error(t("Choose your bundled/furniture folder to fix interactions, or untick \"Also fix interactions\".").into()));
             return;
         }
@@ -180,14 +226,22 @@ impl Ctl {
             s.status = Status::ok(t("Reading the hotel's catalogue and items_base, then merging the rip ...").into());
         });
         let server = self.shared.session();
-        let target = merge_target(server.clone(), target.as_deref(), sprite_fallback).await;
-        let result = merge(session, &database, &folder, source.as_deref(), &target, furniture.as_deref()).await.map(|mut preview| {
-            preview.can_backup = server.is_some();
-            preview
-        });
+        let result = match self.merge_target(server.clone(), target, &settings).await {
+            Ok(target) => merge(session, &database, &folder, source.as_deref(), &target, furniture.as_deref()).await.map(|mut preview| {
+                preview.can_backup = server.is_some();
+                preview.settings = settings;
+                preview.id = id;
+                preview
+            }),
+            Err(problem) => Err(anyhow::anyhow!(problem)),
+        };
         self.with(generation, |s| {
             s.busy = false;
             match result {
+                // Settings changed while it was read: not shown, so it cannot be applied.
+                Ok(preview) if s.merge.previews != preview.id || s.merge.settings() != preview.settings => {
+                    s.status = Status::error(t("The settings changed while the merge was read: preview it again.").into());
+                }
                 Ok(preview) => {
                     s.status = Status::ok(tf(
                         "{changes} catalogue changes and {interactions} interaction changes. Check them, then Apply.",
@@ -203,8 +257,11 @@ impl Ctl {
     /// Asks first, then writes the previewed merge.
     pub(super) async fn apply_merge(self) {
         let Some((generation, session, database)) = self.session() else { return };
-        let Some((hotel, changes, interactions, history)) =
-            self.lock().merge.preview.as_ref().map(|p| (p.hotel.clone(), p.result.changes.len(), p.result.interactions.len(), p.result.history))
+        if self.refuse_stale(generation, None) {
+            return;
+        }
+        let Some((id, hotel, changes, interactions, history)) =
+            self.lock().merge.preview.as_ref().map(|p| (p.id, p.hotel.clone(), p.result.changes.len(), p.result.interactions.len(), p.result.history))
         else {
             return;
         };
@@ -229,6 +286,10 @@ impl Ctl {
         if !self.shared.dialogs.choose(t("Merge a rip"), &hotel, &message, false, options).await {
             return;
         }
+        // The preview asked about, with the settings it was made with: anything else is previewed again first.
+        if self.refuse_stale(generation, Some(id)) {
+            return;
+        }
         let Some(preview) = self.lock().merge.preview.take() else { return };
         self.with(generation, |s| {
             s.busy = true;
@@ -238,7 +299,17 @@ impl Ctl {
             Some(server) => catalog_merge::backup(&**server).await.map_err(|e| format!("{e:#}")),
             None => Err(t("no SSH session").to_string()),
         };
-        if let Err(problem) = catalog_merge::may_apply(history, &backup) {
+        let refused = match (catalog_merge::may_apply(history, &backup), &backup) {
+            (Err(problem), _) => Some(problem),
+            // The history alone can undo it: only when the owner says so.
+            (Ok(()), Err(problem)) => {
+                let options = vec![Choice::new(t("Cancel"), t("Change nothing."), false).primary(), Choice::new(t("Apply anyway"), t("Write the merge with only the catalogue history to undo it."), true)];
+                let message = tf("The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?", &[("problem", problem)]);
+                (!self.shared.dialogs.choose(t("Backup failed"), &hotel, &message, false, options).await).then(|| t("the backup failed and you chose not to apply without it.").to_string())
+            }
+            (Ok(()), Ok(_)) => None,
+        };
+        if let Some(problem) = refused {
             self.with(generation, |s| {
                 s.busy = false;
                 s.status = Status::error(tf("The merge was not applied: {problem}", &[("problem", &problem)]));
@@ -255,7 +326,7 @@ impl Ctl {
         self.with(generation, |s| {
             s.busy = false;
             match result {
-                Ok(()) => {
+                Ok(in_use) => {
                     s.unpublished = true;
                     s.history = None;
                     if interactions > 0 {
@@ -267,7 +338,15 @@ impl Ctl {
                     } else {
                         s.status = Status::ok(tf("The rip of {hotel} is merged. Publish to show it in the hotel.", &[("hotel", &preview.hotel)]));
                     }
-                    s.status = Status::ok(format!("{} {backup_text}", s.status.text));
+                    let mut text = format!("{} {backup_text}", s.status.text);
+                    if !in_use.is_empty() {
+                        text.push(' ');
+                        text.push_str(&tf(
+                            "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.",
+                            &[("count", &in_use.len().to_string())],
+                        ));
+                    }
+                    s.status = Status::ok(text);
                 }
                 Err(error) => {
                     s.status = Status::error(format!("{error} {backup_text}"));
@@ -278,27 +357,86 @@ impl Ctl {
     }
 }
 
+impl Ctl {
+    /// Clears a preview whose settings are no longer the tab's (or that is not preview `id`) and says so; true then.
+    fn refuse_stale(&self, generation: u64, id: Option<u64>) -> bool {
+        let refused = {
+            let mut state = self.lock();
+            let other = id.is_some_and(|id| state.merge.preview.as_ref().map(|p| p.id) != Some(id));
+            let refused = other || state.merge.stale();
+            if refused {
+                state.merge.preview = None;
+            }
+            refused
+        };
+        if refused {
+            self.with(generation, |s| s.status = Status::error(t("The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.").into()));
+        }
+        refused
+    }
+
+    /// What the merge checks each offer against: the hotel's FurnitureData (`local`, else the server's, kept while
+    /// the file is unchanged) and the bundles in the server's furniture folder. A chosen local file that cannot be read
+    /// stops the preview; the server's too, unless the settings say to go on without it.
+    async fn merge_target(&self, server: Option<Arc<dyn Server>>, local: Option<PathBuf>, settings: &MergeSettings) -> Result<MergeTarget, String> {
+        let furnidata = match local {
+            Some(file) => {
+                let shown = file.display().to_string();
+                let read = tokio::task::spawn_blocking(move || read_furnidata_file(&file)).await.unwrap_or_else(|e| Err(e.to_string()));
+                Some(read.map_err(|error| tf("{file} cannot be read as a FurnitureData: {error}", &[("file", &shown), ("error", &error)]))?)
+            }
+            None => server_outcome(self.server_furnidata(server.clone()).await, settings.skip_target_check)?,
+        };
+        let bundles = match &server {
+            Some(server) => catalog_merge::furniture_bundles(&**server).await.ok().filter(|b| !b.is_empty()),
+            None => None,
+        };
+        Ok(MergeTarget { furnidata, bundles, sprite_fallback: settings.sprite_fallback })
+    }
+
+    /// The server's FurnitureData.json, read again only when its size or time changed.
+    async fn server_furnidata(&self, server: Option<Arc<dyn Server>>) -> Result<Furnidata, String> {
+        let server = server.ok_or_else(|| t("no SSH session").to_string())?;
+        let path = aio_remote::octane::furnidata();
+        let stat = aio_remote::script::root_output(&*server, &format!("stat -c '%s %Y' -- {}", aio_remote::server::shell_quote(&path)), "stat").await.ok();
+        let key = stat.map(|s| format!("{}|{path}|{}", server.login().host, s.trim()));
+        if let (Some(key), Some((cached, data))) = (&key, &self.lock().merge.server_furnidata) {
+            if key == cached {
+                return Ok((**data).clone());
+            }
+        }
+        let bytes = server.read_file(&path, 256 << 20).await.map_err(|e| format!("{e:#}"))?.ok_or_else(|| tf("{file} is larger than 256 MB", &[("file", &path)]))?;
+        let data = tokio::task::spawn_blocking(move || Furnidata::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| format!("{e:#}")))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))?;
+        if let Some(key) = key {
+            self.lock().merge.server_furnidata = Some((key, Arc::new(data.clone())));
+        }
+        Ok(data)
+    }
+}
+
+/// A FurnitureData file on this computer, read and parsed (a slow job for a big one: off the async threads).
+fn read_furnidata_file(file: &Path) -> Result<Furnidata, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    Furnidata::parse(&text).map_err(|e| format!("{e:#}"))
+}
+
+/// The server's FurnitureData as read: unreadable stops the preview unless `skip` (then nothing is checked against it).
+fn server_outcome(read: Result<Furnidata, String>, skip: bool) -> Result<Option<Furnidata>, String> {
+    match read {
+        Ok(data) => Ok(Some(data)),
+        Err(_) if skip => Ok(None),
+        Err(error) => Err(tf(
+            "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".",
+            &[("error", &error)],
+        )),
+    }
+}
+
 /// "Also fix interactions" is ticked without a bundled/furniture folder.
 fn state_fix_without_folder(furniture: &Option<PathBuf>, fix_interactions: bool) -> bool {
     fix_interactions && furniture.is_none()
-}
-
-/// What the merge checks each offer against: the hotel's FurnitureData (`local`, else the server's) and the bundles in
-/// the server's furniture folder; what cannot be read is None (the preview says so).
-async fn merge_target(server: Option<Arc<dyn Server>>, local: Option<&Path>, sprite_fallback: bool) -> MergeTarget {
-    let furnidata = match (local, &server) {
-        (Some(file), _) => std::fs::read_to_string(file).ok().and_then(|text| Furnidata::parse(&text).ok()),
-        (None, Some(server)) => {
-            let bytes = server.read_file(&aio_remote::octane::furnidata(), 256 << 20).await.ok().flatten();
-            bytes.and_then(|b| Furnidata::parse(&String::from_utf8_lossy(&b)).ok())
-        }
-        (None, None) => None,
-    };
-    let bundles = match &server {
-        Some(server) => catalog_merge::furniture_bundles(&**server).await.ok().filter(|b| !b.is_empty()),
-        None => None,
-    };
-    MergeTarget { furnidata, bundles, sprite_fallback }
 }
 
 /// The merge of the rip in `folder` into the hotel's catalogue, previewed. `source`: the source hotel's furnidata file
@@ -316,7 +454,7 @@ async fn merge(
     let options = RipOptions { use_furnidata: true, furnidata_url: source.map(|f| f.display().to_string()), ..RipOptions::default() };
     let plan = aio_catalog_rip::merge_plan_with(folder, &options, &items, target, &log).await?;
     let result = catalog_merge::preview(&session, database, &plan.text, &plan.items, furniture).await?;
-    Ok(MergePreview { folder: folder.to_path_buf(), hotel: plan.hotel, stats: plan.stats, notes: plan.notes, checked_interactions: furniture.is_some(), result, can_backup: false })
+    Ok(MergePreview { folder: folder.to_path_buf(), hotel: plan.hotel, stats: plan.stats, notes: plan.notes, checked_interactions: furniture.is_some(), result, can_backup: false, settings: MergeSettings::default(), id: 0 })
 }
 
 /// What an exclusion reason says in the preview.
@@ -394,6 +532,10 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
         });
         ui.end_row();
         ui.label("");
+        let hint = t("Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).");
+        ui.checkbox(&mut s.merge.skip_target_check, RichText::new(t("Continue without checking my FurnitureData")).color(palette.error_text)).on_hover_text(hint);
+        ui.end_row();
+        ui.label("");
         let hint = t("Off: an offer whose furni the source furnidata does not name is left out. On: it is matched with your items_base by sprite id, which sells the wrong furni whenever the two hotels number their furni differently.");
         ui.checkbox(&mut s.merge.sprite_fallback, RichText::new(t("Match furni the source furnidata does not name by sprite id (risky)")).color(palette.error_text)).on_hover_text(hint);
         ui.end_row();
@@ -413,6 +555,10 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
             ui.end_row();
         }
     });
+    // A setting changed since the preview: it no longer says what Apply would write.
+    if s.merge.stale() {
+        s.merge.preview = None;
+    }
     ui.add_space(4.0);
     let folder = PathBuf::from(s.merge.folder.trim());
     ui.horizontal(|ui| {
@@ -589,6 +735,66 @@ mod tests {
         tool.fix_interactions = true;
         assert_eq!(tool.interaction_folder(), Some(PathBuf::from("C:/Nitro-Files/bundled/furniture")));
         assert!(state_fix_without_folder(&None, true) && !state_fix_without_folder(&None, false));
+    }
+
+    /// A tool with a preview made with its settings as they are.
+    fn previewed() -> MergeTool {
+        let mut tool = MergeTool { folder: "C:/rips/hotel_1".into(), furniture: Some("C:/bundled/furniture".into()), ..MergeTool::default() };
+        let settings = tool.settings();
+        let result = catalog_merge::Preview {
+            current: Default::default(),
+            changes: Vec::new(),
+            interactions: Vec::new(),
+            protected: Vec::new(),
+            without_bundle: 0,
+            history: true,
+        };
+        tool.preview = Some(MergePreview {
+            folder: settings.folder.clone(),
+            hotel: "Habbo".into(),
+            stats: ManagerStats::default(),
+            notes: Vec::new(),
+            checked_interactions: false,
+            result,
+            can_backup: true,
+            settings,
+            id: 1,
+        });
+        tool
+    }
+
+    #[test]
+    fn a_preview_made_with_other_settings_is_stale() {
+        assert!(!previewed().stale());
+        let changes: [fn(&mut MergeTool); 6] = [
+            |t| t.fix_interactions = true,
+            |t| t.sprite_fallback = true,
+            |t| t.skip_target_check = true,
+            |t| t.source_furnidata = "C:/other/FurnitureData.json".into(),
+            |t| t.target_furnidata = "C:/mine/FurnitureData.json".into(),
+            |t| t.folder = "C:/rips/hotel_2".into(),
+        ];
+        for change in changes {
+            let mut tool = previewed();
+            change(&mut tool);
+            assert!(tool.stale(), "{:?}", tool.settings());
+        }
+    }
+
+    #[test]
+    fn an_unreadable_furnidata_stops_the_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("FurnitureData.json");
+        std::fs::write(&bad, "not json").unwrap();
+        assert!(read_furnidata_file(&bad).is_err());
+        assert!(read_furnidata_file(&dir.path().join("gone.json")).is_err());
+        let good = dir.path().join("good.json");
+        std::fs::write(&good, r#"{"roomitemtypes":{"furnitype":[{"id":1,"classname":"chair"}]}}"#).unwrap();
+        assert_eq!(read_furnidata_file(&good).unwrap().len(), 1);
+        // The server's: stops unless the owner said to go on without it.
+        assert!(server_outcome(Err("no SSH session".into()), false).unwrap_err().contains("Continue without checking"));
+        assert_eq!(server_outcome(Err("no SSH session".into()), true), Ok(None));
+        assert!(server_outcome(read_furnidata_file(&good), false).unwrap().is_some());
     }
 
     #[test]

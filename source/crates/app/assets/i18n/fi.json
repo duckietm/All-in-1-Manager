@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "lähteen furnidata ei nimeä",
   "{count} offers left out: {reason}": "{count} tarjousta jätetty pois: {reason}",
   "{file} is not a file.": "{file} ei ole tiedosto.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} ei ole kansio: valitse bundled/furniture-kansiosi, tai poista valinta kohdasta \"Korjaa myös vuorovaikutukset\"."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} ei ole kansio: valitse bundled/furniture-kansiosi, tai poista valinta kohdasta \"Korjaa myös vuorovaikutukset\".",
+  "Apply anyway": "Käytä silti",
+  "Backup failed": "Varmuuskopiointi epäonnistui",
+  "Continue without checking my FurnitureData": "Jatka tarkistamatta FurnitureDataani",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Pois: jos FurnitureData.json-tiedostoasi ei voi lukea palvelimelta, esikatselu pysähtyy. Päällä: yhdistäminen jatkuu, eikä tarjouksia tarkisteta sitä vasten (vain kalusteet, joiden nimi on items_basessa kahdesti, jätetään pois).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "Varmuuskopiointi epäonnistui ({problem}). Käytetäänkö silti, niin että vain luettelon historia voi perua sen?",
+  "The settings changed while the merge was read: preview it again.": "Asetukset muuttuivat yhdistämisen lukemisen aikana: tee esikatselu uudelleen.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "Asetukset tai esikatselu muuttuivat sen jälkeen, kun katsoit sitä: mitään ei kirjoitettu. Tee yhdistämisen esikatselu uudelleen.",
+  "Write the merge with only the catalogue history to undo it.": "Kirjoita yhdistäminen niin, että vain luettelon historia voi perua sen.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "Hotellisi FurnitureData.json-tiedostoa ei voitu lukea palvelimelta ({error}): valitse paikallinen kopio kohtaan \"Sinun FurnitureData.json\" tai valitse \"Jatka tarkistamatta FurnitureDataani\".",
+  "the backup failed and you chose not to apply without it.": "varmuuskopiointi epäonnistui ja valitsit olla käyttämättä ilman sitä.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} kalusteen vuorovaikutus jätettiin ennalleen: kaluste sijoitettiin tai siirrettiin inventaarioon sillä välin.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} ei ole luettavissa FurnitureDatana: {error}",
+  "{file} is larger than 256 MB": "{file} on yli 256 Mt"
 }

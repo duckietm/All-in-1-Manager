@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "não nomeado pelo furnidata de origem",
   "{count} offers left out: {reason}": "{count} ofertas deixadas de fora: {reason}",
   "{file} is not a file.": "{file} não é um ficheiro.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} não é uma pasta: escolhe a tua pasta bundled/furniture, ou desmarca \"Corrigir também as interações\"."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} não é uma pasta: escolhe a tua pasta bundled/furniture, ou desmarca \"Corrigir também as interações\".",
+  "Apply anyway": "Aplicar mesmo assim",
+  "Backup failed": "O backup falhou",
+  "Continue without checking my FurnitureData": "Continuar sem verificar o meu FurnitureData",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Desligado: se o teu FurnitureData.json não puder ser lido do servidor, a pré-visualização para. Ligado: a fusão continua e as ofertas não são verificadas com ele (só ficam de fora os mobis cujo nome aparece duas vezes em items_base).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "O backup falhou ({problem}). Aplicar mesmo assim, só com o histórico do catálogo para a desfazer?",
+  "The settings changed while the merge was read: preview it again.": "As definições mudaram enquanto a fusão era lida: faz a pré-visualização de novo.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "As definições ou a pré-visualização mudaram desde que a viste: nada foi escrito. Faz de novo a pré-visualização da fusão.",
+  "Write the merge with only the catalogue history to undo it.": "Escrever a fusão só com o histórico do catálogo para a desfazer.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "O FurnitureData.json do teu hotel não pôde ser lido do servidor ({error}): escolhe uma cópia local em \"O teu FurnitureData.json\", ou marca \"Continuar sem verificar o meu FurnitureData\".",
+  "the backup failed and you chose not to apply without it.": "o backup falhou e escolheste não aplicar sem ele.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} interações de mobis ficaram como estavam: entretanto o mobi foi colocado ou posto num inventário.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} não pode ser lido como FurnitureData: {error}",
+  "{file} is larger than 256 MB": "{file} tem mais de 256 MB"
 }

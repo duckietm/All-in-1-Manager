@@ -770,7 +770,9 @@ fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget)
     }
     if let Some(bundles) = &target.bundles {
         let bundle = class.split('*').next().unwrap_or("").trim();
-        if !bundles.contains(bundle) {
+        // Without the hotel's furnidata the name is items_base's, whose case may differ from the bundle's.
+        let found = bundles.contains(bundle) || (target.furnidata.is_none() && bundles.contains(&bundle.to_lowercase()));
+        if !found {
             return Err((Exclusion::NoBundle, format!("items_base #{id} '{name}': no {bundle}.nitro or {bundle}.hab in your furniture folder")));
         }
     }
@@ -2310,6 +2312,12 @@ mod merge_tests {
         assert_eq!(added_ids(&file), vec!["10"]);
         assert_eq!(summary(&file).excluded.get(&Exclusion::NoBundle), Some(&1));
         assert!(file.text.contains("-- excluded no-bundle: NORMAL offer 501"), "{}", file.text);
+        // Without your furnidata the name is items_base's: "Chair" finds chair.nitro.
+        let mut cased = ItemsBase::default();
+        cased.add(10, 900, "s", "bc_block_1", 0);
+        cased.add(20, 950, "s", "Chair", 0);
+        let lower = MergeTarget { bundles: Some(["bc_block_1".to_string(), "chair".to_string()].into_iter().collect()), ..MergeTarget::default() };
+        assert_eq!(added_ids(&merge_guarded(&cased, &lower)), vec!["10", "20"]);
         // The bundle list could not be read: nothing is left out on that basis.
         assert_eq!(added_ids(&merge_guarded(&items, &MergeTarget::default())), vec!["10", "20"]);
     }

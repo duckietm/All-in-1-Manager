@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "no nombrado por el furnidata de origen",
   "{count} offers left out: {reason}": "{count} ofertas dejadas fuera: {reason}",
   "{file} is not a file.": "{file} no es un archivo.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} no es una carpeta: elige tu carpeta bundled/furniture, o desmarca \"Corregir también las interacciones\"."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} no es una carpeta: elige tu carpeta bundled/furniture, o desmarca \"Corregir también las interacciones\".",
+  "Apply anyway": "Aplicar de todos modos",
+  "Backup failed": "La copia de seguridad falló",
+  "Continue without checking my FurnitureData": "Continuar sin comprobar mi FurnitureData",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Desactivado: si tu FurnitureData.json no se puede leer del servidor, la vista previa se detiene. Activado: la fusión continúa y las ofertas no se comprueban con él (solo se dejan fuera los furni cuyo nombre aparece dos veces en items_base).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "La copia de seguridad falló ({problem}). ¿Aplicar de todos modos, con solo el historial del catálogo para deshacerla?",
+  "The settings changed while the merge was read: preview it again.": "La configuración cambió mientras se leía la fusión: vuelve a hacer la vista previa.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "La configuración o la vista previa cambiaron desde que la miraste: no se escribió nada. Vuelve a hacer la vista previa de la fusión.",
+  "Write the merge with only the catalogue history to undo it.": "Escribir la fusión con solo el historial del catálogo para deshacerla.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "El FurnitureData.json de tu hotel no se pudo leer del servidor ({error}): elige una copia local en \"Tu FurnitureData.json\", o marca \"Continuar sin comprobar mi FurnitureData\".",
+  "the backup failed and you chose not to apply without it.": "la copia de seguridad falló y elegiste no aplicar sin ella.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} interacciones de furni se dejaron como estaban: mientras tanto el furni se colocó o se puso en un inventario.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} no se puede leer como FurnitureData: {error}",
+  "{file} is larger than 256 MB": "{file} ocupa más de 256 MB"
 }

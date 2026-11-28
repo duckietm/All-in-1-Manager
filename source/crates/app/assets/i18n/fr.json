@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "non nommé par le furnidata source",
   "{count} offers left out: {reason}": "{count} offres écartées : {reason}",
   "{file} is not a file.": "{file} n'est pas un fichier.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} n'est pas un dossier : choisissez votre dossier bundled/furniture, ou décochez « Corriger aussi les interactions »."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} n'est pas un dossier : choisissez votre dossier bundled/furniture, ou décochez « Corriger aussi les interactions ».",
+  "Apply anyway": "Appliquer quand même",
+  "Backup failed": "Échec de la sauvegarde",
+  "Continue without checking my FurnitureData": "Continuer sans vérifier mon FurnitureData",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Désactivé : si votre FurnitureData.json ne peut pas être lu sur le serveur, l'aperçu s'arrête. Activé : la fusion continue et les offres ne sont pas vérifiées avec lui (seuls les furni dont le nom figure deux fois dans items_base sont écartés).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "La sauvegarde a échoué ({problem}). Appliquer quand même, avec seulement l'historique du catalogue pour l'annuler ?",
+  "The settings changed while the merge was read: preview it again.": "Les réglages ont changé pendant la lecture de la fusion : refaites l'aperçu.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "Les réglages ou l'aperçu ont changé depuis que vous l'avez consulté : rien n'a été écrit. Refaites l'aperçu de la fusion.",
+  "Write the merge with only the catalogue history to undo it.": "Écrire la fusion avec seulement l'historique du catalogue pour l'annuler.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "Le FurnitureData.json de votre hôtel n'a pas pu être lu sur le serveur ({error}) : choisissez une copie locale dans « Votre FurnitureData.json », ou cochez « Continuer sans vérifier mon FurnitureData ».",
+  "the backup failed and you chose not to apply without it.": "la sauvegarde a échoué et vous avez choisi de ne pas appliquer sans elle.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} interactions de furni ont été laissées telles quelles : le furni a été posé ou mis dans un inventaire entre-temps.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} ne peut pas être lu comme FurnitureData : {error}",
+  "{file} is larger than 256 MB": "{file} dépasse 256 Mo"
 }

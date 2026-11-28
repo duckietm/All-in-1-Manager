@@ -4305,5 +4305,18 @@
   "not named by the source furnidata": "kaynak furnidata tarafından adlandırılmamış",
   "{count} offers left out: {reason}": "{count} teklif dışarıda bırakıldı: {reason}",
   "{file} is not a file.": "{file} bir dosya değil.",
-  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} bir klasör değil: bundled/furniture klasörünü seç veya \"Etkileşimleri de düzelt\" işaretini kaldır."
+  "{folder} is not a folder: choose your bundled/furniture folder, or untick \"Also fix interactions\".": "{folder} bir klasör değil: bundled/furniture klasörünü seç veya \"Etkileşimleri de düzelt\" işaretini kaldır.",
+  "Apply anyway": "Yine de uygula",
+  "Backup failed": "Yedekleme başarısız",
+  "Continue without checking my FurnitureData": "FurnitureData'mı kontrol etmeden devam et",
+  "Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).": "Kapalı: FurnitureData.json sunucudan okunamazsa önizleme durur. Açık: birleştirme devam eder ve teklifler onunla kontrol edilmez (yalnızca adı items_base'de iki kez geçen mobilyalar dışarıda bırakılır).",
+  "The backup failed ({problem}). Apply anyway, with only the catalogue history to undo it?": "Yedekleme başarısız oldu ({problem}). Geri almak için yalnızca katalog geçmişiyle yine de uygulansın mı?",
+  "The settings changed while the merge was read: preview it again.": "Birleştirme okunurken ayarlar değişti: önizlemeyi yeniden yap.",
+  "The settings or the preview changed since you looked at it: nothing was written. Preview the merge again.": "Baktığından beri ayarlar veya önizleme değişti: hiçbir şey yazılmadı. Birleştirmenin önizlemesini yeniden yap.",
+  "Write the merge with only the catalogue history to undo it.": "Birleştirmeyi, geri almak için yalnızca katalog geçmişiyle yaz.",
+  "Your hotel's FurnitureData.json could not be read from the server ({error}): choose a local copy under \"Your FurnitureData.json\", or tick \"Continue without checking my FurnitureData\".": "Otelinin FurnitureData.json dosyası sunucudan okunamadı ({error}): \"Senin FurnitureData.json dosyan\" altında yerel bir kopya seç veya \"FurnitureData'mı kontrol etmeden devam et\" seçeneğini işaretle.",
+  "the backup failed and you chose not to apply without it.": "yedekleme başarısız oldu ve onsuz uygulamamayı seçtin.",
+  "{count} furni interactions were left alone: the furni was placed or put in an inventory meanwhile.": "{count} mobilya etkileşimine dokunulmadı: mobilya bu arada yerleştirildi veya bir envantere kondu.",
+  "{file} cannot be read as a FurnitureData: {error}": "{file} bir FurnitureData olarak okunamıyor: {error}",
+  "{file} is larger than 256 MB": "{file} 256 MB'tan büyük"
 }

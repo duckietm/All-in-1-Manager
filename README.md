@@ -1496,14 +1496,28 @@ page has the rest:
   not in `items_base` are **left out** (give the rip's `missing_furnidata.json` to the furni import first, then merge
   again). Merging the same rip twice adds nothing. The preview lists the joined and new pages, the skipped and left out
   offers with the reason, and every page and offer created.
-  **Furniture bundles**: your hotel's `bundled/furniture` folder on this computer (the `.nitro` / `.hab` files, as in
-  Nitro-Files; remembered). With it, the preview also lists **furni interactions**: for every furni of the offers the
-  merge adds (never the furni of offers skipped as already sold) whose `items_base.interaction_type` is `default` (or
-  empty), the interaction its bundle's logic gives (the same mapping as the furni import: dice, trophy, postit, ...).
-  A furni with an interaction of its own is never changed. The preview also says when the ripped hotel's furnidata
-  could not be read (then products are matched by sprite id). **Apply N changes** writes the pages, offers and
-  interactions in one transaction, when nothing changed since the preview (a merge only creates pages and offers:
-  anything else is refused), and records it in the History tab. **Publish** afterwards also asks the emulator to load
+  **Source FurnitureData.json (local file)**: the ripped hotel's furnidata (filled in by itself for a rip saved in a
+  Nitro retro download, `custom/<name>/gamedata/config/FurnitureData.json`; empty: the one the rip recorded is
+  downloaded). The rip's furni are matched by its class names; when no source furnidata can be read the merge
+  **refuses**, unless **Match furni the source furnidata does not name by sprite id** (off, risky) is ticked.
+  **Your FurnitureData.json**: optional, a local copy of your hotel's (empty: the server's is read). Offers are also
+  **left out**, each listed with its reason and counted, when: the source furnidata does not name their furni; your
+  `items_base` has the furni's name more than once and your FurnitureData does not tell which row is right (the row
+  whose `sprite_id` it lists with that class name is taken, never just the lowest id; without your FurnitureData such
+  offers are always left out); your FurnitureData has no entry for the row's `sprite_id` (or another furni there); or
+  your server's furniture folder has no `.nitro` / `.hab` bundle of it (invisible in the client). What could not be
+  read is said in the preview and nothing is left out on that basis.
+  **Also fix interactions** (off by default) with **Furniture bundles**: your hotel's `bundled/furniture` folder on
+  this computer (the `.nitro` / `.hab` files, as in Nitro-Files; remembered). Then the preview also lists **furni
+  interactions**: for every furni of the offers the merge adds (never the furni of offers skipped as already sold)
+  whose `items_base.interaction_type` is `default` (or empty), the interaction its bundle's logic gives (the same
+  mapping as the furni import: dice, trophy, postit, ...). A furni with an interaction of its own is never changed,
+  nor one any `items` row uses (placed in a room or in an inventory): those are listed as skipped, furni in use, and
+  checked again at Apply. **Apply N changes** first makes a backup on the server, in the catalogue backups folder:
+  the catalogue tables (rolled back from the Backups tab) and `items_base` in a file of its own; the result shows
+  both paths. Without the catalogue history and without that backup the merge is refused; the preview shows both.
+  It then writes the pages, offers and interactions in one transaction, when nothing changed since the preview (a
+  merge only creates pages and offers: anything else is refused), and records it in the History tab. **Publish** afterwards also asks the emulator to load
   `items_base` again (RCON `updateitems`), so the new interactions count; if that fails, restart the emulator.
   **Undo** in the History tab puts the pages and offers back and, in the same go, the old interactions (only where
   `items_base` still holds what the merge wrote): the Manager keeps them in a small table of its own,

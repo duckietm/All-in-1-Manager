@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use aio_catalog_rip::furnidata::Furnidata;
 use aio_catalog_rip::manager::ManagerStats;
-use aio_catalog_rip::{Exclusion, MergeTarget, RipOptions};
+use aio_catalog_rip::{Exclusion, MergeTarget, RipOptions, SeparateBranch};
 use aio_remote::catalog_merge;
 use aio_remote::Server;
 use eframe::egui::{self, RichText};
@@ -48,6 +48,58 @@ pub(super) struct MergeTool {
     pub previews: u64,
     /// The server's FurnitureData.json as last read: (server, size and time of the file) and what it holds.
     pub server_furnidata: Option<(String, Arc<Furnidata>)>,
+    /// "Separate branch": the rip's whole page tree under one new root page, nothing joined (off: "Join my pages").
+    pub separate: bool,
+    /// The branch's root caption (empty: the ripped hotel's name).
+    pub branch_caption: String,
+    /// The root's min_rank as typed (empty: the hotel's highest rank).
+    pub branch_rank: String,
+    /// "Visible to everyone now": the root gets min_rank 1.
+    pub visible_now: bool,
+}
+
+/// The separate branch's settings, as the tab has them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct BranchSettings {
+    pub caption: String,
+    /// None: the hotel's highest rank.
+    pub rank: Option<i64>,
+    pub visible_now: bool,
+}
+
+/// The rank typed for the branch's root: empty is None (the hotel's highest), else a whole number of at least 1.
+pub(super) fn parse_rank(typed: &str) -> Result<Option<i64>, String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    match typed.parse::<i64>() {
+        Ok(rank) if rank >= 1 => Ok(Some(rank)),
+        _ => Err(tf("\"{rank}\" is not a rank: type a whole number of 1 or more, or leave it empty for your highest rank.", &[("rank", typed)])),
+    }
+}
+
+/// The branch root's min_rank: 1 when everyone may see it now, else the rank typed, else the hotel's highest (`highest`).
+pub(super) fn min_rank(typed: Option<i64>, visible_now: bool, highest: (i64, bool)) -> i64 {
+    if visible_now {
+        1
+    } else {
+        typed.unwrap_or(highest.0)
+    }
+}
+
+/// The retro download's furniture folder next to a rip saved in it: `custom/<name>/catalogue/<rip>` has
+/// `custom/<name>/gamedata/furniture`.
+pub(super) fn rip_furniture(rip: &Path) -> Option<PathBuf> {
+    let folder = rip.parent()?.parent()?.join("gamedata").join("furniture");
+    folder.is_dir().then_some(folder)
+}
+
+/// The floor and wall furni in the rip's missing_furnidata.json (0 when there is none).
+pub(super) fn missing_furni(rip: &Path) -> usize {
+    let Ok(text) = std::fs::read(rip.join("missing_furnidata.json")) else { return 0 };
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(text.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&text)) else { return 0 };
+    ["roomitemtypes", "wallitemtypes"].iter().map(|s| json[*s]["furnitype"].as_array().map_or(0, Vec::len)).sum()
 }
 
 /// What a preview was made with. Apply refuses a preview whose settings are no longer the tab's: an opt-in turned
@@ -62,6 +114,8 @@ pub(super) struct MergeSettings {
     pub fix_interactions: bool,
     /// The bundled/furniture folder (only with interactions).
     pub furniture: Option<PathBuf>,
+    /// "Separate branch" (None: "Join my pages").
+    pub branch: Option<BranchSettings>,
 }
 
 /// A merge read and worked out; nothing is written yet.
@@ -78,6 +132,11 @@ pub(super) struct MergePreview {
     pub settings: MergeSettings,
     /// Its number ([`MergeTool::previews`]): Apply writes only the preview it asked about.
     pub id: u64,
+    /// The separate branch it was made with: its root's caption and min_rank, and whether that rank is the hotel's
+    /// highest as read (false: its ranks could not be read, [`catalog_merge::FALLBACK_RANK`]).
+    pub branch: Option<(SeparateBranch, bool)>,
+    /// The furni in the rip's missing_furnidata.json (the furni import can add them first).
+    pub missing_furni: usize,
 }
 
 impl MergePreview {
@@ -111,6 +170,11 @@ impl MergeTool {
             skip_target_check: self.skip_target_check,
             fix_interactions: self.fix_interactions,
             furniture: self.interaction_folder(),
+            branch: self.separate.then(|| BranchSettings {
+                caption: self.branch_caption.trim().to_string(),
+                rank: parse_rank(&self.branch_rank).ok().flatten(),
+                visible_now: self.visible_now,
+            }),
         }
     }
 
@@ -197,15 +261,20 @@ impl Ctl {
     /// Reads the hotel's catalogue and items_base, merges the rip into it and shows what would change.
     pub(super) async fn preview_merge(self, folder: PathBuf) {
         let Some((generation, session, database)) = self.session() else { return };
-        let (settings, id) = {
+        let (settings, id, typed_rank) = {
             let mut state = self.lock();
             let furniture = state.merge.furniture().trim().to_string();
             save_furniture(&furniture);
             state.merge.folder = folder.display().to_string();
             state.merge.prefill_source(&folder);
             state.merge.previews += 1;
-            (state.merge.settings(), state.merge.previews)
+            (state.merge.settings(), state.merge.previews, parse_rank(&state.merge.branch_rank))
         };
+        if let (Some(_), Err(problem)) = (&settings.branch, &typed_rank) {
+            let problem = problem.clone();
+            self.with(generation, |s| s.status = Status::error(problem));
+            return;
+        }
         let (furniture, source, target) = (settings.furniture.clone(), settings.source.clone(), settings.target.clone());
         if state_fix_without_folder(&furniture, settings.fix_interactions) {
             self.with(generation, |s| s.status = Status::error(t("Choose your bundled/furniture folder to fix interactions, or untick \"Also fix interactions\".").into()));
@@ -226,11 +295,28 @@ impl Ctl {
             s.status = Status::ok(t("Reading the hotel's catalogue and items_base, then merging the rip ...").into());
         });
         let server = self.shared.session();
+        // A separate branch is hidden behind the hotel's highest rank unless another is typed (or everyone may see it).
+        let branch = match &settings.branch {
+            Some(b) => {
+                let highest = match aio_remote::players_admin::ranks(&session, &database).await {
+                    Ok(ranks) => catalog_merge::staff_rank(&ranks),
+                    Err(_) => catalog_merge::staff_rank(&[]),
+                };
+                Some((SeparateBranch { caption: b.caption.clone(), min_rank: min_rank(b.rank, b.visible_now, highest) }, highest.1 || b.rank.is_some() || b.visible_now))
+            }
+            None => None,
+        };
         let result = match self.merge_target(server.clone(), target, &settings).await {
-            Ok(target) => merge(session, &database, &folder, source.as_deref(), &target, furniture.as_deref()).await.map(|mut preview| {
+            Ok(target) => merge(session, &database, &folder, source.as_deref(), &target, branch.as_ref().map(|b| &b.0), furniture.as_deref()).await.map(|mut preview| {
                 preview.can_backup = server.is_some();
                 preview.settings = settings;
                 preview.id = id;
+                preview.branch = branch.map(|(mut b, found)| {
+                    if b.caption.is_empty() {
+                        b.caption = preview.hotel.clone();
+                    }
+                    (b, found)
+                });
                 preview
             }),
             Err(problem) => Err(anyhow::anyhow!(problem)),
@@ -317,7 +403,8 @@ impl Ctl {
             });
             return;
         }
-        let summary = format!("Merge of {}: {} pages and offers, {} furni interactions", preview.hotel, changes, interactions);
+        let how = if preview.branch.is_some() { " (separate branch)" } else { "" };
+        let summary = format!("Merge of {}{how}: {} pages and offers, {} furni interactions", preview.hotel, changes, interactions);
         let result = catalog_merge::apply(&session, &database, &preview.result, &summary).await;
         let backup_text = match &backup {
             Ok(b) => tf("Backup before the merge: {catalogue} and {items} on the server.", &[("catalogue", &b.catalogue), ("items", &b.items_base)]),
@@ -447,14 +534,27 @@ async fn merge(
     folder: &Path,
     source: Option<&Path>,
     target: &MergeTarget,
+    branch: Option<&SeparateBranch>,
     furniture: Option<&Path>,
 ) -> anyhow::Result<MergePreview> {
     let items = SessionItems { session: session.clone(), database: database.to_string() };
     let log = |_: &str| {};
     let options = RipOptions { use_furnidata: true, furnidata_url: source.map(|f| f.display().to_string()), ..RipOptions::default() };
-    let plan = aio_catalog_rip::merge_plan_with(folder, &options, &items, target, &log).await?;
+    let plan = aio_catalog_rip::merge_plan_with(folder, &options, &items, target, branch, &log).await?;
     let result = catalog_merge::preview(&session, database, &plan.text, &plan.items, furniture).await?;
-    Ok(MergePreview { folder: folder.to_path_buf(), hotel: plan.hotel, stats: plan.stats, notes: plan.notes, checked_interactions: furniture.is_some(), result, can_backup: false, settings: MergeSettings::default(), id: 0 })
+    Ok(MergePreview {
+        folder: folder.to_path_buf(),
+        hotel: plan.hotel,
+        stats: plan.stats,
+        notes: plan.notes,
+        checked_interactions: furniture.is_some(),
+        result,
+        can_backup: false,
+        settings: MergeSettings::default(),
+        id: 0,
+        branch: None,
+        missing_furni: missing_furni(folder),
+    })
 }
 
 /// What an exclusion reason says in the preview.
@@ -531,6 +631,32 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
             }
         });
         ui.end_row();
+        ui.label(t("How"));
+        ui.horizontal(|ui| {
+            let hint = t("A ripped page with the same path as one of yours is joined (only offers are added to it); the other pages go under \"Imported from <hotel>\"; an offer whose furni that page already sells is skipped.");
+            ui.radio_value(&mut s.merge.separate, false, t("Join my pages")).on_hover_text(hint);
+            let hint = t("Nothing is joined: the rip's whole page tree goes under one new page named after the hotel (per catalogue: normal and Builders Club), with every offer on its own page, even furni you already sell elsewhere. Reorganise it later in the Catalogue explorer. Merging the same rip again adds only what that branch lacks.");
+            ui.radio_value(&mut s.merge.separate, true, t("Separate branch")).on_hover_text(hint);
+        });
+        ui.end_row();
+        if s.merge.separate {
+            let hint = t("The caption of the branch's root page. Empty: the ripped hotel's name.");
+            ui.label(t("Root page")).on_hover_text(hint);
+            ui.add(egui::TextEdit::singleline(&mut s.merge.branch_caption).hint_text(t("Empty: the hotel's name")).desired_width(240.0)).on_hover_text(hint);
+            ui.end_row();
+            let hint = t("The root page's min_rank: only staff of this rank and up see the branch, so players do not see it before you have checked it. Its pages keep their own settings. Empty: your hotel's highest rank (from its permissions; 7 when they cannot be read).");
+            ui.label(t("Visible from rank")).on_hover_text(hint);
+            ui.horizontal(|ui| {
+                ui.add_enabled(!s.merge.visible_now, egui::TextEdit::singleline(&mut s.merge.branch_rank).hint_text(t("Empty: your highest rank")).desired_width(120.0)).on_hover_text(hint);
+                if let Err(problem) = parse_rank(&s.merge.branch_rank) {
+                    ui.label(RichText::new(problem).size(12.0).color(palette.error_text));
+                }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut s.merge.visible_now, t("Visible to everyone now")).on_hover_text(t("On: the root page gets min_rank 1, so every player sees the branch at once."));
+            ui.end_row();
+        }
         ui.label("");
         let hint = t("Off: when your FurnitureData.json cannot be read from the server, the preview stops. On: the merge goes on, and offers are not checked against it (only furni whose name items_base has twice are left out).");
         ui.checkbox(&mut s.merge.skip_target_check, RichText::new(t("Continue without checking my FurnitureData")).color(palette.error_text)).on_hover_text(hint);
@@ -592,20 +718,52 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, preview: &MergePreview, bu
     ui.label(RichText::new(preview.folder.display().to_string()).size(11.5).color(palette.muted));
     let merge = preview.stats.merge.clone().unwrap_or_default();
     let left = preview.stats.offers_unresolved + preview.stats.offers_without_products;
-    ui.label(
-        RichText::new(tf(
-            "{joined} ripped pages joined to yours, {new} new pages (under \"Imported from {hotel}\"), {added} offers added, {skipped} offers skipped (that page already sells their furni), {left} offers left out (their furni is not in items_base).",
-            &[
-                ("joined", &merge.joined_pages.to_string()),
-                ("new", &merge.new_pages.to_string()),
-                ("hotel", &preview.hotel),
-                ("added", &merge.offers_added.to_string()),
-                ("skipped", &merge.offers_skipped.to_string()),
-                ("left", &left.to_string()),
-            ],
-        ))
-        .size(12.5),
-    );
+    let excluded: usize = merge.excluded.values().sum();
+    match &preview.branch {
+        None => {
+            ui.label(RichText::new(t("Mode: join my pages")).size(12.5).strong());
+            ui.label(
+                RichText::new(tf(
+                    "{joined} ripped pages joined to yours, {new} new pages (under \"Imported from {hotel}\"), {added} offers added, {skipped} offers skipped (that page already sells their furni), {left} offers left out (their furni is not in items_base).",
+                    &[
+                        ("joined", &merge.joined_pages.to_string()),
+                        ("new", &merge.new_pages.to_string()),
+                        ("hotel", &preview.hotel),
+                        ("added", &merge.offers_added.to_string()),
+                        ("skipped", &merge.offers_skipped.to_string()),
+                        ("left", &left.to_string()),
+                    ],
+                ))
+                .size(12.5),
+            );
+        }
+        Some((branch, found)) => {
+            ui.label(RichText::new(t("Mode: separate branch")).size(12.5).strong());
+            let rank = if branch.min_rank <= 1 { t("everyone (min_rank 1)").to_string() } else { tf("rank {rank} and up (min_rank {rank})", &[("rank", &branch.min_rank.to_string())]) };
+            if merge.existing_roots > 0 {
+                ui.label(RichText::new(tf("The branch of {hotel} is there already ({count} root pages): only the pages and offers it lacks are added, its caption and min_rank stay as they are.", &[("hotel", &preview.hotel), ("count", &merge.existing_roots.to_string())])).size(12.5));
+            }
+            if merge.folders > 0 {
+                ui.label(RichText::new(tf("New root page \"{caption}\" ({count}, one per catalogue), visible to {rank}.", &[("caption", &branch.caption), ("count", &merge.folders.to_string()), ("rank", &rank)])).size(12.5));
+            }
+            if !found {
+                ui.label(RichText::new(tf("Your hotel's ranks could not be read (permissions): min_rank {rank} is used. Type the rank of your staff if that is not right.", &[("rank", &catalog_merge::FALLBACK_RANK.to_string())])).size(12.0).color(palette.error_text));
+            }
+            ui.label(
+                RichText::new(tf(
+                    "{pages} pages and {added} offers created, {skipped} offers skipped (already on that page of the branch), {left} offers left out (their furni is not in items_base), {excluded} left out by the checks below.",
+                    &[
+                        ("pages", &merge.new_pages.to_string()),
+                        ("added", &merge.offers_added.to_string()),
+                        ("skipped", &merge.offers_skipped.to_string()),
+                        ("left", &left.to_string()),
+                        ("excluded", &excluded.to_string()),
+                    ],
+                ))
+                .size(12.5),
+            );
+        }
+    }
     if !preview.stats.note.is_empty() {
         widgets::muted(ui, palette, &preview.stats.note, 12.0);
     }
@@ -617,6 +775,17 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, preview: &MergePreview, bu
     }
     if left > 0 {
         widgets::muted(ui, palette, t("Offers left out need their furni in items_base first: the rip folder's missing_furnidata.json goes to the furni import (Import Assets), then merge again."), 12.0);
+        if preview.missing_furni > 0 {
+            let hint = t("Opens the furni import with the rip's missing_furnidata.json and the retro download's furniture folder: it adds only furni items_base lacks, appends only their entries to your FurnitureData.json (a copy of it is kept), and puts them on no catalogue page. Preview the merge again afterwards.");
+            let label = tf("Import the {count} missing furni first", &[("count", &preview.missing_furni.to_string())]);
+            if ui.add_enabled(!busy, small(&label)).on_hover_text(hint).clicked() {
+                actions.push(Action::ImportMissingFurni(crate::views::import_assets::RipSource {
+                    hotel: preview.hotel.clone(),
+                    furnidata: preview.folder.join("missing_furnidata.json"),
+                    furniture: rip_furniture(&preview.folder),
+                }));
+            }
+        }
     }
     for why in Exclusion::ALL {
         let count = merge.excluded.get(&why).copied().unwrap_or(0);
@@ -636,6 +805,12 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, preview: &MergePreview, bu
         egui::CollapsingHeader::new(RichText::new(tf("Offers left out, furni not in items_base ({count})", &[("count", &missing.len().to_string())])).size(12.0))
             .id_salt("merge-missing")
             .show(ui, |ui| lines(ui, palette, &missing));
+        let picked: Vec<&String> = preview.notes.iter().filter(|n| n.starts_with("picked:")).collect();
+        if !picked.is_empty() {
+            egui::CollapsingHeader::new(RichText::new(tf("Identical duplicate rows in items_base, one picked ({count})", &[("count", &picked.len().to_string())])).size(12.0))
+                .id_salt("merge-picked")
+                .show(ui, |ui| lines(ui, palette, &picked));
+        }
         for why in Exclusion::ALL {
             let prefix = why.prefix();
             let list: Vec<&String> = preview.notes.iter().filter(|n| n.starts_with(&prefix)).collect();
@@ -759,6 +934,8 @@ mod tests {
             can_backup: true,
             settings,
             id: 1,
+            branch: None,
+            missing_furni: 0,
         });
         tool
     }
@@ -766,19 +943,65 @@ mod tests {
     #[test]
     fn a_preview_made_with_other_settings_is_stale() {
         assert!(!previewed().stale());
-        let changes: [fn(&mut MergeTool); 6] = [
+        let changes: [fn(&mut MergeTool); 7] = [
             |t| t.fix_interactions = true,
             |t| t.sprite_fallback = true,
             |t| t.skip_target_check = true,
             |t| t.source_furnidata = "C:/other/FurnitureData.json".into(),
             |t| t.target_furnidata = "C:/mine/FurnitureData.json".into(),
             |t| t.folder = "C:/rips/hotel_2".into(),
+            |t| t.separate = true,
         ];
         for change in changes {
             let mut tool = previewed();
             change(&mut tool);
             assert!(tool.stale(), "{:?}", tool.settings());
         }
+        // The branch's fields count only for a separate branch.
+        let mut joined = previewed();
+        joined.branch_caption = "LEET".into();
+        joined.visible_now = true;
+        assert!(!joined.stale());
+        let branch_changes: [fn(&mut MergeTool); 3] = [|t| t.branch_caption = "Other".into(), |t| t.branch_rank = "5".into(), |t| t.visible_now = true];
+        for change in branch_changes {
+            let mut tool = previewed();
+            tool.separate = true;
+            let settings = tool.settings();
+            tool.preview.as_mut().unwrap().settings = settings;
+            assert!(!tool.stale());
+            change(&mut tool);
+            assert!(tool.stale(), "{:?}", tool.settings());
+        }
+    }
+
+    #[test]
+    fn join_stays_the_default_and_a_branch_hides_behind_staff() {
+        let tool = MergeTool::default();
+        assert!(!tool.separate && !tool.visible_now && tool.branch_rank.is_empty());
+        assert_eq!(parse_rank(" "), Ok(None));
+        assert_eq!(parse_rank(" 5 "), Ok(Some(5)));
+        assert!(parse_rank("0").is_err() && parse_rank("admin").is_err());
+        // The hotel's highest rank, else the one typed; 1 when everyone may see it now.
+        assert_eq!(min_rank(None, false, (9, true)), 9);
+        assert_eq!(min_rank(Some(4), false, (9, true)), 4);
+        assert_eq!(min_rank(Some(4), true, (9, true)), 1);
+        assert_eq!(min_rank(None, false, catalog_merge::staff_rank(&[])), 7, "no ranks read");
+    }
+
+    #[test]
+    fn a_rips_missing_furni_and_furniture_folder_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let rip = dir.path().join("custom").join("LEET").join("catalogue").join("hotel_2026-11-28");
+        std::fs::create_dir_all(&rip).unwrap();
+        assert_eq!((missing_furni(&rip), rip_furniture(&rip)), (0, None));
+        std::fs::write(
+            rip.join("missing_furnidata.json"),
+            r#"{"roomitemtypes":{"furnitype":[{"id":1,"classname":"a"},{"id":2,"classname":"b"}]},"wallitemtypes":{"furnitype":[{"id":3,"classname":"c"}]}}"#,
+        )
+        .unwrap();
+        let furniture = dir.path().join("custom").join("LEET").join("gamedata").join("furniture");
+        std::fs::create_dir_all(&furniture).unwrap();
+        assert_eq!((missing_furni(&rip), rip_furniture(&rip)), (3, Some(furniture)));
     }
 
     #[test]

@@ -362,6 +362,17 @@ fn record_table_error(error: anyhow::Error) -> anyhow::Error {
     error.context(format!("creating {RECORD_TABLE}"))
 }
 
+/// The min_rank a separate branch's root gets when its ranks cannot be read (Arcturus' administrator).
+pub const FALLBACK_RANK: i64 = 7;
+
+/// The rank a separate branch's root is hidden behind: the hotel's highest (true), else [`FALLBACK_RANK`] (false).
+pub fn staff_rank(ranks: &[crate::players_admin::Rank]) -> (i64, bool) {
+    match ranks.iter().map(|r| r.id).max() {
+        Some(rank) if rank >= 1 => (rank, true),
+        _ => (FALLBACK_RANK, false),
+    }
+}
+
 /// The backup made before a merge: the files on the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeBackup {
@@ -753,6 +764,15 @@ mod tests {
         assert_eq!(may_apply(false, &Ok(backup.clone())), Ok(()));
         assert_eq!(may_apply(true, &Err("no SSH".into())), Ok(()), "the history undoes it");
         assert_eq!(may_apply(true, &Ok(backup)), Ok(()));
+    }
+
+    #[test]
+    fn a_separate_branch_is_hidden_behind_the_highest_rank() {
+        let rank = |id: i64| crate::players_admin::Rank { id, name: format!("rank {id}") };
+        assert_eq!(staff_rank(&[rank(1), rank(9), rank(4)]), (9, true));
+        // No ranks could be read: 7 (Arcturus' administrator), and the preview says so.
+        assert_eq!(staff_rank(&[]), (FALLBACK_RANK, false));
+        assert_eq!(FALLBACK_RANK, 7);
     }
 
     #[test]

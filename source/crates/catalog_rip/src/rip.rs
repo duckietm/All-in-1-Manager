@@ -19,7 +19,7 @@ use crate::productdata::{self, Productdata};
 use crate::gearth::{self, ConnectionInfo, Event, ExtensionInfo, Session};
 use crate::images;
 use crate::learn::Learner;
-use crate::manager::{self, ManagerExport, ManagerMode, ManagerStats, MergeTarget};
+use crate::manager::{self, ManagerExport, ManagerMode, ManagerStats, MergeTarget, SeparateBranch};
 use crate::packets::{self, CatalogIndex, CatalogPage, Headers};
 use crate::profiles::{self, DetectedBy, HeaderMap, HotelKind, HotelProfile};
 use crate::recording::{self, Recorder, SessionInfo};
@@ -1487,12 +1487,20 @@ pub struct MergePlan {
 /// furnidata from `options` or the rip's profile, as when it was ripped. Writes nothing.
 /// [`merge_plan_with`] without the hotel's furnidata and bundles.
 pub async fn merge_plan(folder: &Path, options: &RipOptions, items: &dyn ItemsSource, log: Log<'_>) -> Result<MergePlan> {
-    merge_plan_with(folder, options, items, &MergeTarget::default(), log).await
+    merge_plan_with(folder, options, items, &MergeTarget::default(), None, log).await
 }
 
-/// [`merge_plan`] with every offer checked against the hotel's furnidata and bundles (`target`). Without the source
-/// hotel's furnidata it refuses, unless `target.sprite_fallback` asks to match by sprite id.
-pub async fn merge_plan_with(folder: &Path, options: &RipOptions, items: &dyn ItemsSource, target: &MergeTarget, log: Log<'_>) -> Result<MergePlan> {
+/// [`merge_plan`] with every offer checked against the hotel's furnidata and bundles (`target`), joining pages or, with
+/// `branch`, keeping the rip in a branch of its own ([`SeparateBranch`]). Without the source hotel's furnidata it
+/// refuses, unless `target.sprite_fallback` asks to match by sprite id.
+pub async fn merge_plan_with(
+    folder: &Path,
+    options: &RipOptions,
+    items: &dyn ItemsSource,
+    target: &MergeTarget,
+    branch: Option<&SeparateBranch>,
+    log: Log<'_>,
+) -> Result<MergePlan> {
     let recording = recording::read(folder)?;
     let catalog = recording.catalog();
     if catalog.modes.is_empty() {
@@ -1549,13 +1557,13 @@ pub async fn merge_plan_with(folder: &Path, options: &RipOptions, items: &dyn It
     if target.bundles.is_none() {
         notes.push("note: the furniture bundles on your server could not be listed: offers are not checked for a missing bundle.".into());
     }
-    let export = ManagerExport { items: Some(&base), furnidata: furnidata.as_ref(), mode: ManagerMode::Merge, existing: Some(&existing), target: Some(target) };
+    let export = ManagerExport { items: Some(&base), furnidata: furnidata.as_ref(), mode: ManagerMode::Merge, existing: Some(&existing), target: Some(target), branch };
     let sql = manager::manager_sql_with(&catalog, &export);
     notes.extend(
         sql.text
             .lines()
             .filter_map(|l| l.strip_prefix("-- "))
-            .filter(|l| l.starts_with("merge:") || l.starts_with("skipped:") || l.starts_with("excluded "))
+            .filter(|l| l.starts_with("merge:") || l.starts_with("skipped:") || l.starts_with("excluded ") || l.starts_with("picked:"))
             .map(str::to_string),
     );
     let hotel = if catalog.hotel.trim().is_empty() { catalog.host.clone() } else { catalog.hotel.clone() };
@@ -1798,6 +1806,7 @@ impl Output<'_> {
                 mode: options.manager_mode,
                 existing: existing.as_ref(),
                 target: None,
+                branch: None,
             },
         );
         if !manager.stats.note.is_empty() {

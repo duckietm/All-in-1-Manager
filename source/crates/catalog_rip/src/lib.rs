@@ -59,7 +59,7 @@ use std::path::PathBuf;
 use futures::future::BoxFuture;
 
 pub use export::ItemsBase;
-pub use manager::{Exclusion, ExistingCatalogue, ExistingOffer, ExistingPage, ManagerMode, MergeTarget};
+pub use manager::{Exclusion, ExistingCatalogue, ExistingOffer, ExistingPage, ManagerMode, MergeTarget, SeparateBranch};
 pub use packets::Headers;
 pub use profiles::{
     load_profiles, profiles, save_profile, DetectedBy, HeaderMap, HotelKind, HotelProfile,

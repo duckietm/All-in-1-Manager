@@ -1064,6 +1064,8 @@ enum Action {
     PickMergeFurnidata(bool),
     PreviewMerge(std::path::PathBuf),
     ApplyMerge,
+    /// The furni import, with a rip's missing_furnidata.json.
+    ImportMissingFurni(crate::views::import_assets::RipSource),
     ImportFile(std::path::PathBuf),
     Publish,
 }
@@ -1150,6 +1152,7 @@ impl View for CatalogManagerView {
                 Action::PickMergeFurnidata(source) => ctl.spawn(move |c| c.pick_merge_furnidata(source)),
                 Action::PreviewMerge(folder) => ctl.spawn(move |c| c.preview_merge(folder)),
                 Action::ApplyMerge => ctl.spawn(|c| c.apply_merge()),
+                Action::ImportMissingFurni(source) => crate::views::import_assets::open_rip(shared, source),
                 Action::ImportFile(file) => ctl.spawn(move |c| c.import_path(file)),
                 Action::Publish => ctl.spawn(|c| c.publish()),
             }

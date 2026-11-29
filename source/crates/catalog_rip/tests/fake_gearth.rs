@@ -1173,7 +1173,7 @@ impl ItemsSource for HotelWithCatalogue {
     }
 
     async fn existing_catalogue(&self) -> anyhow::Result<Option<ExistingCatalogue>> {
-        let page = |id, parent_id, caption: &str| aio_catalog_rip::ExistingPage { id, parent_id, caption: caption.into(), catalog_type: "NORMAL".into(), order_num: 1 };
+        let page = |id, parent_id, caption: &str| aio_catalog_rip::ExistingPage { id, parent_id, caption: caption.into(), caption_save: String::new(), catalog_type: "NORMAL".into(), order_num: 1 };
         let offer = aio_catalog_rip::ExistingOffer { id: 70, page_id: 11, catalog_type: "NORMAL".into(), item_ids: "500".into(), extradata: String::new(), order_number: 1 };
         Ok(Some(ExistingCatalogue::from_rows(vec![page(10, -1, "Furni"), page(11, 10, "shop 3X3")], vec![offer])))
     }
@@ -1233,7 +1233,7 @@ async fn merge_preview_of_a_rip_folder() {
     assert!(refused.contains("furnidata") && refused.contains("FurnitureData.json"), "{refused}");
     // ... unless matching by sprite id is asked for, which the preview warns about.
     let by_sprite = MergeTarget { sprite_fallback: true, ..MergeTarget::default() };
-    let plan = aio_catalog_rip::merge_plan_with(&first.folder, &broken, &HotelWithCatalogue, &by_sprite, &log).await.unwrap();
+    let plan = aio_catalog_rip::merge_plan_with(&first.folder, &broken, &HotelWithCatalogue, &by_sprite, None, &log).await.unwrap();
     let notes: Vec<&String> = plan.notes.iter().filter(|n| n.starts_with("note:")).collect();
     assert!(notes.iter().any(|n| n.contains("furnidata could not be read")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("by sprite id")), "{notes:?}");

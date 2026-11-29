@@ -75,6 +75,8 @@ pub struct ExistingPage {
     /// -1 (or 0) for a page at the root.
     pub parent_id: i64,
     pub caption: String,
+    /// The internal name: a separate branch's root is found again by its marker ([`branch_marker`]).
+    pub caption_save: String,
     /// "NORMAL" or "BUILDER".
     pub catalog_type: String,
     pub order_num: i64,
@@ -255,6 +257,25 @@ pub struct ManagerExport<'a> {
     /// `Merge` only: the hotel's furnidata and bundles each offer is checked against ([`MergeTarget`]). None: not
     /// checked (the class name or, without one, the sprite id picks the lowest items_base id, as the other modes do).
     pub target: Option<&'a MergeTarget>,
+    /// `Merge` only: keep the rip apart in one branch of its own instead of joining pages ([`SeparateBranch`]).
+    pub branch: Option<&'a SeparateBranch>,
+}
+
+/// A merge that joins no page: the rip's whole page tree goes under one new root page per catalog_type, created once
+/// (found again on the next merge by its `caption_save` marker, [`branch_marker`]), so the owner can reorganise it later.
+/// Offers are kept on their own page even when the hotel sells that furni elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeparateBranch {
+    /// The root page's caption (empty: the hotel's name).
+    pub caption: String,
+    /// The root page's min_rank: a staff rank keeps the branch from the players until it is ready (1: everyone).
+    pub min_rank: i64,
+}
+
+/// The caption_save of a separate branch's root: `aio_branch_<hotel>` (lower case, letters and digits).
+pub fn branch_marker(hotel: &str) -> String {
+    let slug: String = hotel.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    fit(&format!("aio_branch_{slug}"), 128, &mut 0)
 }
 
 /// What a merge checks an offer's furni against before adding it, so nothing lands in the catalogue that the hotel's
@@ -702,7 +723,7 @@ fn resolve_offer(offer: &Offer, export: &ManagerExport) -> OfferIds {
 }
 
 /// [`resolve_offer`] for a merge with its [`MergeTarget`] checks: Err with why and what when the offer is left out.
-fn resolve_checked(offer: &Offer, export: &ManagerExport, target: &MergeTarget) -> Result<OfferIds, (Exclusion, String)> {
+fn resolve_checked(offer: &Offer, export: &ManagerExport, target: &MergeTarget, sold: &HashSet<i64>, picks: &mut Vec<(String, String)>) -> Result<OfferIds, (Exclusion, String)> {
     if offer.products.is_empty() {
         return Ok(OfferIds::NoProducts);
     }
@@ -710,7 +731,7 @@ fn resolve_checked(offer: &Offer, export: &ManagerExport, target: &MergeTarget) 
     let mut parts = Vec::new();
     let mut unresolved = false;
     for product in &offer.products {
-        match checked_item(product, export, target)? {
+        match checked_item(product, export, target, sold, picks)? {
             Some(id) if single => parts.push(id.to_string()),
             Some(id) => parts.push(format!("{id}:{}", product.count.max(1))),
             None => unresolved = true,
@@ -733,7 +754,7 @@ fn furnidata_name<'f>(furnidata: &'f Furnidata, kind: &str, sprite_id: i32) -> O
 }
 
 /// One product's items_base id with the [`MergeTarget`] checks (None: items_base does not have it).
-fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget) -> Result<Option<u32>, (Exclusion, String)> {
+fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget, sold: &HashSet<i64>, picks: &mut Vec<(String, String)>) -> Result<Option<u32>, (Exclusion, String)> {
     let Some(items) = export.items else { return Ok(None) };
     let kind = product.product_type.as_str();
     if kind != "s" && kind != "i" {
@@ -744,7 +765,7 @@ fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget)
         Some(name) => match items.name_rows.get(&(kind.to_string(), name.to_lowercase())).map(Vec::as_slice) {
             None | Some([]) => return Ok(None),
             Some([(id, _)]) => *id,
-            Some(rows) => choose_duplicate(name, kind, rows, target.furnidata.as_ref())?,
+            Some(rows) => choose_duplicate(name, kind, rows, target.furnidata.as_ref(), sold, picks)?,
         },
         None if target.sprite_fallback => match items.lookup(product) {
             Some(id) => id,
@@ -781,21 +802,40 @@ fn checked_item(product: &Product, export: &ManagerExport, target: &MergeTarget)
 
 /// The row among items_base rows that share an item_name (`rows`: id, sprite_id) whose sprite_id the hotel's furnidata
 /// lists with that class name; Err when it is none or more than one, or the furnidata could not be read.
-fn choose_duplicate(name: &str, kind: &str, rows: &[(u32, i32)], furnidata: Option<&Furnidata>) -> Result<u32, (Exclusion, String)> {
+/// Rows that are all alike (the same sprite) are no ambiguity: the one the hotel's catalogue sells (`sold`), else the
+/// lowest id, is picked and said in `picks` (item name in lower case, note).
+fn choose_duplicate(
+    name: &str,
+    kind: &str,
+    rows: &[(u32, i32)],
+    furnidata: Option<&Furnidata>,
+    sold: &HashSet<i64>,
+    picks: &mut Vec<(String, String)>,
+) -> Result<u32, (Exclusion, String)> {
     let ids: Vec<String> = rows.iter().map(|(id, sprite)| format!("#{id} (sprite {sprite})")).collect();
     let listed = || format!("items_base has '{name}' {} times: {}", rows.len(), ids.join(", "));
     let Some(furnidata) = furnidata else {
         return Err((Exclusion::DuplicateName, format!("{}; your FurnitureData could not be read to tell which one is right", listed())));
     };
-    let mut hits: Vec<u32> = rows
+    let mut hits: Vec<(u32, i32)> = rows
         .iter()
         .filter(|(_, sprite)| furnidata_name(furnidata, kind, *sprite).is_some_and(|c| c.eq_ignore_ascii_case(name)))
-        .map(|(id, _)| *id)
+        .copied()
         .collect();
+    hits.sort_unstable();
     hits.dedup();
     match hits.as_slice() {
-        [one] => Ok(*one),
+        [(one, _)] => Ok(*one),
         [] => Err((Exclusion::DuplicateName, format!("{}; your FurnitureData lists none of their sprites as '{name}'", listed()))),
+        // Identical rows (one name, one sprite, one type): any is right. The one the catalogue sells, else the lowest.
+        [(_, sprite), rest @ ..] if rest.iter().all(|(_, s)| s == sprite) => {
+            let sold_one = hits.iter().map(|(id, _)| *id).find(|id| sold.contains(&i64::from(*id)));
+            let id = sold_one.unwrap_or(hits[0].0);
+            let ids: Vec<String> = hits.iter().map(|(id, _)| format!("#{id}")).collect();
+            let why = if sold_one.is_some() { " (your catalogue sells it)" } else { " (the lowest)" };
+            picks.push((name.to_lowercase(), format!("picked: items_base has '{name}' {} times with sprite {sprite} ({}): picked id {id}{why}", hits.len(), ids.join(", "))));
+            Ok(id)
+        }
         _ => Err((Exclusion::DuplicateName, format!("{}; your FurnitureData lists several of their sprites as '{name}'", listed()))),
     }
 }
@@ -861,6 +901,12 @@ pub struct MergeSummary {
     pub added_items: BTreeSet<i64>,
     /// Offers left out by the [`MergeTarget`] checks, by reason.
     pub excluded: BTreeMap<Exclusion, usize>,
+    /// A [`SeparateBranch`] merge: `folders` counts its new root pages.
+    pub separate: bool,
+    /// Root pages of an earlier separate merge of this hotel found again (only what they lack is added).
+    pub existing_roots: usize,
+    /// Furni whose item_name items_base has several identical rows (same sprite and type): one was picked.
+    pub picked: usize,
 }
 
 const ROOT: i64 = -1;
@@ -885,6 +931,13 @@ struct Placed<'a> {
 struct Merger<'a, 'e> {
     kind: &'static str,
     export: &'e ManagerExport<'e>,
+    /// A separate branch: the root's caption_save marker and min_rank (None: pages are joined).
+    branch: Option<(String, i64)>,
+    /// The items_base ids the hotel's catalogue of this type sells (a duplicate row it sells is the one picked).
+    sold_ids: HashSet<i64>,
+    /// Item names whose duplicate rows were picked from already (noted once).
+    picked_seen: HashSet<String>,
+    /// The "Imported from" folder's caption, or the separate branch's root caption.
     folder_caption: String,
     /// The hotel's pages by (parent, caption key), in catalogue order.
     children: HashMap<(i64, String), Vec<i64>>,
@@ -941,14 +994,35 @@ impl<'a, 'e> Merger<'a, 'e> {
                 .push(page.id);
             owner_pages.insert(page.id, (parent, page.caption.clone()));
         }
-        let folder_caption = fit(&format!("Imported from {}", hotel.trim()), 128, &mut 0);
-        let old_folder = children
-            .get(&(ROOT, caption_key(&folder_caption)))
-            .and_then(|ids| ids.first().copied());
+        let (folder_caption, old_folder, branch) = match export.branch {
+            // A separate branch: its root is found again by its marker, whatever its caption is now.
+            Some(b) => {
+                let caption = if b.caption.trim().is_empty() { hotel.trim() } else { b.caption.trim() };
+                let marker = branch_marker(hotel);
+                let old = ordered
+                    .iter()
+                    .find(|p| p.parent_id <= 0 && p.caption_save.trim().eq_ignore_ascii_case(&marker))
+                    .map(|p| p.id);
+                (fit(caption, 128, &mut 0), old, Some((marker, b.min_rank)))
+            }
+            None => {
+                let caption = fit(&format!("Imported from {}", hotel.trim()), 128, &mut 0);
+                let old = children.get(&(ROOT, caption_key(&caption))).and_then(|ids| ids.first().copied());
+                (caption, old, None)
+            }
+        };
         let by_page = existing.max_order.get(kind);
+        let sold_ids = existing
+            .offers_by_page
+            .get(kind)
+            .map(|m| m.values().flatten().flat_map(|(ids, _)| ids.iter().copied()).collect())
+            .unwrap_or_default();
         Merger {
             kind,
             export,
+            branch,
+            sold_ids,
+            picked_seen: HashSet::new(),
             folder_caption,
             children,
             owner_pages,
@@ -969,7 +1043,7 @@ impl<'a, 'e> Merger<'a, 'e> {
             offers: Vec::new(),
             notes: Vec::new(),
             skipped: Vec::new(),
-            summary: MergeSummary::default(),
+            summary: MergeSummary { separate: export.branch.is_some(), existing_roots: usize::from(export.branch.is_some() && old_folder.is_some()), ..MergeSummary::default() },
         }
     }
 
@@ -1027,12 +1101,11 @@ impl<'a, 'e> Merger<'a, 'e> {
         let a = &mut stats.adjusted_values;
         let t = &mut stats.truncated_values;
         let caption = manager_str(&fit(&self.folder_caption, 128, t), a);
-        let save: String = self
-            .folder_caption
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
+        let save: String = match &self.branch {
+            Some((marker, _)) => marker.clone(),
+            None => self.folder_caption.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect(),
+        };
+        let min_rank = self.branch.as_ref().map_or(1, |(_, rank)| (*rank).max(1));
         let columns = vec![
             ("parent_id", ROOT.to_string()),
             ("caption_save", manager_str(&fit(&save, 128, t), a)),
@@ -1040,7 +1113,7 @@ impl<'a, 'e> Merger<'a, 'e> {
             ("page_layout", "'default_3x3'".into()),
             ("icon_color", "1".into()),
             ("icon_image", "1".into()),
-            ("min_rank", "1".into()),
+            ("min_rank", min_rank.to_string()),
             ("order_num", (self.root_order + 1).to_string()),
             ("visible", "1".into()),
             ("enabled", "1".into()),
@@ -1066,10 +1139,11 @@ impl<'a, 'e> Merger<'a, 'e> {
             has_content: false,
         });
         self.created_paths.insert(id, self.folder_caption.clone());
-        self.notes.push(format!(
-            "merge: new {} page {id} '{}' (the folder of the new pages)",
-            self.kind, self.folder_caption
-        ));
+        let what = match &self.branch {
+            Some((_, rank)) => format!("the root of the separate branch, min_rank {}", (*rank).max(1)),
+            None => "the folder of the new pages".to_string(),
+        };
+        self.notes.push(format!("merge: new {} page {id} '{}' ({what})", self.kind, self.folder_caption));
         self.new_folder = Some(id);
         self.summary.folders += 1;
         self.summary.new_pages += 1;
@@ -1155,6 +1229,8 @@ impl<'a, 'e> Merger<'a, 'e> {
         let key = caption_key(&merge_caption(row.node));
         let (parent_owner, parent_mirror) = match self.placed.get(&row.parent_id) {
             Some(parent) => (parent.owner, parent.mirror),
+            // A separate branch joins none of the hotel's pages: only its own root's, from an earlier merge.
+            None if self.branch.is_some() => (None, self.old_folder),
             None => (Some(ROOT), self.old_folder),
         };
         let owner = match parent_owner {
@@ -1187,10 +1263,17 @@ impl<'a, 'e> Merger<'a, 'e> {
         };
         let (mut added, mut skipped) = (0, 0);
         for offer in &page.offers {
+            let mut picks = Vec::new();
             let resolved = match self.export.target {
-                Some(target) => resolve_checked(offer, self.export, target),
+                Some(target) => resolve_checked(offer, self.export, target, &self.sold_ids, &mut picks),
                 None => Ok(resolve_offer(offer, self.export)),
             };
+            for (name, note) in picks {
+                if self.picked_seen.insert(name) {
+                    self.summary.picked += 1;
+                    self.skipped.push(note);
+                }
+            }
             let resolved = match resolved {
                 Ok(resolved) => resolved,
                 Err((why, detail)) => {
@@ -1301,6 +1384,9 @@ fn merge_rows(
         summary.offers_added += s.offers_added;
         summary.offers_skipped += s.offers_skipped;
         summary.ambiguous.extend(s.ambiguous);
+        summary.separate |= s.separate;
+        summary.existing_roots += s.existing_roots;
+        summary.picked += s.picked;
         summary.added_items.extend(s.added_items);
         for (why, count) in s.excluded {
             *summary.excluded.entry(why).or_default() += count;
@@ -1359,7 +1445,13 @@ pub fn manager_sql_with(catalog: &RippedCatalog, export: &ManagerExport) -> Mana
         }
         ManagerMode::Add | ManagerMode::Merge => {}
     }
-    if let Some(merge) = &stats.merge {
+    if let Some(merge) = stats.merge.as_ref().filter(|m| m.separate) {
+        let _ = writeln!(
+            text,
+            "-- Merge as a separate branch: no page joined; {} new pages ({} new root pages, {} found from an earlier merge), {} offers added, {} offers skipped (already on that page of the branch); the hotel's own pages and offers are not changed.",
+            merge.new_pages, merge.folders, merge.existing_roots, merge.offers_added, merge.offers_skipped
+        );
+    } else if let Some(merge) = &stats.merge {
         let _ = writeln!(
             text,
             "-- Merge: {} ripped pages joined to the hotel's, {} new pages, {} offers added, {} offers skipped (their furni is already sold on that page); the hotel's own pages and offers are not changed.",
@@ -1472,7 +1564,7 @@ mod tests {
     }
 
     fn page(id: i64, parent_id: i64, caption: &str, kind: &str) -> ExistingPage {
-        ExistingPage { id, parent_id, caption: caption.into(), catalog_type: kind.into(), order_num: id }
+        ExistingPage { id, parent_id, caption: caption.into(), caption_save: String::new(), catalog_type: kind.into(), order_num: id }
     }
 
     fn offer(id: i64, page_id: i64, kind: &str, item_ids: &str) -> ExistingOffer {
@@ -1661,6 +1753,7 @@ mod merge_tests {
                 id: *id,
                 parent_id: *parent,
                 caption: caption.to_string(),
+                caption_save: "mine".into(),
                 catalog_type: kind.to_string(),
                 order_num: order as i64 + 1,
             });
@@ -1698,6 +1791,7 @@ mod merge_tests {
                     id: entity.id,
                     parent_id: value["parentId"].as_i64().unwrap(),
                     caption: value["caption"].as_str().unwrap().into(),
+                    caption_save: value["captionSave"].as_str().unwrap_or("").into(),
                     catalog_type: kind.into(),
                     order_num: value["orderNum"].as_i64().unwrap(),
                 });
@@ -1724,6 +1818,7 @@ mod merge_tests {
                 mode: ManagerMode::Merge,
                 existing: Some(&hotel.existing),
                 target: None,
+                branch: None,
             },
         )
     }
@@ -2249,7 +2344,7 @@ mod merge_tests {
         let source = furnidata(&[(1, "bc_block_1"), (2, "chair")]);
         manager_sql_with(
             &guarded_rip(),
-            &ManagerExport { items: Some(items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target) },
+            &ManagerExport { items: Some(items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target), branch: None },
         )
     }
 
@@ -2294,6 +2389,40 @@ mod merge_tests {
     }
 
     #[test]
+    fn identical_duplicate_rows_are_picked_not_left_out() {
+        // bc_block_1 twice with the same sprite (900): true copies, either one is right.
+        let mut items = ItemsBase::default();
+        items.add(10, 900, "s", "bc_block_1", 0);
+        items.add(11, 900, "s", "bc_block_1", 0);
+        items.add(20, 950, "s", "chair", 0);
+        let target = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1"), (950, "chair")])), ..MergeTarget::default() };
+        let file = merge_guarded(&items, &target);
+        assert_eq!(added_ids(&file), vec!["10", "20"], "the lowest id: {}", file.text);
+        let s = summary(&file);
+        assert!(s.excluded.is_empty(), "{:?}", s.excluded);
+        assert_eq!(s.picked, 1);
+        assert!(file.text.contains("-- picked: items_base has 'bc_block_1' 2 times with sprite 900 (#10, #11): picked id 10"), "{}", file.text);
+        // The row the hotel's catalogue sells already wins.
+        let hotel = hotel(&[(1, -1, "Shop", "NORMAL"), (2, -1, "Other", "NORMAL")], &[(9, 2, "NORMAL", "11")]);
+        let source = furnidata(&[(1, "bc_block_1"), (2, "chair")]);
+        let sold = manager_sql_with(
+            &guarded_rip(),
+            &ManagerExport { items: Some(&items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(&target), branch: None },
+        );
+        assert_eq!(offers_on(&created(&hotel, &sold.text), false, 1), vec!["11", "20"], "{}", sold.text);
+        // Rows with other sprites, both listed under that name: still ambiguous, left out.
+        let mut differ = ItemsBase::default();
+        differ.add(10, 900, "s", "bc_block_1", 0);
+        differ.add(11, 901, "s", "bc_block_1", 0);
+        differ.add(20, 950, "s", "chair", 0);
+        let both = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1"), (901, "bc_block_1"), (950, "chair")])), ..MergeTarget::default() };
+        assert_eq!(summary(&merge_guarded(&differ, &both)).excluded.get(&Exclusion::DuplicateName), Some(&1));
+        // Other sprites, only one listed under that name: that one.
+        let one = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1"), (901, "other"), (950, "chair")])), ..MergeTarget::default() };
+        assert_eq!(added_ids(&merge_guarded(&differ, &one)), vec!["10", "20"]);
+    }
+
+    #[test]
     fn furni_your_client_cannot_show_are_left_out() {
         let mut items = ItemsBase::default();
         items.add(10, 900, "s", "bc_block_1", 0);
@@ -2333,7 +2462,7 @@ mod merge_tests {
         let export = |target: &MergeTarget| {
             manager_sql_with(
                 &guarded_rip(),
-                &ManagerExport { items: Some(&items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target) },
+                &ManagerExport { items: Some(&items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(target), branch: None },
             )
         };
         let off = export(&MergeTarget::default());
@@ -2341,5 +2470,139 @@ mod merge_tests {
         assert_eq!(summary(&off).excluded.get(&Exclusion::NoClassName), Some(&1));
         let on = export(&MergeTarget { sprite_fallback: true, ..MergeTarget::default() });
         assert_eq!(added_ids(&on), vec!["10", "30"]);
+    }
+
+    // ------------------------------------------------------------ separate branch
+
+    fn branch(caption: &str, min_rank: i64) -> SeparateBranch {
+        SeparateBranch { caption: caption.into(), min_rank }
+    }
+
+    fn separate(catalog: &RippedCatalog, hotel: &Hotel, branch: &SeparateBranch) -> ManagerSql {
+        let items = items();
+        manager_sql_with(
+            catalog,
+            &ManagerExport { items: Some(&items), furnidata: None, mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: None, branch: Some(branch) },
+        )
+    }
+
+    /// The created root pages (parent -1), by catalogue: (builders, id, snapshot).
+    fn roots(created: &BTreeMap<Entity, Value>) -> Vec<(bool, i64, &Value)> {
+        created.iter().filter(|(e, v)| e.page && v["parentId"] == -1).map(|(e, v)| (e.builders, e.id, v)).collect()
+    }
+
+    /// The hotel sells 1001 on its Furniture › Iced; the rip has Furniture › Iced (1001, 1002) and › Mode (1003), Rares
+    /// (1004) and, in the warehouse, Blocks (1008).
+    fn separate_case() -> (Hotel, RippedCatalog) {
+        let hotel = hotel(
+            &[(1, -1, "Furniture", "NORMAL"), (2, 1, "Iced", "NORMAL"), (3, -1, "LEET", "NORMAL"), (1, -1, "Blocks", "BUILDER")],
+            &[(40, 2, "NORMAL", "1001"), (41, 1, "BUILDER", "1008")],
+        );
+        let catalog = rip(vec![
+            mode(
+                "NORMAL",
+                vec![node(10, "Furniture", vec![node(11, "Iced", vec![]), node(12, "Mode", vec![])]), node(20, "Rares", vec![])],
+                vec![(11, vec![rip_offer(500, &[1]), rip_offer(501, &[2])]), (12, vec![rip_offer(502, &[3])]), (20, vec![rip_offer(503, &[4])])],
+            ),
+            mode("BUILDERS_CLUB", vec![node(5, "Blocks", vec![])], vec![(5, vec![rip_offer(504, &[8])])]),
+        ]);
+        (hotel, catalog)
+    }
+
+    #[test]
+    fn separate_branch_puts_the_whole_rip_under_one_root_per_catalogue() {
+        let (hotel, catalog) = separate_case();
+        let file = separate(&catalog, &hotel, &branch("LEET", 6));
+        let created = created(&hotel, &file.text);
+        let roots = roots(&created);
+        assert_eq!(roots.len(), 2, "one root per catalogue: {roots:#?}");
+        for (builders, _, root) in &roots {
+            assert_eq!(root["caption"], "LEET", "builders: {builders}");
+            assert_eq!((root["minRank"].clone(), root["visible"].clone(), root["enabled"].clone()), (json!(6), json!(true), json!(true)));
+            assert_eq!(root["captionSave"], branch_marker(HOTEL));
+        }
+        let normal = roots.iter().find(|r| !r.0).unwrap().1;
+        let bc = roots.iter().find(|r| r.0).unwrap().1;
+        assert_eq!(normal, 4, "above the hotel's pages; the owner's own page 'LEET' is not the branch");
+        let normal_root = &created[&Entity { builders: false, page: true, id: normal }];
+        assert_eq!(normal_root["orderNum"], 4, "at the end of the root");
+        // Nothing joined: Furniture and Iced are new pages under the root, in the rip's order, with its settings.
+        let pages: Vec<(&str, i64, i64)> = created
+            .iter()
+            .filter(|(e, v)| e.page && !e.builders && v["parentId"] != -1)
+            .map(|(_, v)| (v["caption"].as_str().unwrap(), v["parentId"].as_i64().unwrap(), v["orderNum"].as_i64().unwrap()))
+            .collect();
+        let furniture = created.iter().find(|(e, v)| e.page && !e.builders && v["caption"] == "Furniture").unwrap().0.id;
+        assert_eq!(pages, vec![("Furniture", normal, 1), ("Iced", furniture, 1), ("Mode", furniture, 2), ("Rares", normal, 2)]);
+        let (iced, iced_page) = created.iter().find(|(e, v)| e.page && v["caption"] == "Iced").map(|(e, v)| (e.id, v)).unwrap();
+        assert_eq!((iced_page["minRank"].clone(), iced_page["iconImage"].clone()), (json!(1), json!(7)), "children keep the rip's settings");
+        // 1001 is sold on the hotel's Iced: kept on LEET's Iced all the same.
+        assert_eq!(offers_on(&created, false, iced), vec!["1001", "1002"]);
+        let bc_pages: Vec<(&str, i64)> = created.iter().filter(|(e, v)| e.page && e.builders && v["parentId"] != -1).map(|(_, v)| (v["caption"].as_str().unwrap(), v["parentId"].as_i64().unwrap())).collect();
+        assert_eq!(bc_pages, vec![("Blocks", bc)], "the warehouse's Blocks too, though the hotel has one");
+        assert_eq!(created.keys().filter(|e| !e.page).count(), 5);
+        let s = summary(&file);
+        assert!(s.separate);
+        assert_eq!((s.joined_pages, s.new_pages, s.folders, s.offers_added, s.offers_skipped, s.existing_roots), (0, 7, 2, 5, 0, 0));
+        assert!(file.text.contains("separate branch"), "{}", file.text);
+    }
+
+    #[test]
+    fn separate_branch_caption_defaults_to_the_hotel_and_everyone_may_see_it() {
+        let (hotel, catalog) = separate_case();
+        let file = separate(&catalog, &hotel, &branch("  ", 1));
+        let created = created(&hotel, &file.text);
+        for (_, _, root) in roots(&created) {
+            assert_eq!((root["caption"].clone(), root["minRank"].clone()), (json!(HOTEL), json!(1)));
+        }
+    }
+
+    #[test]
+    fn separate_branch_twice_adds_nothing_and_then_only_what_it_lacks() {
+        let (hotel, catalog) = separate_case();
+        let first = separate(&catalog, &hotel, &branch("LEET", 6));
+        let after = imported(&hotel, &first.text);
+        // Found again by its marker, even under another caption.
+        for caption in ["LEET", "Renamed"] {
+            let second = separate(&catalog, &after, &branch(caption, 6));
+            assert!(!second.text.contains("INSERT"), "{}", second.text);
+            let s = summary(&second);
+            assert_eq!((s.new_pages, s.folders, s.offers_added, s.existing_roots), (0, 0, 0, 2));
+            assert_eq!(s.offers_skipped, 5, "already on the branch's own pages");
+        }
+        // The rip has one offer and one page more: only they are added, on the branch.
+        let (_, mut more) = separate_case();
+        more.modes[0].pages.get_mut(&11).unwrap().offers.push(rip_offer(505, &[9]));
+        more.modes[0].index.root.children.push(node(30, "New", vec![]));
+        let mode_page = more.modes[0].pages[&12].clone();
+        more.modes[0].pages.insert(30, mode_page);
+        let third = separate(&more, &after, &branch("LEET", 6));
+        let created = created(&after, &third.text);
+        assert_eq!(created.len(), 3, "{created:#?}");
+        let root = after.existing.page_tree.iter().find(|p| p.caption_save == branch_marker(HOTEL) && p.catalog_type == "NORMAL").unwrap().id;
+        let iced = after.existing.page_tree.iter().find(|p| p.caption == "Iced" && p.id != 2).unwrap().id;
+        assert_eq!(offers_on(&created, false, iced), vec!["1009"]);
+        let (new, page) = page_of(&created, "New");
+        assert_eq!(page["parentId"], root);
+        assert_eq!(offers_on(&created, false, new), vec!["1003"], "sold on the branch's Mode, not on this page");
+    }
+
+    #[test]
+    fn separate_branch_keeps_the_guards() {
+        let hotel = hotel(&[(1, -1, "Shop", "NORMAL")], &[(9, 1, "NORMAL", "10")]);
+        let source = furnidata(&[(1, "bc_block_1"), (2, "chair")]);
+        let mut items = ItemsBase::default();
+        items.add(10, 900, "s", "bc_block_1", 0);
+        items.add(20, 950, "s", "chair", 0);
+        let target = MergeTarget { furnidata: Some(furnidata(&[(900, "bc_block_1")])), ..MergeTarget::default() };
+        let leet = branch("LEET", 6);
+        let file = manager_sql_with(
+            &guarded_rip(),
+            &ManagerExport { items: Some(&items), furnidata: Some(&source), mode: ManagerMode::Merge, existing: Some(&hotel.existing), target: Some(&target), branch: Some(&leet) },
+        );
+        let created = created(&hotel, &file.text);
+        let (shop, _) = created.iter().find(|(e, v)| e.page && v["caption"] == "Shop").map(|(e, v)| (e.id, v)).unwrap();
+        assert_eq!(offers_on(&created, false, shop), vec!["10"], "sold on the hotel's Shop, kept; chair is not in your FurnitureData");
+        assert_eq!(summary(&file).excluded.get(&Exclusion::NotInFurnidata), Some(&1));
     }
 }

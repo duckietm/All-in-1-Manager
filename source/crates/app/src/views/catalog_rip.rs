@@ -852,7 +852,7 @@ async fn load_existing(select: &Select, database: &str) -> anyhow::Result<rip::E
     let db = aio_remote::sql_session::quote(database);
     let (mut pages, mut offers) = (Vec::new(), Vec::new());
     for (kind, page_table, offer_table, optional) in [("NORMAL", "catalog_pages", "catalog_items", false), ("BUILDER", "catalog_pages_bc", "catalog_items_bc", true)] {
-        let Some(page_rows) = read_windowed(select, &format!("{db}.`{page_table}`"), "id, parent_id, caption, order_num", optional).await? else { continue };
+        let Some(page_rows) = read_windowed(select, &format!("{db}.`{page_table}`"), "id, parent_id, caption, order_num, caption_save", optional).await? else { continue };
         let offer_rows = read_windowed(select, &format!("{db}.`{offer_table}`"), "id, page_id, item_ids, extradata, order_number", optional).await?.unwrap_or_default();
         for row in page_rows {
             let Some(id) = row.first().and_then(sql_int) else { continue };
@@ -860,6 +860,7 @@ async fn load_existing(select: &Select, database: &str) -> anyhow::Result<rip::E
                 id,
                 parent_id: row.get(1).and_then(sql_int).unwrap_or(-1),
                 caption: row.get(2).map(sql_text).unwrap_or_default(),
+                caption_save: row.get(4).map(sql_text).unwrap_or_default(),
                 catalog_type: kind.into(),
                 order_num: row.get(3).and_then(sql_int).unwrap_or(0),
             });
@@ -964,7 +965,7 @@ mod tests {
         // 3 windows per table (10,000 + 10,000 + 5,000), then the one missing BC table (its offers are not read),
         // then the id sequences.
         assert_eq!(seen.len(), 8, "{seen:#?}");
-        assert_eq!(seen[0], format!("SELECT id, parent_id, caption, order_num FROM `habbo`.`catalog_pages` WHERE id > {} ORDER BY id LIMIT 10000", i64::MIN));
+        assert_eq!(seen[0], format!("SELECT id, parent_id, caption, order_num, caption_save FROM `habbo`.`catalog_pages` WHERE id > {} ORDER BY id LIMIT 10000", i64::MIN));
         assert!(seen[1].contains("WHERE id > 10000 ORDER BY id LIMIT 10000"), "{}", seen[1]);
         assert!(seen[3].starts_with("SELECT id, page_id, item_ids, extradata, order_number FROM `habbo`.`catalog_items` WHERE"), "{}", seen[3]);
         assert!(seen[7].contains("catalog_id_sequences"));

@@ -644,7 +644,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
             ui.label(t("Root page")).on_hover_text(hint);
             ui.add(egui::TextEdit::singleline(&mut s.merge.branch_caption).hint_text(t("Empty: the hotel's name")).desired_width(240.0)).on_hover_text(hint);
             ui.end_row();
-            let hint = t("The root page's min_rank: only staff of this rank and up see the branch, so players do not see it before you have checked it. Its pages keep their own settings. Empty: your hotel's highest rank (from its permissions; 7 when they cannot be read).");
+            let hint = t("The root page's min_rank: only staff of this rank and up see the branch, so players do not see it before you have checked it. Every page of the branch gets it; in the Builders Club the root page is hidden instead. Empty: your hotel's highest rank (from its permissions; 7 when they cannot be read).");
             ui.label(t("Visible from rank")).on_hover_text(hint);
             ui.horizontal(|ui| {
                 ui.add_enabled(!s.merge.visible_now, egui::TextEdit::singleline(&mut s.merge.branch_rank).hint_text(t("Empty: your highest rank")).desired_width(120.0)).on_hover_text(hint);
@@ -745,6 +745,9 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, preview: &MergePreview, bu
             }
             if merge.folders > 0 {
                 ui.label(RichText::new(tf("New root page \"{caption}\" ({count}, one per catalogue), visible to {rank}.", &[("caption", &branch.caption), ("count", &merge.folders.to_string()), ("rank", &rank)])).size(12.5));
+            }
+            if branch.min_rank > 1 {
+                widgets::muted(ui, palette, t("Every page of the branch gets that min_rank. The Builders Club warehouse has no min_rank: its root page is hidden instead (visible 0); show it in the Catalogue explorer when it is ready."), 12.0);
             }
             if !found {
                 ui.label(RichText::new(tf("Your hotel's ranks could not be read (permissions): min_rank {rank} is used. Type the rank of your staff if that is not right.", &[("rank", &catalog_merge::FALLBACK_RANK.to_string())])).size(12.0).color(palette.error_text));

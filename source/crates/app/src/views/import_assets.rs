@@ -73,7 +73,8 @@ fn rip_source() -> Option<RipSource> {
 /// The server's FurnitureData.json as read for appending a rip's furni: what it holds, and its SHA-256 (the file is
 /// replaced only while it still has it).
 struct ServerFurnidata {
-    json: Value,
+    /// The file as it is (entries are appended into this text, so the server's own stay byte for byte).
+    text: String,
     sha256: String,
 }
 
@@ -82,8 +83,14 @@ async fn read_server_furnidata(server: &dyn Server) -> anyhow::Result<ServerFurn
     let Some(bytes) = server.read_file(&path, 256 << 20).await? else {
         fail!("{}", tf("{file} is larger than 256 MB", &[("file", &path)]));
     };
-    let json = serde_json::from_slice(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes)).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
-    Ok(ServerFurnidata { json, sha256: furni_import::sha256_hex(&bytes) })
+    let sha256 = furni_import::sha256_hex(&bytes);
+    let text = String::from_utf8(bytes).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    Ok(ServerFurnidata { text, sha256 })
+}
+
+/// How many of `appended`'s entries are of the furni the plan adds.
+fn kept(appended: &furni_import::Appended, names: &std::collections::HashSet<String>) -> usize {
+    appended.new.iter().flatten().filter(|e| e["classname"].as_str().is_some_and(|n| names.contains(&n.trim().to_lowercase()))).count()
 }
 
 /// A rip's furni appended to the server's FurnitureData.json, as checked.
@@ -408,6 +415,8 @@ struct Output {
     furnidata: Option<(PathBuf, Option<String>)>,
     /// The imported furni's .hab files and icons that are here but not on the server.
     missing_files: Vec<furni_import::ClientFile>,
+    /// A rip's furni: the upload never overwrites a file on the server.
+    keep_existing: bool,
 }
 
 pub struct ImportAssetsStep {
@@ -671,12 +680,14 @@ impl ImportAssetsStep {
         let state = furni_import::inspect(server.as_ref()).await?;
         let (database, pages) = (state.database.clone(), state.pages.clone());
         let server_file = read_server_furnidata(server.as_ref()).await?;
-        // The ids the client will know them by: the server's for what it lists, the appended ones else.
-        let appended = furni_import::append_furnidata(&server_file.json, &additions);
+        let index = furni_import::index_furnidata(&server_file.text).map_err(|e| anyhow::anyhow!("{e}"))?;
+        // The ids the client will know them by: the server's for what it lists, else free ones (in its file and in
+        // items_base).
+        let appended = furni_import::append_furnidata(&index, &additions, &state.sprite_ids);
+        drop(index);
         let (plan_source, folder) = (appended.plan_source.clone(), furniture.clone());
-        let mut plan = tokio::task::spawn_blocking(move || furni_import::plan(&plan_source, &folder, &state)).await?;
-        plan.uncatalogued.clear();
-        let (_, added) = furni_import::keep_appended(&server_file.json, &appended.furnidata, &new_names(&plan));
+        let plan = tokio::task::spawn_blocking(move || furni_import::rip_plan(&plan_source, &folder, &state)).await?;
+        let added = kept(&appended, &new_names(&plan));
         let (new, no_bundle) = (plan.new.len(), plan.no_bundle.len());
         {
             let mut form = self.form.lock();
@@ -716,28 +727,39 @@ impl ImportAssetsStep {
 
         // FurnitureData.json: the entries of the furni added, appended to the file as it was when checked.
         log("> FurnitureData.json");
+        log("  It is written first, then items_base: if the import stops after it, running it again finds the entries there and adds only the furni items_base still lacks.");
         let now = read_server_furnidata(server).await?;
         if now.sha256 != rip.sha256 {
             fail!("{}", t("Your FurnitureData.json on the server changed since the check: nothing was written. Check again."));
         }
-        let (furnidata, added) = furni_import::keep_appended(&now.json, &rip.appended.furnidata, &new_names(&plan));
+        let written = furni_import::appended_text(&now.text, &rip.appended, &new_names(&plan))
+            .and_then(|new| match new {
+                Some((text, count)) => furni_import::check_append_only(&now.text, &text).map(|()| Some((text, count))),
+                None => Ok(None),
+            })
+            .map_err(|problem| anyhow::anyhow!("{}", tf("Your FurnitureData.json would get more than new entries ({problem}): nothing was written.", &[("problem", &problem)])))?;
+        drop(now.text);
+        let added = written.as_ref().map_or(0, |(_, count)| *count);
         let (_, _, folder) = sources();
         let stamp = aio_core::config_dir::timestamp();
         let local_dir = folder.join("Import_SQL");
         std::fs::create_dir_all(&local_dir)?;
         let directory = server_tools::backup_directory();
         server.run_as_root(&format!("install -d -m 700 {directory}")).await?;
-        let mut output = Output { caption: caption.clone(), furniture: plan.new.len(), catalogue_items: if catalogue { plan.new.len() } else { 0 }, ..Output::default() };
-        if added > 0 {
-            if let Err(problem) = furni_import::check_append_only(&now.json, &furnidata) {
-                fail!("{problem}");
-            }
+        let mut output = Output { caption: caption.clone(), furniture: plan.new.len(), catalogue_items: if catalogue { plan.new.len() } else { 0 }, keep_existing: true, ..Output::default() };
+        if let Some((text, _)) = written {
             let local_json = local_dir.join(format!("FurnitureData_rip_{stamp}.json"));
-            std::fs::write(&local_json, serde_json::to_string(&furnidata)?)?;
+            std::fs::write(&local_json, text)?;
             log(&format!("  The new FurnitureData.json is kept in {}", local_json.display()));
             let remote_json = format!("{directory}/import-rip-{stamp}.json");
             server.upload(&local_json, &remote_json, &|_| {}).await?;
-            let old = furni_import::put_furniture_data_guarded(server, &remote_json, &now.sha256, &log).await?;
+            let old = match furni_import::put_furniture_data_guarded(server, &remote_json, &now.sha256, &log).await {
+                Ok(old) => old,
+                Err(error) if format!("{error:#}").contains("changed since it was read") || format!("{error:#}").contains("is not there any more") => {
+                    fail!("{}", t("Your FurnitureData.json on the server changed since the check: nothing was written. Check again."));
+                }
+                Err(error) => return Err(error),
+            };
             output.furnidata = Some((local_json, old));
             ui.done(&tf("{count} entries appended", &[("count", &added.to_string())]));
         } else {
@@ -1274,7 +1296,7 @@ impl InstallStep for ImportAssetsStep {
             ui.done(&tf("{count} sprite_ids", &[("count", &plan.moved.len().to_string())]));
         }
         let mut output =
-            Output { result: Some(result.clone()), caption: caption.clone(), furniture: plan.new.len(), catalogue_items: plan.new.len() + extra, local_sql: Some(local_sql), furnidata: None, missing_files: Vec::new() };
+            Output { result: Some(result.clone()), caption: caption.clone(), furniture: plan.new.len(), catalogue_items: plan.new.len() + extra, local_sql: Some(local_sql), furnidata: None, missing_files: Vec::new(), keep_existing: false };
 
         if let Some(prepared) = prepared {
             // The ids are in the database now: the merge keeps them, and the merged file is kept here.
@@ -1378,6 +1400,8 @@ pub struct Imported {
     pub furnidata: Option<(PathBuf, Option<String>)>,
     /// The imported furni's .hab files and icons that the server does not have.
     pub missing_files: Vec<furni_import::ClientFile>,
+    /// A rip's furni: the upload never overwrites a file on the server.
+    pub keep_existing: bool,
 }
 
 impl From<Output> for Imported {
@@ -1390,6 +1414,7 @@ impl From<Output> for Imported {
             local_sql: o.local_sql,
             furnidata: o.furnidata,
             missing_files: o.missing_files,
+            keep_existing: o.keep_existing,
         }
     }
 }
@@ -1403,7 +1428,7 @@ pub struct FileUpload {
 }
 
 /// Uploads `files` to the server the window is logged in to, on the runtime; `state` shows how far it is.
-pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, state: Arc<Mutex<FileUpload>>) {
+pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, keep_existing: bool, state: Arc<Mutex<FileUpload>>) {
     let Some(server) = shared.session() else {
         state.lock().result = Some(Err(t("Not connected to the server: log in again and run the import once more.").into()));
         return;
@@ -1415,7 +1440,7 @@ pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, sta
             state.lock().sent = bytes;
             ctx.request_repaint();
         };
-        let result = furni_import::upload_client_files(server.as_ref(), &files, &progress).await;
+        let result = furni_import::upload_client_files(server.as_ref(), &files, keep_existing, &progress).await;
         let mut s = state.lock();
         s.running = false;
         s.result = Some(match result {

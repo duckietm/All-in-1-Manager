@@ -262,6 +262,8 @@ pub struct DbState {
     pub items_base: usize,
     /// The sprite_id and type of every items_base row, by item_name in lower case (the first row of a name).
     pub sprites: HashMap<String, (i64, char)>,
+    /// The (type, sprite_id) of every items_base row: ids a new FurnitureData.json entry may not take.
+    pub sprite_ids: HashSet<(char, i64)>,
     /// The offer ids the catalogue items use (above 0).
     pub offer_ids: HashSet<i64>,
     /// (catalogue item id, offer_id) by catalog_name in lower case.
@@ -693,6 +695,7 @@ pub fn parse_state(output: &str) -> DbState {
                 state.names.insert(name.trim().to_lowercase());
                 if let (Ok(sprite), Some(kind)) = (sprite.parse::<i64>(), kind.chars().next()) {
                     state.sprites.entry(name.trim().to_lowercase()).or_insert((sprite, kind));
+                    state.sprite_ids.insert((kind, sprite));
                 }
                 // Floor and wall furni only; pets ("a0 pet0") and the like have no furni of their own. (HabFurniScan)
                 if let (Ok(id), true) = (id.parse::<i64>(), matches!(*kind, "s" | "i") && !name.starts_with("a0")) {
@@ -870,54 +873,91 @@ fn entries<'v>(furnidata: &'v Value, section: &str) -> &'v [Value] {
     furnidata[section]["furnitype"].as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
-/// The list of a section, made when the file has none.
-fn entries_mut<'v>(furnidata: &'v mut Value, section: &str) -> Option<&'v mut Vec<Value>> {
-    let object = furnidata.as_object_mut()?;
-    let section = object.entry(section).or_insert_with(|| serde_json::json!({}));
-    let list = section.as_object_mut()?.entry("furnitype").or_insert_with(|| Value::Array(Vec::new()));
-    list.as_array_mut()
-}
-
 fn classname(entry: &Value) -> &str {
     entry.get("classname").and_then(Value::as_str).unwrap_or("").trim()
 }
 
-/// The server's FurnitureData.json with a rip's missing furni appended ([`append_furnidata`]).
+/// Of a FurnitureData.json, only what appending needs: per section (floor, wall) each entry's id and classname. A
+/// hotel's file is tens of MB: it is not held as a whole tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FurnidataIndex {
+    pub sections: [Vec<(Option<i64>, String)>; 2],
+}
+
+#[derive(serde::Deserialize, Default)]
+struct LightFile {
+    #[serde(default)]
+    roomitemtypes: LightSection,
+    #[serde(default)]
+    wallitemtypes: LightSection,
+}
+
+#[derive(serde::Deserialize, Default)]
+struct LightSection {
+    #[serde(default)]
+    furnitype: Vec<LightEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct LightEntry {
+    #[serde(default)]
+    id: Value,
+    #[serde(default)]
+    classname: Option<String>,
+}
+
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// The [`FurnidataIndex`] of a FurnitureData.json's text.
+pub fn index_furnidata(text: &str) -> std::result::Result<FurnidataIndex, String> {
+    let file: LightFile = serde_json::from_str(without_bom(text)).map_err(|e| format!("FurnitureData.json: {e}"))?;
+    let list = |s: LightSection| s.furnitype.into_iter().map(|e| (e.id.as_i64().or_else(|| e.id.as_str()?.trim().parse().ok()), e.classname.unwrap_or_default().trim().to_string())).collect();
+    Ok(FurnidataIndex { sections: [list(file.roomitemtypes), list(file.wallitemtypes)] })
+}
+
+/// A rip's missing furni to append to the server's FurnitureData.json ([`append_furnidata`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appended {
-    /// The server's file with the new entries after its own (its own exactly as they were).
-    pub furnidata: Value,
-    /// What the import plans with, in the order of the additions: the server's entry for a furni it lists already,
-    /// else the appended one with the id it got.
+    /// Per section (floor, wall): the entries to append, with the ids they get.
+    pub new: [Vec<Value>; 2],
+    /// What the import plans with, in the order of the additions: for a furni the server lists already its id and
+    /// classname, else the appended entry.
     pub plan_source: Value,
     pub added: usize,
     /// Classnames the server lists already: their entry and id stay.
     pub already: Vec<String>,
-    /// (classname, its id in the additions, the id it got) where the server (or an earlier addition) uses that id.
+    /// (classname, its id in the additions, the id it got) where the server, items_base or an addition before uses it.
     pub renumbered: Vec<(String, i64, i64)>,
 }
 
-/// Appends the furni of `additions` (a FurnitureData.json, e.g. a rip's missing_furnidata.json) that `server` does not
-/// list (by classname) to the end of its lists. Nothing of the server's file is changed, moved or removed; an id the
-/// server (or an addition before) uses gets the next free id above all of them, per list. A classname listed twice
-/// counts once.
-pub fn append_furnidata(server: &Value, additions: &Value) -> Appended {
-    let mut out = Appended { furnidata: server.clone(), plan_source: serde_json::json!({}), ..Appended::default() };
-    let listed: HashMap<String, &Value> = SECTIONS.iter().flat_map(|s| entries(server, s)).map(|e| (classname(e).to_lowercase(), e)).filter(|(n, _)| !n.is_empty()).collect();
+/// The furni of `additions` (a FurnitureData.json, e.g. a rip's missing_furnidata.json) that `server` does not list (by
+/// classname), to append. An id the server's file, items_base (`used`: type and sprite_id of its rows) or an addition
+/// before uses gets the next free id above all of them, per list. A classname listed twice counts once.
+pub fn append_furnidata(server: &FurnidataIndex, additions: &Value, used: &HashSet<(char, i64)>) -> Appended {
+    let mut out = Appended { plan_source: serde_json::json!({}), ..Appended::default() };
+    let listed: HashMap<String, (Option<i64>, &str)> =
+        server.sections.iter().flatten().filter(|(_, n)| !n.is_empty()).map(|(id, n)| (n.to_lowercase(), (*id, n.as_str()))).collect();
     let mut seen = HashSet::new();
-    for section in SECTIONS {
-        let mut taken: HashSet<i64> = entries(server, section).iter().filter_map(|e| e.get("id").and_then(Value::as_i64)).collect();
+    for (index, (section, kind)) in SECTIONS.iter().zip(['s', 'i']).enumerate() {
+        let mut taken: HashSet<i64> = server.sections[index].iter().filter_map(|(id, _)| *id).collect();
+        taken.extend(used.iter().filter(|(k, _)| *k == kind).map(|(_, id)| *id));
         let mut planned: Vec<Value> = Vec::new();
-        // Indexes into `planned` of the new entries, and of those that need another id.
         let (mut new, mut renumber) = (Vec::new(), Vec::new());
         for entry in entries(additions, section) {
             let name = classname(entry);
             if name.is_empty() || !seen.insert(name.to_lowercase()) {
                 continue;
             }
-            if let Some(theirs) = listed.get(&name.to_lowercase()) {
+            if let Some((id, theirs)) = listed.get(&name.to_lowercase()) {
                 out.already.push(name.to_string());
-                planned.push((*theirs).clone());
+                let mut entry = entry.clone();
+                entry["classname"] = Value::from(*theirs);
+                if let Some(id) = id {
+                    entry["id"] = Value::from(*id);
+                }
+                planned.push(entry);
                 continue;
             }
             match entry.get("id").and_then(Value::as_i64) {
@@ -928,89 +968,271 @@ pub fn append_furnidata(server: &Value, additions: &Value) -> Appended {
             planned.push(entry.clone());
         }
         let mut next = taken.iter().copied().max().unwrap_or(0) + 1;
-        for index in renumber {
+        for at in renumber {
             while taken.contains(&next) {
                 next += 1;
             }
             taken.insert(next);
-            let entry = &mut planned[index];
+            let entry = &mut planned[at];
             out.renumbered.push((classname(entry).to_string(), entry.get("id").and_then(Value::as_i64).unwrap_or(0), next));
             entry["id"] = Value::from(next);
         }
-        if !new.is_empty() {
-            if let Some(list) = entries_mut(&mut out.furnidata, section) {
-                list.extend(new.iter().map(|i| planned[*i].clone()));
-                out.added += new.len();
-            }
-        }
-        out.plan_source[section] = serde_json::json!({ "furnitype": planned });
+        out.added += new.len();
+        out.new[index] = new.iter().map(|at| planned[*at].clone()).collect();
+        out.plan_source[*section] = serde_json::json!({ "furnitype": planned });
     }
     out
 }
 
-/// `server` with only those entries `appended` ([`Appended::furnidata`]) adds after the server's own whose classname
-/// is in `keep` (lower case), with their ids; and how many. Nothing kept: `server` as it is.
-pub fn keep_appended(server: &Value, appended: &Value, keep: &HashSet<String>) -> (Value, usize) {
-    let mut out = server.clone();
+/// Where a FurnitureData.json's furni lists are in its text, per section (floor, wall): the byte after its last entry
+/// (after the `[` when it is empty), the `]` that closes it, and whether it is empty.
+type ListEnds = [(usize, usize, bool); 2];
+
+struct Scan<'t> {
+    bytes: &'t [u8],
+    at: usize,
+}
+
+impl<'t> Scan<'t> {
+    fn space(&mut self) {
+        while self.bytes.get(self.at).is_some_and(|b| b.is_ascii_whitespace()) {
+            self.at += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.space();
+        self.bytes.get(self.at).copied()
+    }
+
+    fn eat(&mut self, byte: u8) -> std::result::Result<(), String> {
+        if self.peek() == Some(byte) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(format!("FurnitureData.json: '{}' expected at byte {}", byte as char, self.at))
+        }
+    }
+
+    fn string(&mut self) -> std::result::Result<&'t str, String> {
+        self.eat(b'"')?;
+        let start = self.at;
+        while let Some(&b) = self.bytes.get(self.at) {
+            match b {
+                b'\\' => self.at += 2,
+                b'"' => {
+                    self.at += 1;
+                    return std::str::from_utf8(&self.bytes[start..self.at - 1]).map_err(|e| e.to_string());
+                }
+                _ => self.at += 1,
+            }
+        }
+        Err("FurnitureData.json: a text that does not end".into())
+    }
+
+    fn value(&mut self) -> std::result::Result<(), String> {
+        match self.peek() {
+            Some(b'"') => self.string().map(|_| ()),
+            Some(open @ (b'{' | b'[')) => {
+                let close = if open == b'{' { b'}' } else { b']' };
+                self.at += 1;
+                if self.peek() == Some(close) {
+                    self.at += 1;
+                    return Ok(());
+                }
+                loop {
+                    if open == b'{' {
+                        self.string()?;
+                        self.eat(b':')?;
+                    }
+                    self.value()?;
+                    match self.peek() {
+                        Some(b',') => self.at += 1,
+                        Some(b) if b == close => {
+                            self.at += 1;
+                            return Ok(());
+                        }
+                        _ => return Err(format!("FurnitureData.json: ',' expected at byte {}", self.at)),
+                    }
+                }
+            }
+            Some(_) => {
+                while self.bytes.get(self.at).is_some_and(|b| !matches!(b, b',' | b'}' | b']') && !b.is_ascii_whitespace()) {
+                    self.at += 1;
+                }
+                Ok(())
+            }
+            None => Err("FurnitureData.json ends too early".into()),
+        }
+    }
+
+    /// The members of the object here: `found` is called at each value with its key (and then must read the value).
+    fn members(&mut self, found: &mut dyn FnMut(&mut Self, &str) -> std::result::Result<(), String>) -> std::result::Result<(), String> {
+        self.eat(b'{')?;
+        if self.peek() == Some(b'}') {
+            self.at += 1;
+            return Ok(());
+        }
+        loop {
+            let key = self.string()?.to_string();
+            self.eat(b':')?;
+            found(self, &key)?;
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b'}') => {
+                    self.at += 1;
+                    return Ok(());
+                }
+                _ => return Err(format!("FurnitureData.json: ',' expected at byte {}", self.at)),
+            }
+        }
+    }
+
+    /// The array here, read: (the byte after its last value or `[`, its `]`, empty).
+    fn list(&mut self) -> std::result::Result<(usize, usize, bool), String> {
+        self.eat(b'[')?;
+        let mut end = self.at;
+        if self.peek() == Some(b']') {
+            let close = self.at;
+            self.at += 1;
+            return Ok((end, close, true));
+        }
+        loop {
+            self.value()?;
+            end = self.at;
+            match self.peek() {
+                Some(b',') => self.at += 1,
+                Some(b']') => {
+                    let close = self.at;
+                    self.at += 1;
+                    return Ok((end, close, false));
+                }
+                _ => return Err(format!("FurnitureData.json: ',' expected at byte {}", self.at)),
+            }
+        }
+    }
+}
+
+/// The [`ListEnds`] of a FurnitureData.json's text; Err when it is no such file or a list is missing.
+fn list_ends(text: &str) -> std::result::Result<ListEnds, String> {
+    let offset = text.len() - without_bom(text).len();
+    let mut scan = Scan { bytes: text.as_bytes(), at: offset };
+    let mut ends: [Option<(usize, usize, bool)>; 2] = [None, None];
+    scan.members(&mut |scan, key| match SECTIONS.iter().position(|s| *s == key) {
+        Some(index) if scan.peek() == Some(b'{') => scan.members(&mut |scan, key| {
+            if key == "furnitype" && scan.peek() == Some(b'[') {
+                ends[index] = Some(scan.list()?);
+                Ok(())
+            } else {
+                scan.value()
+            }
+        }),
+        _ => scan.value(),
+    })?;
+    if scan.peek().is_some() {
+        return Err("FurnitureData.json: more after its end".into());
+    }
+    match ends {
+        [Some(floor), Some(wall)] => Ok([floor, wall]),
+        _ => Err("FurnitureData.json has no roomitemtypes.furnitype or wallitemtypes.furnitype list".into()),
+    }
+}
+
+/// `original` (the server's FurnitureData.json, as text) with the entries of `appended` whose classname is in `keep`
+/// (lower case) written after the last entry of their list; every other byte stays as it was. None: nothing to add.
+pub fn appended_text(original: &str, appended: &Appended, keep: &HashSet<String>) -> std::result::Result<Option<(String, usize)>, String> {
+    let ends = list_ends(original)?;
+    let mut inserts: Vec<(usize, String)> = Vec::new();
     let mut count = 0;
-    for section in SECTIONS {
-        let own = entries(server, section).len();
-        let wanted: Vec<Value> = entries(appended, section).iter().skip(own).filter(|e| keep.contains(&classname(e).to_lowercase())).cloned().collect();
+    for (index, (end, _, empty)) in ends.iter().enumerate() {
+        let wanted: Vec<String> = appended.new[index].iter().filter(|e| keep.contains(&classname(e).to_lowercase())).map(Value::to_string).collect();
         if wanted.is_empty() {
             continue;
         }
         count += wanted.len();
-        if let Some(list) = entries_mut(&mut out, section) {
-            list.extend(wanted);
-        }
+        inserts.push((*end, format!("{}{}", if *empty { "" } else { "," }, wanted.join(","))));
     }
     if count == 0 {
-        return (server.clone(), 0);
+        return Ok(None);
     }
-    (out, count)
+    inserts.sort_by_key(|(at, _)| *at);
+    let mut out = String::with_capacity(original.len() + inserts.iter().map(|(_, s)| s.len()).sum::<usize>());
+    let mut from = 0;
+    for (at, text) in &inserts {
+        out.push_str(&original[from..*at]);
+        out.push_str(text);
+        from = *at;
+    }
+    out.push_str(&original[from..]);
+    Ok(Some((out, count)))
 }
 
-/// Err unless `new` is `old` with entries only appended to its furni lists: every other value and every entry of
-/// `old` the same, in the same place. The guard before a rip's furni change the server's FurnitureData.json.
-pub fn check_append_only(old: &Value, new: &Value) -> std::result::Result<(), String> {
-    let (Some(old_map), Some(new_map)) = (old.as_object(), new.as_object()) else {
-        return if old == new { Ok(()) } else { Err("FurnitureData.json would be replaced by another kind of file".into()) };
-    };
-    for (key, value) in old_map {
-        let Some(now) = new_map.get(key) else { return Err(format!("FurnitureData.json would lose its '{key}'")) };
-        if !SECTIONS.contains(&key.as_str()) {
-            if now != value {
-                return Err(format!("FurnitureData.json's '{key}' would change"));
-            }
-            continue;
+/// Err unless `new` is `old` with only entries added at the end of its two furni lists: every byte of `old` the same
+/// and in the same order, `new` a FurnitureData.json, and no added classname one `old` lists. The guard before a rip's
+/// furni change the server's FurnitureData.json.
+pub fn check_append_only(old: &str, new: &str) -> std::result::Result<(), String> {
+    serde_json::from_str::<serde::de::IgnoredAny>(without_bom(new)).map_err(|e| format!("the new file is no JSON ({e})"))?;
+    let (before, after) = (list_ends(old)?, list_ends(new)?);
+    let names: HashSet<String> = index_furnidata(old)?.sections.iter().flatten().map(|(_, n)| n.to_lowercase()).collect();
+    // The two lists in the order they are in the text.
+    let mut order = [0, 1];
+    order.sort_by_key(|i| before[*i].0);
+    let (mut old_at, mut new_at) = (0, 0);
+    for index in order {
+        let (end, close, empty) = before[index];
+        let (_, new_close, _) = after[index];
+        // Everything up to the end of the list's last entry is unchanged.
+        let same = &old[old_at..end];
+        if new.get(new_at..new_at + same.len()) != Some(same) {
+            return Err(format!("the text before the end of {} would change", SECTIONS[index]));
         }
-        let (Some(section), Some(now_section)) = (value.as_object(), now.as_object()) else {
-            if now != value {
-                return Err(format!("FurnitureData.json's '{key}' would change"));
-            }
-            continue;
+        new_at += same.len();
+        // Then only new entries, and the list's closing as it was.
+        let tail = &old[end..close];
+        let Some(added) = new.get(new_at..new_close).and_then(|s| s.strip_suffix(tail)) else {
+            return Err(format!("the end of {} would change", SECTIONS[index]));
         };
-        for (field, inner) in section {
-            if field == "furnitype" {
-                continue;
-            }
-            if now_section.get(field) != Some(inner) {
-                return Err(format!("FurnitureData.json's '{key}.{field}' would change"));
-            }
-        }
-        let before = entries(old, key);
-        let after = entries(new, key);
-        for (i, entry) in before.iter().enumerate() {
-            match after.get(i) {
-                Some(same) if same == entry => {}
-                Some(_) => return Err(format!("the entry '{}' ({key} #{}) of FurnitureData.json would change", classname(entry), i + 1)),
-                None => return Err(format!("the entry '{}' ({key} #{}) of FurnitureData.json would be removed", classname(entry), i + 1)),
+        let added = added.trim();
+        if !added.is_empty() {
+            let list = if empty { added } else { added.strip_prefix(',').ok_or_else(|| format!("{} would get more than new entries", SECTIONS[index]))? };
+            let entries: Vec<Value> = serde_json::from_str(&format!("[{list}]")).map_err(|e| format!("{} would get something that is no entry ({e})", SECTIONS[index]))?;
+            for entry in &entries {
+                let name = classname(entry);
+                if !entry.is_object() || name.is_empty() {
+                    return Err(format!("{} would get an entry without a classname", SECTIONS[index]));
+                }
+                if names.contains(&name.to_lowercase()) {
+                    return Err(format!("{name} is listed already and would be listed twice"));
+                }
             }
         }
+        old_at = close;
+        new_at = new_close;
+    }
+    if new.get(new_at..) != Some(&old[old_at..]) {
+        return Err("the text after the furni lists would change".into());
     }
     Ok(())
 }
 
+/// The import plan of a rip's missing furni (`source`: [`Appended::plan_source`]): only new furni, none of the
+/// catalogue's, and no offer id of their own (the rip's could be one the hotel uses), as the merge writes them.
+pub fn rip_plan_with(source: &Value, db: &DbState, read: &(dyn Fn(&str) -> Option<Bundle> + Sync)) -> Plan {
+    let mut plan = plan_with(source, db, read);
+    plan.uncatalogued.clear();
+    plan.moved.clear();
+    plan.offers.clear();
+    for furni in &mut plan.new {
+        furni.offer_id = -1;
+    }
+    plan
+}
+
+/// [`rip_plan_with`] on the bundles of `furniture_dir`.
+pub fn rip_plan(source: &Value, furniture_dir: &Path, db: &DbState) -> Plan {
+    let read = |name: &str| read_bundle_in(furniture_dir, name);
+    rip_plan_with(source, db, &read)
+}
 /// The import of a rip's missing furni without a catalogue: only INSERTs of the new items_base rows, with ids above
 /// the highest, in one transaction (no sprite_id or offer_id is updated, no catalogue item made).
 pub fn items_only_sql(plan: &Plan) -> String {
@@ -1111,13 +1333,24 @@ pub async fn missing_on_server(server: &dyn Server, files: &[ClientFile]) -> Res
 
 const UPLOAD_CLIENT_FILES: &str = r#"set -e
 install -d -m 2775 -o www-data -g www-data {{target}}
-tar -x -f - -C {{target}} --no-same-owner --no-same-permissions --skip-old-files
+tar -x -f - -C {{target}} --no-same-owner --no-same-permissions
 chown www-data:www-data {{target}}/* 2>/dev/null || true
 echo "OK""#;
 
-/// Uploads `files` into the server's gamedata (furniture/ and icons/), owned by www-data like the rest of it.
-/// `progress` gets the bytes sent so far, over all of them.
-pub async fn upload_client_files(server: &dyn Server, files: &[ClientFile], progress: crate::server::Progress<'_>) -> Result<usize> {
+/// [`UPLOAD_CLIENT_FILES`] for a rip's furni: a file that is on the server (meanwhile) is kept as it is, and only the
+/// files this upload made are given to www-data.
+const UPLOAD_NEW_CLIENT_FILES: &str = r#"set -e
+install -d -m 2775 -o www-data -g www-data {{target}}
+stamp=$(mktemp)
+trap 'rm -f "$stamp"' EXIT
+tar -x -f - -C {{target}} --no-same-owner --no-same-permissions --skip-old-files
+find {{target}} -maxdepth 1 -type f -cnewer "$stamp" -exec chown www-data:www-data {} +
+echo "OK""#;
+
+/// Uploads `files` into the server's gamedata (furniture/ and icons/), owned by www-data like the rest of it; with
+/// `keep_existing` (a rip's furni) a file already there is never overwritten. `progress` gets the bytes sent so far,
+/// over all of them.
+pub async fn upload_client_files(server: &dyn Server, files: &[ClientFile], keep_existing: bool, progress: crate::server::Progress<'_>) -> Result<usize> {
     let sent = std::sync::atomic::AtomicU64::new(0);
     for folder in ["furniture", "icons"] {
         let part: Vec<&ClientFile> = files.iter().filter(|f| f.folder == folder).collect();
@@ -1125,7 +1358,7 @@ pub async fn upload_client_files(server: &dyn Server, files: &[ClientFile], prog
             continue;
         }
         let target = crate::server::shell_quote(&crate::octane::gamedata_path(folder));
-        let script = fill(UPLOAD_CLIENT_FILES, &[("target", &target)]);
+        let script = fill(if keep_existing { UPLOAD_NEW_CLIENT_FILES } else { UPLOAD_CLIENT_FILES }, &[("target", &target)]);
         let items: Vec<crate::asset_sync::tar_stream::TarItem> = part.iter().map(|f| crate::asset_sync::tar_stream::TarItem::file(&f.local, &f.name)).collect();
         let before = sent.load(std::sync::atomic::Ordering::Relaxed);
         let result = crate::asset_sync::tar_stream::upload(server, &script, &items, &|bytes| progress(before + bytes)).await?;
@@ -1444,17 +1677,24 @@ mod tests {
         assert_eq!(state.uncatalogued, vec![Uncatalogued { id: 2, name: "Chair_Norja".into(), sprite_id: 14, offer_id: -1 }]);
     }
 
-    fn server_furnidata() -> Value {
-        json!({
-            "roomitemtypes": {"furnitype": [{"id": 1, "classname": "chair", "name": "Chair", "xdim": 1}, {"id": 5, "classname": "leet_old"}]},
+    /// The server's FurnitureData.json as text, pretty-printed like a hotel's.
+    fn server_text() -> String {
+        serde_json::to_string_pretty(&json!({
+            "roomitemtypes": {"furnitype": [{"id": 1, "classname": "chair", "name": "Chair", "xdim": 1, "price": 1.10}, {"id": 5, "classname": "leet_old"}]},
             "wallitemtypes": {"furnitype": [{"id": 3, "classname": "poster"}]},
             "extra": {"kept": true}
-        })
+        }))
+        .unwrap()
+    }
+
+    fn ids_and_names(list: &[Value]) -> Vec<(i64, &str)> {
+        list.iter().map(|e| (e["id"].as_i64().unwrap(), e["classname"].as_str().unwrap())).collect()
     }
 
     #[test]
     fn a_rips_furni_are_appended_never_changing_the_servers_entries() {
-        let server = server_furnidata();
+        let text = server_text();
+        let server = index_furnidata(&text).unwrap();
         let rip = json!({
             "roomitemtypes": {"furnitype": [
                 {"id": 5, "classname": "leet_sofa"},
@@ -1462,57 +1702,79 @@ mod tests {
                 {"id": 9, "classname": "leet_lamp"},
                 {"id": 1, "classname": "chair", "name": "Changed"},
                 {"id": 9, "classname": "leet_lamp2"},
-                {"id": 9, "classname": "leet_lamp"}
+                {"id": 9, "classname": "leet_lamp"},
+                {"id": 10, "classname": "leet_ten"}
             ]},
             "wallitemtypes": {"furnitype": [{"id": 3, "classname": "leet_poster"}]}
         });
-        let appended = append_furnidata(&server, &rip);
-        let floor: Vec<(i64, &str)> = appended.furnidata["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| (e["id"].as_i64().unwrap(), e["classname"].as_str().unwrap())).collect();
-        // The server's entries first and as they were; the new ones after them, an id the server (or an earlier new
-        // one) uses given the next free one.
-        assert_eq!(floor, vec![(1, "chair"), (5, "leet_old"), (10, "leet_sofa"), (9, "leet_lamp"), (11, "leet_lamp2")]);
-        assert_eq!(appended.furnidata["roomitemtypes"]["furnitype"][0], server["roomitemtypes"]["furnitype"][0], "chair is not renamed");
-        assert_eq!(appended.furnidata["wallitemtypes"]["furnitype"][1], json!({"id": 4, "classname": "leet_poster"}));
-        assert_eq!(appended.furnidata["extra"], json!({"kept": true}));
-        assert_eq!(appended.added, 4);
+        // items_base uses floor sprite 10 and wall sprite 4 already (furni your FurnitureData does not list).
+        let used: HashSet<(char, i64)> = [('s', 10), ('i', 4)].into();
+        let appended = append_furnidata(&server, &rip, &used);
+        // An id the server, items_base or an earlier new entry uses gets the next free one above all of them.
+        assert_eq!(ids_and_names(&appended.new[0]), vec![(11, "leet_sofa"), (9, "leet_lamp"), (12, "leet_lamp2"), (13, "leet_ten")]);
+        assert_eq!(ids_and_names(&appended.new[1]), vec![(5, "leet_poster")]);
+        assert_eq!(appended.added, 5);
         assert_eq!(appended.already, vec!["LEET_OLD".to_string(), "chair".to_string()]);
-        assert_eq!(appended.renumbered, vec![("leet_sofa".to_string(), 5, 10), ("leet_lamp2".to_string(), 9, 11), ("leet_poster".to_string(), 3, 4)]);
-        assert_eq!(check_append_only(&server, &appended.furnidata), Ok(()));
-        // The import plans with the ids the client will have: the server's for what it lists, the new ones else.
-        let planned: Vec<(i64, &str)> = appended.plan_source["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| (e["id"].as_i64().unwrap(), e["classname"].as_str().unwrap())).collect();
-        assert_eq!(planned, vec![(10, "leet_sofa"), (5, "leet_old"), (9, "leet_lamp"), (1, "chair"), (11, "leet_lamp2")]);
-        // Only the furni the import adds go to the file, with the ids planned.
-        let keep: HashSet<String> = ["leet_lamp".to_string()].into();
-        let (only, count) = keep_appended(&server, &appended.furnidata, &keep);
-        let ids: Vec<i64> = only["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| e["id"].as_i64().unwrap()).collect();
-        assert_eq!((ids, count), (vec![1, 5, 9], 1));
-        assert_eq!(only["wallitemtypes"], server["wallitemtypes"]);
-        assert_eq!(check_append_only(&server, &only), Ok(()));
-        // Nothing new: the file stays as it is.
-        let none = append_furnidata(&server, &json!({"roomitemtypes": {"furnitype": [{"id": 1, "classname": "chair"}]}}));
-        assert_eq!((none.added, &none.furnidata), (0, &server));
+        assert_eq!(
+            appended.renumbered,
+            vec![("leet_sofa".to_string(), 5, 11), ("leet_lamp2".to_string(), 9, 12), ("leet_ten".to_string(), 10, 13), ("leet_poster".to_string(), 3, 5)]
+        );
+        // The import plans with the ids (and names) the client will have: the server's for what it lists already.
+        let planned = appended.plan_source["roomitemtypes"]["furnitype"].as_array().unwrap();
+        assert_eq!(ids_and_names(planned), vec![(11, "leet_sofa"), (5, "leet_old"), (9, "leet_lamp"), (1, "chair"), (12, "leet_lamp2"), (13, "leet_ten")]);
+        // Only the furni the import adds go into the file, after the server's own entries, whose text stays as it is.
+        let keep: HashSet<String> = ["leet_lamp".to_string(), "leet_poster".to_string()].into();
+        let (new, count) = appended_text(&text, &appended, &keep).unwrap().unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(check_append_only(&text, &new), Ok(()));
+        let close = text.find("\n    ]").unwrap();
+        assert_eq!(&new[..close], &text[..close], "every byte before the new floor entry");
+        assert!(new.contains("1.10") || new.contains("1.1"), "{new}");
+        let parsed: Value = serde_json::from_str(&new).unwrap();
+        assert_eq!(ids_and_names(parsed["roomitemtypes"]["furnitype"].as_array().unwrap()), vec![(1, "chair"), (5, "leet_old"), (9, "leet_lamp")]);
+        assert_eq!(ids_and_names(parsed["wallitemtypes"]["furnitype"].as_array().unwrap()), vec![(3, "poster"), (5, "leet_poster")]);
+        assert_eq!(parsed["extra"], json!({"kept": true}));
+        // Nothing kept: nothing to write.
+        assert_eq!(appended_text(&text, &appended, &HashSet::new()), Ok(None));
+        // An empty list gets its first entry without a comma before it.
+        let empty = "{\"roomitemtypes\":{\"furnitype\":[]},\"wallitemtypes\":{\"furnitype\":[ ]}}";
+        let first = append_furnidata(&index_furnidata(empty).unwrap(), &json!({"roomitemtypes": {"furnitype": [{"id": 2, "classname": "a"}]}}), &HashSet::new());
+        let (written, _) = appended_text(empty, &first, &["a".to_string()].into()).unwrap().unwrap();
+        assert_eq!(written, "{\"roomitemtypes\":{\"furnitype\":[{\"id\":2,\"classname\":\"a\"}]},\"wallitemtypes\":{\"furnitype\":[ ]}}");
+        assert_eq!(check_append_only(empty, &written), Ok(()));
     }
 
     #[test]
     fn a_file_that_changes_or_drops_an_entry_is_refused() {
-        let server = server_furnidata();
-        let mut changed = server.clone();
-        changed["roomitemtypes"]["furnitype"][0]["name"] = json!("Other");
-        assert!(check_append_only(&server, &changed).unwrap_err().contains("chair"));
-        let mut dropped = server.clone();
-        dropped["wallitemtypes"]["furnitype"] = json!([]);
-        assert!(check_append_only(&server, &dropped).unwrap_err().contains("poster"));
-        let mut moved = server.clone();
-        moved["roomitemtypes"]["furnitype"] = json!([{"id": 5, "classname": "leet_old"}, {"id": 1, "classname": "chair", "name": "Chair", "xdim": 1}]);
-        assert!(check_append_only(&server, &moved).is_err(), "the order is kept too");
-        let mut other = server.clone();
-        other["extra"] = json!(null);
-        assert!(check_append_only(&server, &other).is_err());
-        let mut more = server.clone();
-        more["roomitemtypes"]["furnitype"].as_array_mut().unwrap().push(json!({"id": 6, "classname": "new"}));
-        assert_eq!(check_append_only(&server, &more), Ok(()));
+        let text = server_text();
+        let changed = text.replace("\"Chair\"", "\"Other\"");
+        assert!(check_append_only(&text, &changed).is_err());
+        let dropped = text.replace("{\n        \"id\": 3,\n        \"classname\": \"poster\"\n      }", "");
+        assert_ne!(dropped, text);
+        assert!(check_append_only(&text, &dropped).is_err());
+        let other = text.replace("\"kept\": true", "\"kept\": false");
+        assert!(check_append_only(&text, &other).is_err());
+        let not_json = text.replace("\"extra\"", "extra");
+        assert!(check_append_only(&text, &not_json).is_err());
+        // An entry appended for a classname the file lists already.
+        let again = text.replacen("\n      }\n    ]", "\n      },{\"id\": 8, \"classname\": \"CHAIR\"}\n    ]", 1);
+        assert!(check_append_only(&text, &again).unwrap_err().contains("CHAIR"), "{again}");
+        let more = text.replacen("\n      }\n    ]", "\n      },{\"id\": 8, \"classname\": \"new\"}\n    ]", 1);
+        assert_eq!(check_append_only(&text, &more), Ok(()));
     }
 
+    #[test]
+    fn a_rips_furni_get_no_offer_id_of_their_own() {
+        let source = json!({"roomitemtypes": {"furnitype": [{"id": 10, "classname": "leet_sofa", "offerid": 77}]}});
+        let db = DbState { uncatalogued: vec![Uncatalogued { id: 77, name: "lamp".into(), sprite_id: 9, offer_id: 3 }], ..DbState::default() };
+        let read = |_: &str| Some(Bundle { width: 1.0, length: 1.0, height: 1.0, modes: 1, multiheight: None, interaction: None });
+        let plan = rip_plan_with(&source, &db, &read);
+        assert_eq!(plan.new.iter().map(|f| f.offer_id).collect::<Vec<_>>(), vec![-1], "the rip's offer id could be one of yours");
+        assert!(plan.uncatalogued.is_empty() && plan.moved.is_empty() && plan.offers.is_empty());
+        // items_base's sprite ids, per type, for the ids a new entry may not take.
+        let state = parse_state("B\t1\t13\ts\tchair\nB\t2\t13\ts\tchair_copy\nB\t3\t15\ti\tposter\n");
+        assert_eq!(state.sprite_ids, [('s', 13), ('i', 15)].into());
+    }
     #[test]
     fn the_rips_import_only_inserts_furni() {
         let furni = NewFurni {
@@ -1549,8 +1811,11 @@ mod tests {
 
     #[test]
     fn uploads_and_the_furnidata_never_overwrite() {
-        // Only the files the server lacks are sent, and tar keeps a file that is there meanwhile.
-        assert!(UPLOAD_CLIENT_FILES.contains("--skip-old-files"), "{UPLOAD_CLIENT_FILES}");
+        // A rip's import sends only the files the server lacks, tar keeps a file that is there meanwhile, and only the
+        // new files are given to www-data; the other imports refresh their files as before.
+        assert!(UPLOAD_NEW_CLIENT_FILES.contains("--skip-old-files") && UPLOAD_NEW_CLIENT_FILES.contains("-cnewer"), "{UPLOAD_NEW_CLIENT_FILES}");
+        assert!(!UPLOAD_NEW_CLIENT_FILES.contains("{{target}}/*"), "{UPLOAD_NEW_CLIENT_FILES}");
+        assert!(!UPLOAD_CLIENT_FILES.contains("--skip-old-files"), "{UPLOAD_CLIENT_FILES}");
         // FurnitureData.json is replaced only while it is the file the append was made from, after a copy of it.
         let script = put_furniture_data_script(Some("abc123"));
         assert!(script.contains("abc123") && script.contains("sha256sum"), "{script}");

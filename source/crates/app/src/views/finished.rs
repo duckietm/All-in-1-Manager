@@ -952,6 +952,7 @@ pub fn import_assets(imported: super::import_assets::Imported, steps: Steps, sha
             (_, false) => t("The furniture was not imported").into(),
         };
         let message = match (&imported.result, ok) {
+            (Some(r), true) if imported.keep_existing && r.page_id <= 0 => t("The furni are in items_base and in your FurnitureData.json, on no catalogue page: upload their files below, then preview the merge of the rip again.").into(),
             (Some(r), true) if r.page_id <= 0 => t("items_base follows the merged FurnitureData.json again; there was no new furniture to import.").into(),
             (Some(r), true) if r.pages > 1 => tf(
                 "{items} catalogue items on {pages} pages under {caption} (id {id}). Players see them after they reload the hotel.",
@@ -995,12 +996,12 @@ pub fn import_assets(imported: super::import_assets::Imported, steps: Steps, sha
                     (Some(Err(message)), false) => {
                         widgets::result_banner(ui, palette, ResultKind::Warning, t("The upload stopped"), message);
                         if ui.add(widgets::primary_button(t("Try again"))).clicked() {
-                            super::import_assets::upload_missing(&shared, files.clone(), upload.clone());
+                            super::import_assets::upload_missing(&shared, files.clone(), imported.keep_existing, upload.clone());
                         }
                     }
                     (None, false) => {
                         if ui.add(widgets::primary_button(&tf("Upload the {count} missing files", &[("count", &files.len().to_string())]))).clicked() {
-                            super::import_assets::upload_missing(&shared, files.clone(), upload.clone());
+                            super::import_assets::upload_missing(&shared, files.clone(), imported.keep_existing, upload.clone());
                         }
                     }
                 }

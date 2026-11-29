@@ -75,8 +75,9 @@ pub struct ExistingPage {
     /// -1 (or 0) for a page at the root.
     pub parent_id: i64,
     pub caption: String,
-    /// The internal name: a separate branch's root is found again by its marker ([`branch_marker`]).
-    pub caption_save: String,
+    /// What a separate branch's root is found again by ([`branch_marker`]): caption_save, or page_text_details in the
+    /// Builders Club warehouse.
+    pub marker: String,
     /// "NORMAL" or "BUILDER".
     pub catalog_type: String,
     pub order_num: i64,
@@ -272,10 +273,19 @@ pub struct SeparateBranch {
     pub min_rank: i64,
 }
 
-/// The caption_save of a separate branch's root: `aio_branch_<hotel>` (lower case, letters and digits).
-pub fn branch_marker(hotel: &str) -> String {
-    let slug: String = hotel.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    fit(&format!("aio_branch_{slug}"), 128, &mut 0)
+/// The marker of a separate branch's root (`caption_save` in the normal catalogue, `page_text_details` in the
+/// Builders Club warehouse, which has no caption_save): `aio_<hotel>_<hash>`, at most 25 ASCII characters (stock
+/// Arcturus' caption_save is a varchar(25)); the hash of the hotel's name and host tells apart names the short ASCII
+/// part cannot.
+pub fn branch_marker(hotel: &str, host: &str) -> String {
+    let slug: String = hotel.trim().to_lowercase().chars().filter(char::is_ascii_alphanumeric).take(12).collect();
+    // FNV-1a: stable across builds and platforms.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in format!("{}\n{}", hotel.trim().to_lowercase(), host.trim().to_lowercase()).bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("aio_{slug}_{:08x}", hash as u32)
 }
 
 /// What a merge checks an offer's furni against before adding it, so nothing lands in the catalogue that the hotel's
@@ -969,7 +979,7 @@ struct Merger<'a, 'e> {
 impl<'a, 'e> Merger<'a, 'e> {
     fn new(
         kind: &'static str,
-        hotel: &str,
+        (hotel, host): (&str, &str),
         existing: &ExistingCatalogue,
         export: &'e ManagerExport<'e>,
         (next_page, next_offer): (i64, i64),
@@ -998,11 +1008,9 @@ impl<'a, 'e> Merger<'a, 'e> {
             // A separate branch: its root is found again by its marker, whatever its caption is now.
             Some(b) => {
                 let caption = if b.caption.trim().is_empty() { hotel.trim() } else { b.caption.trim() };
-                let marker = branch_marker(hotel);
-                let old = ordered
-                    .iter()
-                    .find(|p| p.parent_id <= 0 && p.caption_save.trim().eq_ignore_ascii_case(&marker))
-                    .map(|p| p.id);
+                let marker = branch_marker(hotel, host);
+                // Wherever the owner moved it since.
+                let old = ordered.iter().find(|p| p.marker.trim().eq_ignore_ascii_case(&marker)).map(|p| p.id);
                 (fit(caption, 128, &mut 0), old, Some((marker, b.min_rank)))
             }
             None => {
@@ -1106,6 +1114,11 @@ impl<'a, 'e> Merger<'a, 'e> {
             None => self.folder_caption.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect(),
         };
         let min_rank = self.branch.as_ref().map_or(1, |(_, rank)| (*rank).max(1));
+        // The warehouse keeps no caption_save nor min_rank: its branch root carries the marker in page_text_details and
+        // is hidden (visible 0) instead, until everyone may see it.
+        let warehouse_branch = self.kind == "BUILDER" && self.branch.is_some();
+        let details = if warehouse_branch { manager_str(&save, a) } else { "''".into() };
+        let visible = if warehouse_branch && min_rank > 1 { "0" } else { "1" };
         let columns = vec![
             ("parent_id", ROOT.to_string()),
             ("caption_save", manager_str(&fit(&save, 128, t), a)),
@@ -1115,7 +1128,7 @@ impl<'a, 'e> Merger<'a, 'e> {
             ("icon_image", "1".into()),
             ("min_rank", min_rank.to_string()),
             ("order_num", (self.root_order + 1).to_string()),
-            ("visible", "1".into()),
+            ("visible", visible.into()),
             ("enabled", "1".into()),
             ("club_only", "0".into()),
             ("catalog_mode", format!("'{}'", self.kind)),
@@ -1125,7 +1138,7 @@ impl<'a, 'e> Merger<'a, 'e> {
             ("page_special", "''".into()),
             ("page_text1", "''".into()),
             ("page_text2", "''".into()),
-            ("page_text_details", "''".into()),
+            ("page_text_details", details),
             ("page_text_teaser", "''".into()),
             ("room_id", "0".into()),
             ("includes", "''".into()),
@@ -1199,7 +1212,14 @@ impl<'a, 'e> Merger<'a, 'e> {
             match *column {
                 // Matched by this caption, so written with it (the rip's caption may be empty).
                 "caption" => *value = manager_str(label, &mut stats.adjusted_values),
-                "page_layout" if path_copy => *value = "'default_3x3'".into(),
+                "page_layout" if path_copy => *value = "'default_3x3'".into(),                // The emulator passes a page's min_rank to its children one level only: every page of a hidden branch
+                // gets the root's.
+                "min_rank" => {
+                    if let Some((_, rank)) = &self.branch {
+                        *value = (*rank).max(1).to_string();
+                    }
+                }
+
                 "page_headline" | "page_teaser" | "page_special" | "page_text1" | "page_text2" | "page_text_details"
                 | "page_text_teaser"
                     if path_copy =>
@@ -1364,7 +1384,7 @@ fn merge_rows(
     for ripped in &catalog.modes {
         let kind = catalog_type(&ripped.mode);
         let start = *counters.entry(kind).or_insert_with(|| (existing.first_free_page(kind), existing.first_free_offer(kind)));
-        let mut merger = Merger::new(kind, hotel, existing, export, start);
+        let mut merger = Merger::new(kind, (hotel, &catalog.host), existing, export, start);
         let mut next = first_free_page_id([ripped]);
         let numbered = numbered_pages(ripped, &mut next, &mut stats.synthetic_page_ids);
         let mut seen = HashSet::new();
@@ -1564,7 +1584,7 @@ mod tests {
     }
 
     fn page(id: i64, parent_id: i64, caption: &str, kind: &str) -> ExistingPage {
-        ExistingPage { id, parent_id, caption: caption.into(), caption_save: String::new(), catalog_type: kind.into(), order_num: id }
+        ExistingPage { id, parent_id, caption: caption.into(), marker: String::new(), catalog_type: kind.into(), order_num: id }
     }
 
     fn offer(id: i64, page_id: i64, kind: &str, item_ids: &str) -> ExistingOffer {
@@ -1629,6 +1649,7 @@ mod merge_tests {
     use crate::packets::{CatalogIndex, CatalogPage, Product};
 
     const HOTEL: &str = "Habbo.nl";
+    const HOST: &str = "game-nl.habbo.com";
 
     /// A floor furni with class id `class`: items_base id `class + 1000`.
     fn rip_offer(id: i32, classes: &[i32]) -> Offer {
@@ -1753,7 +1774,7 @@ mod merge_tests {
                 id: *id,
                 parent_id: *parent,
                 caption: caption.to_string(),
-                caption_save: "mine".into(),
+                marker: "mine".into(),
                 catalog_type: kind.to_string(),
                 order_num: order as i64 + 1,
             });
@@ -1791,7 +1812,8 @@ mod merge_tests {
                     id: entity.id,
                     parent_id: value["parentId"].as_i64().unwrap(),
                     caption: value["caption"].as_str().unwrap().into(),
-                    caption_save: value["captionSave"].as_str().unwrap_or("").into(),
+                    // As the emulator stores them: the warehouse has no caption_save.
+                    marker: value[if entity.builders { "pageTextDetails" } else { "captionSave" }].as_str().unwrap_or("").into(),
                     catalog_type: kind.into(),
                     order_num: value["orderNum"].as_i64().unwrap(),
                 });
@@ -2517,10 +2539,16 @@ mod merge_tests {
         let roots = roots(&created);
         assert_eq!(roots.len(), 2, "one root per catalogue: {roots:#?}");
         for (builders, _, root) in &roots {
-            assert_eq!(root["caption"], "LEET", "builders: {builders}");
-            assert_eq!((root["minRank"].clone(), root["visible"].clone(), root["enabled"].clone()), (json!(6), json!(true), json!(true)));
-            assert_eq!(root["captionSave"], branch_marker(HOTEL));
+            assert_eq!((root["caption"].clone(), root["enabled"].clone()), (json!("LEET"), json!(true)), "builders: {builders}");
         }
+        // The normal root is hidden by its min_rank and found again by caption_save; the warehouse has neither column,
+        // so its root is hidden (visible 0) and carries the marker in page_text_details.
+        let normal_root = roots.iter().find(|r| !r.0).unwrap().2;
+        assert_eq!((normal_root["minRank"].clone(), normal_root["visible"].clone()), (json!(6), json!(true)));
+        assert_eq!(normal_root["captionSave"], branch_marker(HOTEL, HOST));
+        let bc_root = roots.iter().find(|r| r.0).unwrap().2;
+        assert_eq!(bc_root["visible"], false);
+        assert_eq!(bc_root["pageTextDetails"], branch_marker(HOTEL, HOST));
         let normal = roots.iter().find(|r| !r.0).unwrap().1;
         let bc = roots.iter().find(|r| r.0).unwrap().1;
         assert_eq!(normal, 4, "above the hotel's pages; the owner's own page 'LEET' is not the branch");
@@ -2535,7 +2563,7 @@ mod merge_tests {
         let furniture = created.iter().find(|(e, v)| e.page && !e.builders && v["caption"] == "Furniture").unwrap().0.id;
         assert_eq!(pages, vec![("Furniture", normal, 1), ("Iced", furniture, 1), ("Mode", furniture, 2), ("Rares", normal, 2)]);
         let (iced, iced_page) = created.iter().find(|(e, v)| e.page && v["caption"] == "Iced").map(|(e, v)| (e.id, v)).unwrap();
-        assert_eq!((iced_page["minRank"].clone(), iced_page["iconImage"].clone()), (json!(1), json!(7)), "children keep the rip's settings");
+        assert_eq!((iced_page["minRank"].clone(), iced_page["iconImage"].clone()), (json!(6), json!(7)), "the root's rank on every page (the emulator passes it one level only), the rip's other settings");
         // 1001 is sold on the hotel's Iced: kept on LEET's Iced all the same.
         assert_eq!(offers_on(&created, false, iced), vec!["1001", "1002"]);
         let bc_pages: Vec<(&str, i64)> = created.iter().filter(|(e, v)| e.page && e.builders && v["parentId"] != -1).map(|(_, v)| (v["caption"].as_str().unwrap(), v["parentId"].as_i64().unwrap())).collect();
@@ -2553,8 +2581,21 @@ mod merge_tests {
         let file = separate(&catalog, &hotel, &branch("  ", 1));
         let created = created(&hotel, &file.text);
         for (_, _, root) in roots(&created) {
-            assert_eq!((root["caption"].clone(), root["minRank"].clone()), (json!(HOTEL), json!(1)));
+            assert_eq!((root["caption"].clone(), root["minRank"].clone(), root["visible"].clone()), (json!(HOTEL), json!(1), json!(true)));
         }
+        assert!(created.iter().filter(|(e, _)| e.page).all(|(_, v)| v["minRank"] == 1));
+    }
+
+    #[test]
+    fn branch_markers_are_short_and_tell_hotels_apart() {
+        let marker = branch_marker("LEET", "leet.example");
+        assert!(marker.len() <= 25 && marker.is_ascii() && marker.starts_with("aio_leet_"), "{marker}");
+        assert_eq!(marker, branch_marker("LEET", "leet.example"), "the same every time");
+        let long = branch_marker("A very long hotel name indeed", "x");
+        assert!(long.len() <= 25, "{long}");
+        // Names that differ only where the slug cannot show it, or only by the host, still differ.
+        assert_ne!(branch_marker("Hötel", "a"), branch_marker("Hätel", "a"));
+        assert_ne!(branch_marker("LEET", "leet.example"), branch_marker("LEET", "other.example"));
     }
 
     #[test]
@@ -2579,7 +2620,7 @@ mod merge_tests {
         let third = separate(&more, &after, &branch("LEET", 6));
         let created = created(&after, &third.text);
         assert_eq!(created.len(), 3, "{created:#?}");
-        let root = after.existing.page_tree.iter().find(|p| p.caption_save == branch_marker(HOTEL) && p.catalog_type == "NORMAL").unwrap().id;
+        let root = after.existing.page_tree.iter().find(|p| p.marker == branch_marker(HOTEL, HOST) && p.catalog_type == "NORMAL").unwrap().id;
         let iced = after.existing.page_tree.iter().find(|p| p.caption == "Iced" && p.id != 2).unwrap().id;
         assert_eq!(offers_on(&created, false, iced), vec!["1009"]);
         let (new, page) = page_of(&created, "New");

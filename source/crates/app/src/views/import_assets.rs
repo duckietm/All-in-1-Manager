@@ -29,11 +29,77 @@ use crate::gui::wizard::Wizard;
 use crate::gui::Shared;
 use crate::i18n::{t, tf};
 
-/// Habbo's furniture, or a Nitro retro profile's custom furniture.
+/// Habbo's furniture, a Nitro retro profile's custom furniture, or the furni a ripped catalogue sells that items_base
+/// lacks (its missing_furnidata.json, from the Catalogue manager's Merge a rip).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Habbo,
     Custom,
+    Rip,
+}
+
+/// A rip's missing furni, for the furni import (Merge a rip's "Import the missing furni first").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RipSource {
+    /// The ripped hotel.
+    pub hotel: String,
+    /// The rip's missing_furnidata.json (Nitro FurnitureData.json format).
+    pub furnidata: PathBuf,
+    /// The retro download's furniture folder (custom/<name>/gamedata/furniture), when the rip is saved in one.
+    pub furniture: Option<PathBuf>,
+}
+
+/// The rip Merge a rip asked for last, and whether the import page has to check again with it.
+static RIP_SOURCE: std::sync::Mutex<(Option<RipSource>, bool)> = std::sync::Mutex::new((None, false));
+
+/// Opens the import of a rip's missing furni with `source` (checked again from the start).
+pub fn open_rip(shared: &Shared, source: RipSource) {
+    if let Ok(mut pending) = RIP_SOURCE.lock() {
+        *pending = (Some(source), true);
+    }
+    shared.request(crate::gui::Request::Go(crate::gui::Page::ImportRip));
+}
+
+/// Whether the import page was opened for a rip since it last checked (then it checks again).
+pub fn take_rip_restart() -> bool {
+    RIP_SOURCE.lock().map(|mut p| std::mem::take(&mut p.1)).unwrap_or(false)
+}
+
+/// The rip to import.
+fn rip_source() -> Option<RipSource> {
+    RIP_SOURCE.lock().ok().and_then(|p| p.0.clone())
+}
+
+/// The server's FurnitureData.json as read for appending a rip's furni: what it holds, and its SHA-256 (the file is
+/// replaced only while it still has it).
+struct ServerFurnidata {
+    json: Value,
+    sha256: String,
+}
+
+async fn read_server_furnidata(server: &dyn Server) -> anyhow::Result<ServerFurnidata> {
+    let path = aio_remote::octane::furnidata();
+    let Some(bytes) = server.read_file(&path, 256 << 20).await? else {
+        fail!("{}", tf("{file} is larger than 256 MB", &[("file", &path)]));
+    };
+    let json = serde_json::from_slice(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes)).map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+    Ok(ServerFurnidata { json, sha256: furni_import::sha256_hex(&bytes) })
+}
+
+/// A rip's furni appended to the server's FurnitureData.json, as checked.
+struct RipAppend {
+    source: RipSource,
+    furniture: PathBuf,
+    appended: furni_import::Appended,
+    /// How many entries of the furni the plan adds are appended.
+    added: usize,
+    /// The SHA-256 of the server's file it was made from.
+    sha256: String,
+}
+
+/// The classnames of the furni a plan adds (lower case).
+fn new_names(plan: &Plan) -> std::collections::HashSet<String> {
+    plan.new.iter().map(|f| f.classname.trim().to_lowercase()).collect()
 }
 
 /// Get Assets' Habbo download: (FurnitureData.json, the furniture folder, the assets folder).
@@ -176,6 +242,11 @@ struct Form {
     merge_order: String,
     /// Get Assets' folder, read from Settings when the page checks (not on every frame).
     assets: PathBuf,
+    // A rip's missing furni only:
+    /// The rip's furni appended to the server's FurnitureData.json, as checked.
+    rip: Option<Arc<RipAppend>>,
+    /// Also put the new furni on a catalogue page (off: only items_base and FurnitureData.json; the merge sells them).
+    catalogue: bool,
     /// Counts up whenever `plan` changes, so the cached lists below know to make themselves again.
     version: u64,
     /// The rows of the list shown, and the catalogue pages, made when what they show changes (the page is drawn
@@ -298,6 +369,7 @@ impl Form {
             caption: match mode {
                 Mode::Habbo => furni_import::page_caption(date),
                 Mode::Custom => format!("custom_{}", date.format("%Y%m%d")),
+                Mode::Rip => format!("rip_{}", date.format("%Y%m%d")),
             },
             parent: "-1".into(),
             pages: Default::default(),
@@ -317,6 +389,8 @@ impl Form {
             put_furnidata: true,
             merge_order: String::new(),
             assets: sources().2,
+            rip: None,
+            catalogue: false,
             version: 0,
             rows: None,
             page_list: None,
@@ -543,12 +617,196 @@ impl ImportAssetsStep {
     }
 }
 
+impl ImportAssetsStep {
+    /// Where the rip's furni come from and what is appended to FurnitureData.json (a rip's missing furni).
+    fn rip_options(&self, ui: &mut egui::Ui, palette: &Palette) {
+        let Some(rip) = self.form.lock().rip.clone() else { return };
+        ui.add_space(8.0);
+        ui.label(RichText::new(tf("The rip of {hotel}", &[("hotel", &rip.source.hotel)])).size(14.0).strong());
+        widgets::muted(ui, palette, &tf("Furni: {file}. Bundles: {folder}.", &[("file", &rip.source.furnidata.display().to_string()), ("folder", &rip.furniture.display().to_string())]), 12.0);
+        widgets::muted(
+            ui,
+            palette,
+            &tf(
+                "Your FurnitureData.json: {added} entries appended, {already} it lists already (kept as they are, with their ids), {renumbered} with a new id because yours gives theirs to another furni. Nothing of yours is changed or removed.",
+                &[("added", &rip.added.to_string()), ("already", &rip.appended.already.len().to_string()), ("renumbered", &rip.appended.renumbered.len().to_string())],
+            ),
+            12.0,
+        );
+        if let Some(pending) = rip_source().filter(|p| *p != rip.source) {
+            ui.label(RichText::new(tf("Merge a rip asked for the rip of {hotel} since: open this page from there again to check it.", &[("hotel", &pending.hotel)])).size(12.0).color(palette.warning_text));
+        }
+    }
+
+    async fn detect_rip(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<bool> {
+        {
+            let mut form = self.form.lock();
+            form.set_plan(None);
+            form.rip = None;
+        }
+        let Some(source) = rip_source() else {
+            ui.detected(
+                ResultKind::Warning,
+                t("Open it from Merge a rip"),
+                t("This page imports the furni a rip needs: open it with \"Import the missing furni first\" in the Catalogue manager's Merge a rip."),
+            );
+            return Ok(false);
+        };
+        let additions = match read_json(&source.furnidata) {
+            Ok(json) => json,
+            Err(e) => {
+                ui.detected(ResultKind::Warning, t("The rip's missing_furnidata.json cannot be read"), &e);
+                return Ok(false);
+            }
+        };
+        let Some(furniture) = source.furniture.clone().filter(|f| f.is_dir()) else {
+            let rip = source.furnidata.parent().map(|p| p.display().to_string()).unwrap_or_default();
+            ui.detected(
+                ResultKind::Warning,
+                t("The retro download's furniture folder is unknown"),
+                &tf("The rip {folder} is not saved in a Nitro retro download (custom/<name>/catalogue/...), so the furni's bundles cannot be found: download the retro in Nitro retro and rip into its catalogue folder.", &[("folder", &rip)]),
+            );
+            return Ok(false);
+        };
+        let state = furni_import::inspect(server.as_ref()).await?;
+        let (database, pages) = (state.database.clone(), state.pages.clone());
+        let server_file = read_server_furnidata(server.as_ref()).await?;
+        // The ids the client will know them by: the server's for what it lists, the appended ones else.
+        let appended = furni_import::append_furnidata(&server_file.json, &additions);
+        let (plan_source, folder) = (appended.plan_source.clone(), furniture.clone());
+        let mut plan = tokio::task::spawn_blocking(move || furni_import::plan(&plan_source, &folder, &state)).await?;
+        plan.uncatalogued.clear();
+        let (_, added) = furni_import::keep_appended(&server_file.json, &appended.furnidata, &new_names(&plan));
+        let (new, no_bundle) = (plan.new.len(), plan.no_bundle.len());
+        {
+            let mut form = self.form.lock();
+            form.database = database.clone();
+            form.pages = pages;
+            form.set_plan(Some(plan));
+            form.rip = Some(Arc::new(RipAppend { source, furniture, appended, added, sha256: server_file.sha256 }));
+        }
+        let text = tf(
+            "{new} furni to add to items_base and {added} entries to append to your FurnitureData.json ({database}); {missing} have no bundle in the download and are left out.",
+            &[("new", &new.to_string()), ("added", &added.to_string()), ("database", &database), ("missing", &no_bundle.to_string())],
+        );
+        if new == 0 && added == 0 {
+            ui.detected(ResultKind::Success, t("The rip's furni are all in the database"), &text);
+            return Ok(true);
+        }
+        ui.detected(ResultKind::Info, &tf("{count} furni can be imported", &[("count", &new.to_string())]), &format!("{text} {}", t("Check the list below first.")));
+        Ok(false)
+    }
+
+    async fn run_rip(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
+        let log = ui.logger();
+        let server = server.as_ref();
+        let (mut plan, rip, catalogue, caption, parent, visible, restart, typed_per_page) = {
+            let form = self.form.lock();
+            let (Some(plan), Some(rip)) = (form.plan.clone(), form.rip.clone()) else { fail!("Nothing to import.") };
+            (plan, rip, form.catalogue, form.caption.trim().to_string(), form.parent.clone(), form.visible, form.restart, form.per_page.clone())
+        };
+        log("> Checking the database again ...");
+        let state = furni_import::inspect(server).await?;
+        let before = plan.new.len();
+        plan.new.retain(|f| !state.names.contains(&f.classname.to_lowercase()));
+        if plan.new.len() < before {
+            log(&format!("  {} furniture were added in the meantime and are left out", before - plan.new.len()));
+        }
+        ui.done(&state.database);
+
+        // FurnitureData.json: the entries of the furni added, appended to the file as it was when checked.
+        log("> FurnitureData.json");
+        let now = read_server_furnidata(server).await?;
+        if now.sha256 != rip.sha256 {
+            fail!("{}", t("Your FurnitureData.json on the server changed since the check: nothing was written. Check again."));
+        }
+        let (furnidata, added) = furni_import::keep_appended(&now.json, &rip.appended.furnidata, &new_names(&plan));
+        let (_, _, folder) = sources();
+        let stamp = aio_core::config_dir::timestamp();
+        let local_dir = folder.join("Import_SQL");
+        std::fs::create_dir_all(&local_dir)?;
+        let directory = server_tools::backup_directory();
+        server.run_as_root(&format!("install -d -m 700 {directory}")).await?;
+        let mut output = Output { caption: caption.clone(), furniture: plan.new.len(), catalogue_items: if catalogue { plan.new.len() } else { 0 }, ..Output::default() };
+        if added > 0 {
+            if let Err(problem) = furni_import::check_append_only(&now.json, &furnidata) {
+                fail!("{problem}");
+            }
+            let local_json = local_dir.join(format!("FurnitureData_rip_{stamp}.json"));
+            std::fs::write(&local_json, serde_json::to_string(&furnidata)?)?;
+            log(&format!("  The new FurnitureData.json is kept in {}", local_json.display()));
+            let remote_json = format!("{directory}/import-rip-{stamp}.json");
+            server.upload(&local_json, &remote_json, &|_| {}).await?;
+            let old = furni_import::put_furniture_data_guarded(server, &remote_json, &now.sha256, &log).await?;
+            output.furnidata = Some((local_json, old));
+            ui.done(&tf("{count} entries appended", &[("count", &added.to_string())]));
+        } else {
+            ui.done(t("nothing to add"));
+        }
+
+        if plan.new.is_empty() {
+            ui.done(t("skipped"));
+            ui.done(t("skipped"));
+        } else {
+            let sql = if catalogue {
+                let parent = match parent_id(&parent, &state.pages) {
+                    Ok(id) => id,
+                    Err(e) => fail!("{e}"),
+                };
+                let per_page = match per_page(&typed_per_page) {
+                    Ok(n) => n,
+                    Err(e) => fail!("{e}"),
+                };
+                furni_import::sql(&plan, &caption, parent, visible, false, per_page)
+            } else {
+                furni_import::items_only_sql(&plan)
+            };
+            let local_sql = local_dir.join(format!("rip_furni_{stamp}.sql"));
+            std::fs::write(&local_sql, &sql)?;
+            log(&format!("  The SQL is kept in {}", local_sql.display()));
+            let remote_sql = format!("{directory}/import-rip-{stamp}.sql");
+            log("> Uploading the SQL");
+            server.upload(&local_sql, &remote_sql, &|_| {}).await?;
+            ui.done(&format!("{:.0} KB", sql.len() as f64 / 1024.0));
+            let result = furni_import::import(server, &remote_sql, &log).await?;
+            if result.page_id > 0 {
+                ui.done(&tf("page {id}", &[("id", &result.page_id.to_string())]));
+            } else {
+                ui.done(&tf("{count} furni", &[("count", &plan.new.len().to_string())]));
+            }
+            output.result = Some(result);
+            output.local_sql = Some(local_sql);
+            // Which of their bundles and icons the server lacks: the finish page offers to upload only those.
+            let gamedata = rip.furniture.parent().map(Path::to_path_buf).unwrap_or_else(|| rip.furniture.clone());
+            let files = furni_import::client_files(&plan.new, &gamedata, &local_dir.join("hab_from_nitro"));
+            match furni_import::missing_on_server(server, &files).await {
+                Ok(missing) => output.missing_files = missing,
+                Err(e) => log(&format!("  ! {e}")),
+            }
+        }
+        *self.output.lock() = output;
+        if restart {
+            restart_emulator(server, &ui, &log).await?;
+        } else {
+            ui.done(t("skipped"));
+        }
+        Ok(ui.succeeded(
+            &tf("{count} furniture imported", &[("count", &plan.new.len().to_string())]),
+            &tf(
+                "{added} entries appended to your FurnitureData.json. Upload the missing bundles below, then preview the merge of the rip of {hotel} again: its offers can now be added.",
+                &[("added", &added.to_string()), ("hotel", &rip.source.hotel)],
+            ),
+        ))
+    }
+}
+
 #[async_trait]
 impl InstallStep for ImportAssetsStep {
     fn title(&self) -> String {
         match self.mode {
             Mode::Habbo => t("Import Assets").into(),
             Mode::Custom => t("Import custom furniture").into(),
+            Mode::Rip => t("Import a rip's missing furni").into(),
         }
     }
 
@@ -556,6 +814,7 @@ impl InstallStep for ImportAssetsStep {
         match self.mode {
             Mode::Habbo => t("Missing Habbo furniture").into(),
             Mode::Custom => t("From a Nitro retro profile").into(),
+            Mode::Rip => t("From a rip's missing_furnidata.json").into(),
         }
     }
 
@@ -600,10 +859,26 @@ impl InstallStep for ImportAssetsStep {
                 .collect(),
                 footnote: Some(t("Download Furnidata in Habbo assets and the profile's Custom furniture in Nitro retro first; upload the profile's .hab files to the server's gamedata/furniture (Asset Explorer).").into()),
             },
+            Mode::Rip => Intro {
+                icon: Icon::Cube,
+                heading: t("Import the furni a rip needs").into(),
+                description: t("Adds the furni of a rip's missing_furnidata.json that items_base lacks, with their bundles from the retro download, so Merge a rip can sell them.").into(),
+                bullets: vec![
+                    t("items_base: only new rows (INSERT), with new ids above the highest; no furni of yours is changed.").to_string(),
+                    t("FurnitureData.json on the server: only their entries are appended (an id your file gives another furni gets the next free one); your entries are never changed or removed, and the old file is kept as .bak-<time>.").into(),
+                    t("Bundles and icons: only the ones the server lacks are uploaded, never over a file that is there.").into(),
+                    t("No catalogue page unless you ask for one: merge the rip again afterwards to sell them.").into(),
+                    tf("A backup of the database comes first ({folder}); the import runs as one transaction, so it is done completely or not at all.", &[("folder", &server_tools::backup_directory())]),
+                ],
+                footnote: Some(t("Open it from the Catalogue manager's Merge a rip (\"Import the missing furni first\").").into()),
+            },
         }
     }
 
     fn checks(&self) -> Vec<String> {
+        if self.mode == Mode::Rip {
+            return vec![t("Check the database").into(), "FurnitureData.json".into(), t("Upload the SQL").into(), t("Backup and import").into(), t("Restart the emulator").into()];
+        }
         let mut checks: Vec<String> = vec![t("Check the database").into(), t("Upload the SQL").into(), t("Backup and import").into()];
         if self.mode == Mode::Custom {
             checks.push("FurnitureData.json".into());
@@ -616,6 +891,9 @@ impl InstallStep for ImportAssetsStep {
         if self.mode == Mode::Custom {
             self.custom_options(ui, palette);
         }
+        if self.mode == Mode::Rip {
+            self.rip_options(ui, palette);
+        }
         let mut form = self.form.lock();
         let form = &mut *form;
         if form.plan.is_none() {
@@ -623,6 +901,7 @@ impl InstallStep for ImportAssetsStep {
         }
         let page_count = form.pages().len();
         let rows = form.rows();
+        let rip = self.mode == Mode::Rip;
         let Some(plan) = &form.plan else { return };
         let prepared = form.prepared.clone();
         ui.add_space(8.0);
@@ -647,6 +926,7 @@ impl InstallStep for ImportAssetsStep {
                 (List::NoBundle, tf("No .hab file ({count})", &[("count", &plan.no_bundle.len().to_string())])),
             ];
             match &prepared {
+                None if rip => {}
                 None => lists.push((List::Uncatalogued, tf("Not in the catalogue ({count})", &[("count", &plan.uncatalogued.len().to_string())]))),
                 Some(p) => {
                     let r = p.report();
@@ -672,7 +952,9 @@ impl InstallStep for ImportAssetsStep {
                 lists.push((List::TooLong, tf("Name too long ({count})", &[("count", &plan.too_long.len().to_string())])));
             }
             let pages = page_count;
-            lists.push((List::Pages, tf("Pages ({count})", &[("count", &pages.to_string())])));
+            if !rip || form.catalogue {
+                lists.push((List::Pages, tf("Pages ({count})", &[("count", &pages.to_string())])));
+            }
             for (list, label) in lists {
                 ui.selectable_value(&mut form.list, list, RichText::new(label).size(12.5));
             }
@@ -683,6 +965,10 @@ impl InstallStep for ImportAssetsStep {
             (List::New, _) => {
                 let header = ["item_name", t("Type"), t("Size"), t("Modes"), t("Allows"), "interaction", "sprite_id", "offer_id"];
                 table(ui, palette, "import_new", &[230.0, 50.0, 100.0, 50.0, 130.0, 90.0, 70.0, 70.0], &header, &rows);
+            }
+            (List::NoBundle, None) if rip => {
+                widgets::muted(ui, palette, t("Missing in the database, but neither their .hab nor their .nitro file is in the retro download's furniture folder (or it cannot be read): they are left out. Download the retro's furniture again in Nitro retro to get them."), 12.0);
+                table(ui, palette, "import_no_bundle", &[400.0], &["item_name"], &rows);
             }
             (List::NoBundle, None) => {
                 widgets::muted(ui, palette, t("Missing in the database, but their .hab file is not in the download (or cannot be read): they are left out. Download Furniture in Habbo assets again to get them."), 12.0);
@@ -745,6 +1031,15 @@ impl InstallStep for ImportAssetsStep {
         }
 
         ui.add_space(10.0);
+        if rip {
+            ui.checkbox(&mut form.catalogue, t("Also put the new furni on a catalogue page"));
+            widgets::muted(ui, palette, t("Off (default): they get no catalogue item here; merge the rip again afterwards, and its pages sell them."), 11.5);
+            if !form.catalogue {
+                ui.checkbox(&mut form.restart, t("Restart the emulator afterwards"));
+                widgets::muted(ui, palette, t("The emulator reads items_base and the catalogue when it starts: players are disconnected for a moment. Off: restart it yourself later (Tools)."), 11.5);
+                return;
+            }
+        }
         ui.horizontal(|ui| {
             ui.label(RichText::new(t("Catalogue page")).size(13.0).strong());
             ui.add(egui::TextEdit::singleline(&mut form.caption).desired_width(220.0));
@@ -773,7 +1068,7 @@ impl InstallStep for ImportAssetsStep {
                 &mut form.with_uncatalogued,
                 tf("Also a catalogue item for the {count} furniture that is in items_base but not in the catalogue", &[("count", &plan.uncatalogued.len().to_string())]),
             );
-        } else {
+        } else if self.mode == Mode::Custom {
             ui.checkbox(&mut form.put_furnidata, t("Put the merged FurnitureData.json on the server"));
             widgets::muted(ui, palette, t("On (default): the client then knows the custom furniture with the ids the database gets. The old one is kept next to it as .bak-<time>."), 11.5);
         }
@@ -795,6 +1090,15 @@ impl InstallStep for ImportAssetsStep {
             }
         }
         let Some(plan) = &form.plan else { return Some(t("Nothing to import: see the message above.").into()) };
+        if self.mode == Mode::Rip {
+            let Some(rip) = &form.rip else { return Some(t("Nothing to import: see the message above.").into()) };
+            if plan.new.is_empty() && rip.added == 0 {
+                return Some(t("There is nothing to import.").into());
+            }
+            if !form.catalogue {
+                return None;
+            }
+        }
         if form.caption.trim().is_empty() {
             return Some(t("Give the catalogue page a name.").into());
         }
@@ -808,6 +1112,9 @@ impl InstallStep for ImportAssetsStep {
     }
 
     async fn detect(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<bool> {
+        if self.mode == Mode::Rip {
+            return self.detect_rip(server, ui).await;
+        }
         {
             let mut form = self.form.lock();
             form.set_plan(None);
@@ -875,6 +1182,9 @@ impl InstallStep for ImportAssetsStep {
     }
 
     async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
+        if self.mode == Mode::Rip {
+            return self.run_rip(server, ui).await;
+        }
         let log = ui.logger();
         let server = server.as_ref();
         let (mut plan, caption, parent, visible, with_uncatalogued, restart, prepared, put_furnidata, typed_per_page) = {
@@ -1113,4 +1423,27 @@ pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, sta
             Err(e) => Err(e.to_string()),
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rips_import_makes_no_catalogue_page_unless_asked() {
+        let form = Form::new(Mode::Rip);
+        assert!(!form.catalogue && !form.with_uncatalogued && form.rip.is_none());
+        let checks = ImportAssetsStep::new(Mode::Rip).checks();
+        assert_eq!(checks.len(), 5);
+        assert_eq!(checks[1], "FurnitureData.json", "appended before the furni are imported");
+    }
+
+    #[test]
+    fn the_merge_tab_hands_over_its_rip_once() {
+        let source = RipSource { hotel: "LEET".into(), furnidata: PathBuf::from("C:/rip/missing_furnidata.json"), furniture: None };
+        *RIP_SOURCE.lock().unwrap() = (Some(source.clone()), true);
+        assert!(take_rip_restart());
+        assert!(!take_rip_restart(), "checked again only once");
+        assert_eq!(rip_source(), Some(source));
+    }
 }

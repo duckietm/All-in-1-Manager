@@ -52,6 +52,8 @@ pub enum Page {
     DeployAssets,
     ImportAssets,
     ImportCustom,
+    /// The furni import of a rip's missing_furnidata.json (opened from the Catalogue manager's Merge a rip).
+    ImportRip,
     OfferFix,
     ItemFix,
     GetAssets,
@@ -168,6 +170,7 @@ pub(crate) struct Wizards {
     pub(crate) deploy: Wizard,
     pub(crate) import_assets: Wizard,
     pub(crate) import_custom: Wizard,
+    pub(crate) import_rip: Wizard,
     pub(crate) offer_fix: Wizard,
     pub(crate) item_fix: Wizard,
 }
@@ -190,13 +193,14 @@ impl Wizards {
             Page::DeployAssets => &mut self.deploy,
             Page::ImportAssets => &mut self.import_assets,
             Page::ImportCustom => &mut self.import_custom,
+            Page::ImportRip => &mut self.import_rip,
             Page::OfferFix => &mut self.offer_fix,
             Page::ItemFix => &mut self.item_fix,
             _ => return None,
         })
     }
 
-    fn all(&self) -> [&Wizard; 17] {
+    fn all(&self) -> [&Wizard; 18] {
         [
             &self.install,
             &self.atom,
@@ -213,6 +217,7 @@ impl Wizards {
             &self.deploy,
             &self.import_assets,
             &self.import_custom,
+            &self.import_rip,
             &self.offer_fix,
             &self.item_fix,
         ]
@@ -424,7 +429,12 @@ impl App {
         self.page = page;
         let session = self.shared.session();
         if let Some(wizard) = self.wizards.get(page) {
-            wizard.open(session.as_ref());
+            // Merge a rip asked for another rip's missing furni: checked again with it.
+            if page == Page::ImportRip && views::import_assets::take_rip_restart() {
+                wizard.restart(session.as_ref());
+            } else {
+                wizard.open(session.as_ref());
+            }
         }
         match page {
             Page::Settings => self.settings.refresh(&self.shared),
@@ -648,6 +658,10 @@ impl App {
             Page::ImportCustom => (
                 t("Import custom furniture").into(),
                 t("A Nitro retro profile's custom furniture merged into Habbo's FurnitureData.json, and into items_base and the catalogue.").into(),
+            ),
+            Page::ImportRip => (
+                t("Import a rip's missing furni").into(),
+                t("The furni a ripped catalogue sells that items_base lacks, from its missing_furnidata.json: only added, never changed.").into(),
             ),
             Page::OfferFix => (
                 t("Fix offer IDs").into(),
@@ -905,6 +919,7 @@ impl App {
             Page::DeployAssets => &self.wizards.deploy,
             Page::ImportAssets => &self.wizards.import_assets,
             Page::ImportCustom => &self.wizards.import_custom,
+            Page::ImportRip => &self.wizards.import_rip,
             Page::OfferFix => &self.wizards.offer_fix,
             Page::ItemFix => &self.wizards.item_fix,
             _ => return None,

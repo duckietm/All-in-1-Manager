@@ -804,7 +804,7 @@ gamedata={{Gamedata}}
 furnidata={{Furnidata}}
 config=$(dirname "$furnidata")
 [ -d "$gamedata" ] || fail "$gamedata does not exist: run the Octane step first."
-install -d -o www-data -g www-data -m 2775 "$config"
+{{Guard}}install -d -o www-data -g www-data -m 2775 "$config"
 if [ -f "$furnidata" ]; then
   old="$furnidata.bak-$(date +%Y%m%d-%H%M%S)"
   cp -p "$furnidata" "$old"
@@ -814,18 +814,221 @@ fi
 install -o www-data -g www-data -m 664 "$json" "$furnidata"
 echo "  $furnidata ($(du -h "$furnidata" | cut -f1))""#;
 
+/// The check that FurnitureData.json is still the file a change was made from (its SHA-256).
+const FURNITURE_DATA_GUARD: &str = r#"[ -f "$furnidata" ] || fail "$furnidata is not there any more: nothing was written."
+[ "$(sha256sum < "$furnidata" | cut -d' ' -f1)" = {{Expect}} ] || fail "$furnidata changed since it was read: nothing was written. Check again."
+"#;
+
+/// The script that puts the uploaded `remote_json` in gamedata/config as FurnitureData.json, after a copy of the one
+/// there (.bak-<time>); with `expect`, only while that one still has this SHA-256.
+fn put_furniture_data_body(remote_json: &str, expect: Option<&str>) -> String {
+    let guard = expect.map(|sha| fill(FURNITURE_DATA_GUARD, &[("Expect", &crate::server::shell_quote(sha))])).unwrap_or_default();
+    fill(
+        PUT_FURNITURE_DATA,
+        &[
+            ("Gamedata", &crate::server::shell_quote(&crate::octane::gamedata())),
+            ("Furnidata", &crate::server::shell_quote(&crate::octane::furnidata())),
+            ("JsonFile", &crate::server::shell_quote(remote_json)),
+            ("Guard", &guard),
+        ],
+    )
+}
+
+/// [`put_furniture_data_body`] for an uploaded file at a placeholder path (what the tests read).
+pub fn put_furniture_data_script(expect: Option<&str>) -> String {
+    put_furniture_data_body("/root/import.json", expect)
+}
+
 /// Puts the uploaded `remote_json` in gamedata/config as FurnitureData.json; the one that was there is kept next to
 /// it as .bak-<time> (returned).
 pub async fn put_furniture_data(server: &dyn Server, remote_json: &str, log: Log<'_>) -> Result<Option<String>> {
     log("> FurnitureData.json to the server");
-    let body = fill(
-        PUT_FURNITURE_DATA,
-        &[("Gamedata", &crate::server::shell_quote(&crate::octane::gamedata())), ("Furnidata", &crate::server::shell_quote(&crate::octane::furnidata())), ("JsonFile", &crate::server::shell_quote(remote_json))],
-    );
+    let body = put_furniture_data_body(remote_json, None);
     let values = script::run_capturing(server, &script::with_prelude(&body), log, "Putting FurnitureData.json on the server failed", &["OLD"], None).await?;
     Ok(values.string("OLD"))
 }
 
+/// [`put_furniture_data`] only while the server's FurnitureData.json is still the file whose SHA-256 is `expect` (the
+/// one a rip's furni were appended to): a file changed meanwhile is left as it is.
+pub async fn put_furniture_data_guarded(server: &dyn Server, remote_json: &str, expect: &str, log: Log<'_>) -> Result<Option<String>> {
+    log("> FurnitureData.json to the server (appended)");
+    let body = put_furniture_data_body(remote_json, Some(expect));
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Putting FurnitureData.json on the server failed", &["OLD"], None).await?;
+    Ok(values.string("OLD"))
+}
+
+/// The hex SHA-256 of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+const SECTIONS: [&str; 2] = ["roomitemtypes", "wallitemtypes"];
+
+/// A furnidata section's entries (none when it has no list).
+fn entries<'v>(furnidata: &'v Value, section: &str) -> &'v [Value] {
+    furnidata[section]["furnitype"].as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// The list of a section, made when the file has none.
+fn entries_mut<'v>(furnidata: &'v mut Value, section: &str) -> Option<&'v mut Vec<Value>> {
+    let object = furnidata.as_object_mut()?;
+    let section = object.entry(section).or_insert_with(|| serde_json::json!({}));
+    let list = section.as_object_mut()?.entry("furnitype").or_insert_with(|| Value::Array(Vec::new()));
+    list.as_array_mut()
+}
+
+fn classname(entry: &Value) -> &str {
+    entry.get("classname").and_then(Value::as_str).unwrap_or("").trim()
+}
+
+/// The server's FurnitureData.json with a rip's missing furni appended ([`append_furnidata`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Appended {
+    /// The server's file with the new entries after its own (its own exactly as they were).
+    pub furnidata: Value,
+    /// What the import plans with, in the order of the additions: the server's entry for a furni it lists already,
+    /// else the appended one with the id it got.
+    pub plan_source: Value,
+    pub added: usize,
+    /// Classnames the server lists already: their entry and id stay.
+    pub already: Vec<String>,
+    /// (classname, its id in the additions, the id it got) where the server (or an earlier addition) uses that id.
+    pub renumbered: Vec<(String, i64, i64)>,
+}
+
+/// Appends the furni of `additions` (a FurnitureData.json, e.g. a rip's missing_furnidata.json) that `server` does not
+/// list (by classname) to the end of its lists. Nothing of the server's file is changed, moved or removed; an id the
+/// server (or an addition before) uses gets the next free id above all of them, per list. A classname listed twice
+/// counts once.
+pub fn append_furnidata(server: &Value, additions: &Value) -> Appended {
+    let mut out = Appended { furnidata: server.clone(), plan_source: serde_json::json!({}), ..Appended::default() };
+    let listed: HashMap<String, &Value> = SECTIONS.iter().flat_map(|s| entries(server, s)).map(|e| (classname(e).to_lowercase(), e)).filter(|(n, _)| !n.is_empty()).collect();
+    let mut seen = HashSet::new();
+    for section in SECTIONS {
+        let mut taken: HashSet<i64> = entries(server, section).iter().filter_map(|e| e.get("id").and_then(Value::as_i64)).collect();
+        let mut planned: Vec<Value> = Vec::new();
+        // Indexes into `planned` of the new entries, and of those that need another id.
+        let (mut new, mut renumber) = (Vec::new(), Vec::new());
+        for entry in entries(additions, section) {
+            let name = classname(entry);
+            if name.is_empty() || !seen.insert(name.to_lowercase()) {
+                continue;
+            }
+            if let Some(theirs) = listed.get(&name.to_lowercase()) {
+                out.already.push(name.to_string());
+                planned.push((*theirs).clone());
+                continue;
+            }
+            match entry.get("id").and_then(Value::as_i64) {
+                Some(id) if taken.insert(id) => {}
+                _ => renumber.push(planned.len()),
+            }
+            new.push(planned.len());
+            planned.push(entry.clone());
+        }
+        let mut next = taken.iter().copied().max().unwrap_or(0) + 1;
+        for index in renumber {
+            while taken.contains(&next) {
+                next += 1;
+            }
+            taken.insert(next);
+            let entry = &mut planned[index];
+            out.renumbered.push((classname(entry).to_string(), entry.get("id").and_then(Value::as_i64).unwrap_or(0), next));
+            entry["id"] = Value::from(next);
+        }
+        if !new.is_empty() {
+            if let Some(list) = entries_mut(&mut out.furnidata, section) {
+                list.extend(new.iter().map(|i| planned[*i].clone()));
+                out.added += new.len();
+            }
+        }
+        out.plan_source[section] = serde_json::json!({ "furnitype": planned });
+    }
+    out
+}
+
+/// `server` with only those entries `appended` ([`Appended::furnidata`]) adds after the server's own whose classname
+/// is in `keep` (lower case), with their ids; and how many. Nothing kept: `server` as it is.
+pub fn keep_appended(server: &Value, appended: &Value, keep: &HashSet<String>) -> (Value, usize) {
+    let mut out = server.clone();
+    let mut count = 0;
+    for section in SECTIONS {
+        let own = entries(server, section).len();
+        let wanted: Vec<Value> = entries(appended, section).iter().skip(own).filter(|e| keep.contains(&classname(e).to_lowercase())).cloned().collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        count += wanted.len();
+        if let Some(list) = entries_mut(&mut out, section) {
+            list.extend(wanted);
+        }
+    }
+    if count == 0 {
+        return (server.clone(), 0);
+    }
+    (out, count)
+}
+
+/// Err unless `new` is `old` with entries only appended to its furni lists: every other value and every entry of
+/// `old` the same, in the same place. The guard before a rip's furni change the server's FurnitureData.json.
+pub fn check_append_only(old: &Value, new: &Value) -> std::result::Result<(), String> {
+    let (Some(old_map), Some(new_map)) = (old.as_object(), new.as_object()) else {
+        return if old == new { Ok(()) } else { Err("FurnitureData.json would be replaced by another kind of file".into()) };
+    };
+    for (key, value) in old_map {
+        let Some(now) = new_map.get(key) else { return Err(format!("FurnitureData.json would lose its '{key}'")) };
+        if !SECTIONS.contains(&key.as_str()) {
+            if now != value {
+                return Err(format!("FurnitureData.json's '{key}' would change"));
+            }
+            continue;
+        }
+        let (Some(section), Some(now_section)) = (value.as_object(), now.as_object()) else {
+            if now != value {
+                return Err(format!("FurnitureData.json's '{key}' would change"));
+            }
+            continue;
+        };
+        for (field, inner) in section {
+            if field == "furnitype" {
+                continue;
+            }
+            if now_section.get(field) != Some(inner) {
+                return Err(format!("FurnitureData.json's '{key}.{field}' would change"));
+            }
+        }
+        let before = entries(old, key);
+        let after = entries(new, key);
+        for (i, entry) in before.iter().enumerate() {
+            match after.get(i) {
+                Some(same) if same == entry => {}
+                Some(_) => return Err(format!("the entry '{}' ({key} #{}) of FurnitureData.json would change", classname(entry), i + 1)),
+                None => return Err(format!("the entry '{}' ({key} #{}) of FurnitureData.json would be removed", classname(entry), i + 1)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The import of a rip's missing furni without a catalogue: only INSERTs of the new items_base rows, with ids above
+/// the highest, in one transaction (no sprite_id or offer_id is updated, no catalogue item made).
+pub fn items_only_sql(plan: &Plan) -> String {
+    let mut out = String::new();
+    out.push_str("-- Import of a rip's missing furni (All-in-1 Manager): only new items_base rows.\n");
+    out.push_str(&format!("-- {} new furniture ({} floor, {} wall).\n", plan.new.len(), plan.floor(), plan.wall()));
+    out.push_str("SET NAMES utf8mb4;\nSTART TRANSACTION;\n");
+    if !plan.new.is_empty() {
+        out.push_str("SELECT COALESCE(MAX(`id`), 0) INTO @item FROM `items_base`;\n");
+        for (batch, furni) in plan.new.chunks(500).enumerate() {
+            let start = batch * 500;
+            let rows: Vec<String> = furni.iter().enumerate().map(|(i, f)| items_base_values(f, &new_id("@item", start + i + 1))).collect();
+            out.push_str(&format!("INSERT INTO `items_base` {ITEMS_BASE_COLUMNS} VALUES\n{};\n", rows.join(",\n")));
+        }
+    }
+    out.push_str("COMMIT;\n");
+    out
+}
 /// A file the client needs for an imported furni: where it is here, and where it goes below gamedata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientFile {
@@ -908,7 +1111,7 @@ pub async fn missing_on_server(server: &dyn Server, files: &[ClientFile]) -> Res
 
 const UPLOAD_CLIENT_FILES: &str = r#"set -e
 install -d -m 2775 -o www-data -g www-data {{target}}
-tar -x -f - -C {{target}} --no-same-owner --no-same-permissions
+tar -x -f - -C {{target}} --no-same-owner --no-same-permissions --skip-old-files
 chown www-data:www-data {{target}}/* 2>/dev/null || true
 echo "OK""#;
 
@@ -1239,5 +1442,121 @@ mod tests {
         assert_eq!(state.catalog.get("shelves_norja"), Some(&vec![(40, 5)]));
         assert!(state.offer_ids.contains(&5) && !state.offer_ids.contains(&-1));
         assert_eq!(state.uncatalogued, vec![Uncatalogued { id: 2, name: "Chair_Norja".into(), sprite_id: 14, offer_id: -1 }]);
+    }
+
+    fn server_furnidata() -> Value {
+        json!({
+            "roomitemtypes": {"furnitype": [{"id": 1, "classname": "chair", "name": "Chair", "xdim": 1}, {"id": 5, "classname": "leet_old"}]},
+            "wallitemtypes": {"furnitype": [{"id": 3, "classname": "poster"}]},
+            "extra": {"kept": true}
+        })
+    }
+
+    #[test]
+    fn a_rips_furni_are_appended_never_changing_the_servers_entries() {
+        let server = server_furnidata();
+        let rip = json!({
+            "roomitemtypes": {"furnitype": [
+                {"id": 5, "classname": "leet_sofa"},
+                {"id": 7, "classname": "LEET_OLD"},
+                {"id": 9, "classname": "leet_lamp"},
+                {"id": 1, "classname": "chair", "name": "Changed"},
+                {"id": 9, "classname": "leet_lamp2"},
+                {"id": 9, "classname": "leet_lamp"}
+            ]},
+            "wallitemtypes": {"furnitype": [{"id": 3, "classname": "leet_poster"}]}
+        });
+        let appended = append_furnidata(&server, &rip);
+        let floor: Vec<(i64, &str)> = appended.furnidata["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| (e["id"].as_i64().unwrap(), e["classname"].as_str().unwrap())).collect();
+        // The server's entries first and as they were; the new ones after them, an id the server (or an earlier new
+        // one) uses given the next free one.
+        assert_eq!(floor, vec![(1, "chair"), (5, "leet_old"), (10, "leet_sofa"), (9, "leet_lamp"), (11, "leet_lamp2")]);
+        assert_eq!(appended.furnidata["roomitemtypes"]["furnitype"][0], server["roomitemtypes"]["furnitype"][0], "chair is not renamed");
+        assert_eq!(appended.furnidata["wallitemtypes"]["furnitype"][1], json!({"id": 4, "classname": "leet_poster"}));
+        assert_eq!(appended.furnidata["extra"], json!({"kept": true}));
+        assert_eq!(appended.added, 4);
+        assert_eq!(appended.already, vec!["LEET_OLD".to_string(), "chair".to_string()]);
+        assert_eq!(appended.renumbered, vec![("leet_sofa".to_string(), 5, 10), ("leet_lamp2".to_string(), 9, 11), ("leet_poster".to_string(), 3, 4)]);
+        assert_eq!(check_append_only(&server, &appended.furnidata), Ok(()));
+        // The import plans with the ids the client will have: the server's for what it lists, the new ones else.
+        let planned: Vec<(i64, &str)> = appended.plan_source["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| (e["id"].as_i64().unwrap(), e["classname"].as_str().unwrap())).collect();
+        assert_eq!(planned, vec![(10, "leet_sofa"), (5, "leet_old"), (9, "leet_lamp"), (1, "chair"), (11, "leet_lamp2")]);
+        // Only the furni the import adds go to the file, with the ids planned.
+        let keep: HashSet<String> = ["leet_lamp".to_string()].into();
+        let (only, count) = keep_appended(&server, &appended.furnidata, &keep);
+        let ids: Vec<i64> = only["roomitemtypes"]["furnitype"].as_array().unwrap().iter().map(|e| e["id"].as_i64().unwrap()).collect();
+        assert_eq!((ids, count), (vec![1, 5, 9], 1));
+        assert_eq!(only["wallitemtypes"], server["wallitemtypes"]);
+        assert_eq!(check_append_only(&server, &only), Ok(()));
+        // Nothing new: the file stays as it is.
+        let none = append_furnidata(&server, &json!({"roomitemtypes": {"furnitype": [{"id": 1, "classname": "chair"}]}}));
+        assert_eq!((none.added, &none.furnidata), (0, &server));
+    }
+
+    #[test]
+    fn a_file_that_changes_or_drops_an_entry_is_refused() {
+        let server = server_furnidata();
+        let mut changed = server.clone();
+        changed["roomitemtypes"]["furnitype"][0]["name"] = json!("Other");
+        assert!(check_append_only(&server, &changed).unwrap_err().contains("chair"));
+        let mut dropped = server.clone();
+        dropped["wallitemtypes"]["furnitype"] = json!([]);
+        assert!(check_append_only(&server, &dropped).unwrap_err().contains("poster"));
+        let mut moved = server.clone();
+        moved["roomitemtypes"]["furnitype"] = json!([{"id": 5, "classname": "leet_old"}, {"id": 1, "classname": "chair", "name": "Chair", "xdim": 1}]);
+        assert!(check_append_only(&server, &moved).is_err(), "the order is kept too");
+        let mut other = server.clone();
+        other["extra"] = json!(null);
+        assert!(check_append_only(&server, &other).is_err());
+        let mut more = server.clone();
+        more["roomitemtypes"]["furnitype"].as_array_mut().unwrap().push(json!({"id": 6, "classname": "new"}));
+        assert_eq!(check_append_only(&server, &more), Ok(()));
+    }
+
+    #[test]
+    fn the_rips_import_only_inserts_furni() {
+        let furni = NewFurni {
+            classname: "leet_sofa".into(),
+            sprite_id: Some(10),
+            offer_id: 4,
+            kind: 's',
+            width: 2.0,
+            length: 1.0,
+            height: 1.0,
+            allow_stack: false,
+            allow_sit: true,
+            allow_lay: false,
+            allow_walk: false,
+            interaction_type: "default",
+            modes: 1,
+            multiheight: None,
+        };
+        let plan = Plan {
+            new: vec![furni],
+            uncatalogued: vec![Uncatalogued { id: 77, name: "lamp".into(), sprite_id: 9, offer_id: 3 }],
+            moved: vec![Moved { name: "leet_table".into(), kind: 's', from: 600, to: 123456 }],
+            offers: vec![(40, "lamp".into(), 1, 2)],
+            ..Plan::default()
+        };
+        let text = items_only_sql(&plan);
+        assert!(text.contains("START TRANSACTION;") && text.trim_end().ends_with("COMMIT;"), "{text}");
+        assert!(text.contains("INSERT INTO `items_base`") && text.contains("(CAST(@item + 1 AS UNSIGNED), 10, 'leet_sofa'"), "{text}");
+        for never in ["UPDATE", "DELETE", "catalog_pages", "catalog_items", "'lamp'"] {
+            assert!(!text.contains(never), "{never}: {text}");
+        }
+        assert!(!items_only_sql(&Plan::default()).contains("INSERT"));
+    }
+
+    #[test]
+    fn uploads_and_the_furnidata_never_overwrite() {
+        // Only the files the server lacks are sent, and tar keeps a file that is there meanwhile.
+        assert!(UPLOAD_CLIENT_FILES.contains("--skip-old-files"), "{UPLOAD_CLIENT_FILES}");
+        // FurnitureData.json is replaced only while it is the file the append was made from, after a copy of it.
+        let script = put_furniture_data_script(Some("abc123"));
+        assert!(script.contains("abc123") && script.contains("sha256sum"), "{script}");
+        let check = script.find("sha256sum").unwrap();
+        assert!(check < script.find("cp -p").unwrap() && script.find("cp -p").unwrap() < script.find("install -o www-data -g www-data -m 664").unwrap(), "{script}");
+        assert!(!put_furniture_data_script(None).contains("sha256sum"));
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

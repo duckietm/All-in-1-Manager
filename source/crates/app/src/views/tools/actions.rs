@@ -139,6 +139,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::UpdateSystem => update_system(job).await,
         Tool::UpdateEmulator => update_emulator(job).await,
         Tool::UpdateOctane => update_octane(job).await,
+        Tool::SyncOctaneConfig => sync_octane_config(job).await,
         Tool::UpdateAtomCms => update_atom_cms(job).await,
         Tool::UpdateTraefik => update_traefik(job).await,
         Tool::UpdateGitea => update_gitea(job).await,
@@ -1069,6 +1070,29 @@ async fn update_emulator(job: &Job) -> Result<()> {
     };
     run.result(ResultKind::Success, t("The emulator is updated"), &message);
     job.check_quietly().await;
+    Ok(())
+}
+
+/// Adds the settings the newest examples of Octane's branch have and the hotel's configuration lacks, and makes them
+/// live, without a git pull or a build.
+async fn sync_octane_config(job: &Job) -> Result<()> {
+    let server = job.server();
+    let run = job.start_run(&[n("Configuration for the site")]);
+    let log = run.logger();
+    let state = octane::inspect(server).await?;
+    let Some(site) = state.site.clone() else { fail!("The hotel's address is not known: run the Web access step first.") };
+    if !state.octane_present {
+        fail!("Octane is not cloned on this server.");
+    }
+    let octane_dir = octane::octane();
+    let branch = server_status::chosen_branch(&octane_dir);
+    octane::sync_configuration(server, &site, branch.as_deref(), &log).await?;
+    run.done(&site.client_url());
+    run.result(
+        ResultKind::Success,
+        t("The Octane configuration is in sync"),
+        t("The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration."),
+    );
     Ok(())
 }
 

@@ -4171,5 +4171,9 @@
   "Records every packet between your client and the hotel, both ways, from the next room you enter: packets.jsonl (all of them) and wired.txt (the wired ones, decoded). For building the wired into the emulator.": "İstemcin ile otel arasındaki her paketi iki yönde de, gireceğin bir sonraki odadan itibaren kaydeder: packets.jsonl (hepsi) ve wired.txt (wired paketleri, çözümlenmiş). Wired'ı emülatöre eklemek için.",
   "Stop recording": "Kaydı durdur",
   "The recording holds everything your client and the hotel send in those rooms, chat too: share it only with people you trust.": "Kayıt, istemcinin ve otelin o odalarda gönderdiği her şeyi, sohbet dahil, içerir: yalnızca güvendiğin kişilerle paylaş.",
-  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "En yeni Gitea imajı (docker.gitea.com/gitea:latest); depolar kalır"
+  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "En yeni Gitea imajı (docker.gitea.com/gitea:latest); depolar kalır",
+  "New settings of the newest config.example added to config/, live at once; your values stay": "En yeni config.example'ın yeni ayarları config/ klasörüne eklendi, hemen etkin; kendi değerlerin kalır",
+  "Sync Octane configuration": "Octane yapılandırmasını eşitle",
+  "The Octane configuration is in sync": "Octane yapılandırması eşitlendi",
+  "The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration.": "Daha yeni bir Octane'ın getirdiği ayarlar artık yapılandırmanda (günlüğe bak), varsayılan değerleriyle; kendi değerlerin kaldı. Oyuncular oteli yeniden yüklediklerinde alır. HOTEL → İstemci yapılandırması'ndan değiştir."
 }

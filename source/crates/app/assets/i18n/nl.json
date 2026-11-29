@@ -4171,5 +4171,9 @@
   "Records every packet between your client and the hotel, both ways, from the next room you enter: packets.jsonl (all of them) and wired.txt (the wired ones, decoded). For building the wired into the emulator.": "Neemt elk pakket tussen je client en het hotel op, beide kanten op, vanaf de volgende kamer die je binnengaat: packets.jsonl (allemaal) en wired.txt (de wired-pakketten, ontleed). Om de wired in de emulator te bouwen.",
   "Stop recording": "Opname stoppen",
   "The recording holds everything your client and the hotel send in those rooms, chat too: share it only with people you trust.": "De opname bevat alles wat je client en het hotel in die kamers sturen, ook chat: deel hem alleen met mensen die je vertrouwt.",
-  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "Het nieuwste Gitea-image (docker.gitea.com/gitea:latest); de repositories blijven"
+  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "Het nieuwste Gitea-image (docker.gitea.com/gitea:latest); de repositories blijven",
+  "New settings of the newest config.example added to config/, live at once; your values stay": "Nieuwe instellingen van de nieuwste config.example toegevoegd aan config/, meteen actief; je eigen waarden blijven",
+  "Sync Octane configuration": "Octane-configuratie synchroniseren",
+  "The Octane configuration is in sync": "De Octane-configuratie is bijgewerkt",
+  "The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration.": "De instellingen die een nieuwere Octane meebracht staan nu in je configuratie (zie het logboek), met hun standaardwaarden; je eigen waarden zijn gebleven. Spelers krijgen ze als ze het hotel herladen. Wijzig ze in HOTEL → Client-configuratie."
 }

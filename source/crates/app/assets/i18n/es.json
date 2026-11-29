@@ -4171,5 +4171,9 @@
   "Records every packet between your client and the hotel, both ways, from the next room you enter: packets.jsonl (all of them) and wired.txt (the wired ones, decoded). For building the wired into the emulator.": "Graba cada paquete entre tu cliente y el hotel, en ambos sentidos, desde la próxima sala en la que entres: packets.jsonl (todos) y wired.txt (los wired, descifrados). Para programar los wired en el emulador.",
   "Stop recording": "Detener la grabación",
   "The recording holds everything your client and the hotel send in those rooms, chat too: share it only with people you trust.": "La grabación contiene todo lo que tu cliente y el hotel envían en esas salas, también el chat: compártela solo con personas de confianza.",
-  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "La imagen más reciente de Gitea (docker.gitea.com/gitea:latest); los repositorios se quedan"
+  "The newest Gitea image (docker.gitea.com/gitea:latest); the repositories stay": "La imagen más reciente de Gitea (docker.gitea.com/gitea:latest); los repositorios se quedan",
+  "New settings of the newest config.example added to config/, live at once; your values stay": "Ajustes nuevos del config.example más reciente añadidos a config/, activos al momento; tus valores se quedan",
+  "Sync Octane configuration": "Sincronizar la configuración de Octane",
+  "The Octane configuration is in sync": "La configuración de Octane está sincronizada",
+  "The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration.": "Los ajustes que trajo un Octane más nuevo están en tu configuración (mira el registro), con sus valores por defecto; tus propios valores se quedaron. Los jugadores los reciben al recargar el hotel. Cámbialos en HOTEL → Configuración del cliente."
 }

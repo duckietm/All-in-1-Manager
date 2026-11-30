@@ -287,6 +287,9 @@ pub fn room_categories_query(database: &str, full: bool) -> String {
 /// The most bots Polaris lets a room have by default (`hotel.max.bots.room`); checked only when one is placed.
 const POLARIS_BOTS_PER_ROOM: usize = 10;
 
+/// The most furni Polaris lets a room have by default (`hotel.room.furni.max`).
+const POLARIS_FURNI_PER_ROOM: usize = 8000;
+
 /// The most users Polaris lets a room's settings have (RoomSettingsSaveEvent).
 const MAX_USERS: i64 = 200;
 
@@ -305,6 +308,9 @@ pub struct ImportChoice {
     pub category: Option<i64>,
     /// Copy the bots of the capture.
     pub bots: bool,
+    /// Import the wired of tiles where a box's settings were not read or not converted (it comes empty, and an empty
+    /// box runs with Polaris' defaults: a freeze on entering acts on everyone). Off by default.
+    pub empty_wired: bool,
     /// Import the furni known only by sprite id too (the capture has no class name for them: made without the other
     /// hotel's furnidata). Off by default: another hotel's sprite id is often another furni here.
     pub sprite_matches: bool,
@@ -321,6 +327,8 @@ pub struct ImportReport {
     pub wall_items: usize,
     /// Wall furni left out because their wall position does not fit the hotel's column.
     pub wall_not_fitting: usize,
+    /// Floor furni left out because they stand outside the floor plan (Polaris has no tile for them).
+    pub outside_plan: usize,
     /// Furni your catalogue does not sell that come as normal furni (the other hotel's furnidata says not rare).
     pub not_sold_imported: usize,
     /// Furni left out because they would break in your client ([`breaks`]): name, why, how many.
@@ -342,6 +350,10 @@ pub struct ImportReport {
     pub wired_converted: usize,
     /// Wired boxes imported without their settings, and why.
     pub wired_empty: Vec<String>,
+    /// Wired stacks left out (a box of the tile without its settings): the tile and its boxes.
+    pub wired_left_out: Vec<String>,
+    /// How many wired boxes they hold.
+    pub wired_boxes_left_out: usize,
     /// What was cleaned off (LTD serials, engravings, group links, ads).
     pub cleaned: Vec<String>,
     /// Model used, or "custom" for a floor plan of its own.
@@ -767,11 +779,46 @@ pub fn plan(capture: &RoomCapture, target: &Target, choice: &ImportChoice) -> Re
             None => false,
         }
     };
+    // The wired, a tile at a time: Polaris runs the boxes of a tile together, so a tile comes only when every box on it
+    // has its settings read and converted. One empty box would run with the defaults (a freeze on entering, a
+    // teleport to nowhere): the tile is left out, unless the user wants empty boxes all the same.
+    let can_store_wired = has(&target.item_columns, "wired_data");
+    let mut wired_tiles: BTreeMap<(i32, i32), Vec<(String, bool)>> = BTreeMap::new();
     for item in capture.floor_items.values() {
+        let Some(class) = item.class_name.as_ref() else { continue };
+        let Some(base) = by_name.get(&(class.to_ascii_lowercase(), "s".to_string())) else { continue };
+        let interaction = base.interaction_type.to_ascii_lowercase();
+        if !interaction.starts_with("wf_") {
+            continue;
+        }
+        let ready = can_store_wired && capture.wired.get(&item.id).is_some_and(|s| wired_json(&interaction, s, capture, &BTreeMap::new()).is_ok());
+        wired_tiles.entry((item.x, item.y)).or_default().push((base.item_name.clone(), ready));
+    }
+    let unsafe_tiles: BTreeSet<(i32, i32)> = wired_tiles.iter().filter(|(_, boxes)| boxes.iter().any(|(_, ready)| !ready)).map(|(tile, _)| *tile).collect();
+    if !choice.empty_wired {
+        for tile in &unsafe_tiles {
+            let boxes = &wired_tiles[tile];
+            let empty = boxes.iter().filter(|(_, ready)| !ready).count();
+            let names: Vec<&str> = boxes.iter().map(|(n, _)| n.as_str()).collect();
+            report.wired_left_out.push(format!("({}, {}): {} ({empty} without settings)", tile.0, tile.1, names.join(", ")));
+            report.wired_boxes_left_out += boxes.len();
+        }
+    }
+    let plan_rows = rows(&heightmap);
+    let plan_width = plan_rows.iter().map(Vec::len).max().unwrap_or(0) as i32;
+    let inside_plan = |x: i32, y: i32| x >= 0 && y >= 0 && (y as usize) < plan_rows.len() && x < plan_width;
+    for item in capture.floor_items.values() {
+        if !inside_plan(item.x, item.y) {
+            report.outside_plan += 1;
+            continue;
+        }
         let Some(base) = find(&item.class_name, item.type_id, "s") else { continue };
         if item.class_name.is_none() && !choice.sprite_matches {
             report.sprite_left_out += 1;
             by_sprite_made(&item.class_name, item.type_id, 's', base, &mut report);
+            continue;
+        }
+        if !choice.empty_wired && base.interaction_type.to_ascii_lowercase().starts_with("wf_") && (item.class_name.is_none() || unsafe_tiles.contains(&(item.x, item.y))) {
             continue;
         }
         if would_break('s', &item.class_name, base) {
@@ -870,6 +917,15 @@ pub fn plan(capture: &RoomCapture, target: &Target, choice: &ImportChoice) -> Re
                 Err(why) => report.wired_empty.push(format!("{}: {why}", base.item_name)),
             }
         }
+    }
+    if report.outside_plan > 0 {
+        report.notes.push(format!("{} floor furni stand outside the floor plan: left out (Polaris has no tile for them).", report.outside_plan));
+    }
+    if report.floor_items + report.wall_items > POLARIS_FURNI_PER_ROOM {
+        report.notes.push(format!(
+            "The room gets {} furni: more than Polaris lets a room have by default ({POLARIS_FURNI_PER_ROOM}, hotel.room.furni.max). It loads, but nothing more can be placed in it.",
+            report.floor_items + report.wall_items
+        ));
     }
     // The bots: new bots of the owner, where the floor plan has an open tile for them.
     report.captured_bots = capture.bots.len();
@@ -1227,6 +1283,7 @@ mod tests {
             category: None,
             bots: true,
             sprite_matches: true,
+            empty_wired: true,
         }
     }
 
@@ -1633,6 +1690,41 @@ mod tests {
         assert_eq!(room_value(&plan, "name"), Some(PlanValue::Text("? Weerwolven van Wakkerdam V3".into())));
         assert_eq!(plain('Ｗ'), Some('W'));
         assert_eq!(plain('é'), None);
+    }
+
+    #[test]
+    fn floor_furni_outside_the_floor_plan_are_left_out() {
+        let mut c = capture();
+        c.floor_items.insert(40, FloorItem { y: 9, ..floor(40, "chair", 1, StuffData::Empty) });
+        c.floor_items.insert(41, floor(41, "chair", -1, StuffData::Empty));
+        // On a closed tile (x) inside the plan: kept, as the other hotel had it.
+        c.floor_items.insert(42, FloorItem { y: 0, ..floor(42, "chair", 0, StuffData::Empty) });
+        let plan = plan_of(&c, &target(), &choice());
+        assert_eq!(plan.report.outside_plan, 2);
+        assert!(plan.report.notes.iter().any(|n| n.starts_with("2 floor furni stand outside the floor plan")), "{:?}", plan.report.notes);
+        let made: Vec<(i64, i64)> = plan.item_statements.iter().map(|s| match (&plan.statements[*s].1[4], &plan.statements[*s].1[5]) { (PlanValue::Int(x), PlanValue::Int(y)) => (*x, *y), _ => (99, 99) }).collect();
+        assert!(made.contains(&(0, 0)) && !made.contains(&(1, 9)) && !made.contains(&(-1, 1)), "{made:?}");
+    }
+
+    #[test]
+    fn a_wired_tile_comes_only_when_every_box_on_it_has_its_settings() {
+        let mut c = capture();
+        // Box 3 (toggle, read) at (1, 1); box 30 (freeze, not read) on the same tile; box 31 (read) alone at (2, 1).
+        c.floor_items.insert(30, floor(30, "wf_act_freeze", 1, StuffData::Empty));
+        c.floor_items.insert(31, floor(31, "wf_act_toggle_state", 2, StuffData::Empty));
+        c.wired.insert(31, WiredSettings { kind: Some(WiredKind::Action), box_id: 31, int_params: vec![0], ..WiredSettings::default() });
+        let mut target = target();
+        target.items_base.push(base(16, "wf_act_freeze", "s", "wf_act_freeze"));
+        let safe = ImportChoice { empty_wired: false, ..choice() };
+        let plan = plan_of(&c, &target, &safe);
+        assert_eq!(plan.report.wired_left_out, vec!["(1, 1): wf_act_toggle_state, wf_act_freeze (1 without settings)".to_string()]);
+        assert_eq!((plan.report.wired_boxes_left_out, plan.report.wired_converted), (2, 1));
+        // Neither box of (1, 1) is made; the chair there still is.
+        let made: Vec<i64> = plan.item_statements.iter().map(|s| match plan.statements[*s].1[2] { PlanValue::Int(id) => id, _ => 0 }).collect();
+        assert!(made.iter().filter(|id| **id == 13).count() == 1 && !made.contains(&16) && made.contains(&11), "{made:?}");
+        // Chosen: every box comes, the empty one listed.
+        let plan = plan_of(&c, &target, &choice());
+        assert!(plan.report.wired_left_out.is_empty() && plan.report.wired_empty.iter().any(|w| w.contains("wf_act_freeze")));
     }
 
     #[test]

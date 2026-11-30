@@ -1086,6 +1086,15 @@ pub async fn capture(
             None
         }
     };
+    // Without the other hotel's furnidata its furni are known only by sprite id, which in another hotel is often
+    // another furni (28% on real retro rooms): ask before capturing so.
+    if furnidata.is_none() && !official {
+        let question = "This retro has no furnidata the capture can read (fill in its FurnitureData URL or file before Start). Without it its furni are known only by sprite id: imports leave them out unless you choose otherwise, and the wired boxes cannot be told apart. Capture all the same?".to_string();
+        if !ask(question).await {
+            anyhow::bail!("Capture not started: fill in the retro's furnidata (URL or FurnitureData.json file) and click Start again.");
+        }
+        log("Capturing without the furnidata, as you chose: the furni are known only by sprite id.");
+    }
     let hotel = capture_hotel_name(&connection.host, options.hotel_name.as_deref());
     if connection.host.trim().is_empty() && options.hotel_name.as_deref().is_none_or(|n| n.trim().is_empty()) {
         log("G-Earth gives no host for this client: fill in the hotel's name before Start, or its rooms are saved as hotel_<room id> and can mix with another retro's.");

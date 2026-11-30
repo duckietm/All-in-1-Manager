@@ -4301,5 +4301,15 @@
   "Known only by sprite id, left out unless you tick them in (what each would become)": "Alleen op sprite-id bekend, weggelaten tenzij je ze aanvinkt (wat elk zou worden)",
   "Not needed for official Habbo; for a retro its furnidata URL or file": "Niet nodig voor officieel Habbo; voor een retro de URL of het bestand van zijn furnidata",
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "De classnamen van de meubels: om ze aan je items_base te koppelen, met je gamedata te controleren en te weten welke meubels wired-boxen zijn.",
-  "{count} known only by sprite id (not checked)": "{count} alleen op sprite-id bekend (niet gecontroleerd)"
+  "{count} known only by sprite id (not checked)": "{count} alleen op sprite-id bekend (niet gecontroleerd)",
+  "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "De {kinds} ontbrekende meubels ({count} in de kamer) aan je hotel toevoegen ...",
+  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Ook de wired importeren waarvan de instellingen niet gelezen zijn ({count} boxen): ze komen leeg en draaien met de standaardwaarden van Polaris (een bevriezing of teleport kan iedereen raken die binnenkomt)",
+  "Every furniture instead": "Alle meubels",
+  "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Verlaat de lijst van de kamer: controleer opnieuw om alle Habbo-meubels te zien die de database mist.",
+  "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Alleen de meubels die de kamer {room} mist ({asked}): {new} kunnen nu geïmporteerd worden.",
+  "Only the {count} furni the room {room} misses (from the Room ripper).": "Alleen de {count} meubels die de kamer {room} mist (uit de Room ripper).",
+  "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Opent Import Assets op alleen deze meubels (uit je Habbo-download in Get Assets): toont ze, voegt ze toe aan items_base en de catalogus, en zet hun bestanden op de server. Kom daarna terug en maak de voorvertoning opnieuw.",
+  "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired weggelaten, één vakje tegelijk (een box zonder instellingen zou met de standaardwaarden draaien)",
+  "{count} outside the floor plan": "{count} buiten de plattegrond",
+  "{count} wired boxes of tiles whose settings were not all read": "{count} wired-boxen op vakjes waarvan niet alle instellingen gelezen zijn"
 }

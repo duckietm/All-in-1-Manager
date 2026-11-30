@@ -117,6 +117,8 @@ struct State {
 struct Form {
     /// Import the furni known only by sprite id too (off: left out, see the preview).
     sprite_matches: bool,
+    /// Import wired tiles with a box whose settings were not read (off: left out, see the preview).
+    empty_wired: bool,
     path: PathBuf,
     capture: RoomCapture,
     owner: String,
@@ -545,7 +547,7 @@ impl RoomRipView {
         if let Some(index) = open {
             let (path, capture) = self.captures[index].clone();
             let door = capture.door_or_guess().unwrap_or(Door { x: 0, y: 0, dir: 2 });
-            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false });
+            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false, empty_wired: false });
             self.state.lock().plan = None;
             self.state.lock().banner = None;
         }
@@ -698,6 +700,7 @@ impl RoomRipView {
         let mut close = false;
         let mut preview = false;
         let mut import = false;
+        let mut add_missing: Option<(String, BTreeSet<String>)> = None;
         let Some(form) = self.form.as_mut() else { return };
         widgets::card(ui, palette, egui::Margin::symmetric(24, 18), |ui| {
             ui.horizontal(|ui| {
@@ -756,6 +759,27 @@ impl RoomRipView {
                     preview = true;
                 }
                 report(ui, palette, &plan);
+                // Furni your items_base lacks (known by class name): Import Assets adds them from the Habbo download.
+                let names: BTreeSet<String> = plan.report.missing.iter().map(|(name, _)| name.clone()).filter(|n| !n.starts_with("sprite ")).collect();
+                if !names.is_empty() {
+                    let count: usize = plan.report.missing.iter().filter(|(n, _)| names.contains(n)).map(|(_, c)| c).sum();
+                    if ui
+                        .add_enabled(!working, widgets::secondary_button(&tf("Add the {kinds} missing furni ({count} in the room) to your hotel ...", &[("kinds", &names.len().to_string()), ("count", &count.to_string())])))
+                        .on_hover_text(t("Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again."))
+                        .clicked()
+                    {
+                        add_missing = Some((form.capture.name(), names));
+                    }
+                }
+                if !plan.report.wired_left_out.is_empty() || (form.empty_wired && !plan.report.wired_empty.is_empty()) {
+                    let label = tf(
+                        "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)",
+                        &[("count", &plan.report.wired_boxes_left_out.max(plan.report.wired_empty.len()).to_string())],
+                    );
+                    if ui.add_enabled(!working, egui::Checkbox::new(&mut form.empty_wired, RichText::new(label).color(palette.warning_text))).changed() {
+                        preview = true;
+                    }
+                }
                 if !plan.report.sprite_matches.is_empty() {
                     let count: usize = plan.report.sprite_matches.iter().map(|m| m.3).sum();
                     let label = tf("Also import the {count} furni known only by sprite id (not checked: in a test 1 in 4 became another furni)", &[("count", &count.to_string())]);
@@ -783,6 +807,10 @@ impl RoomRipView {
             self.form = None;
             return;
         }
+        if let Some((room, names)) = add_missing {
+            crate::views::import_assets::focus_on(&room, names);
+            shared.request(crate::gui::Request::Go(crate::gui::Page::ImportAssets));
+        }
         if preview || import {
             if let Some(server) = shared.session() {
                 self.run_import(shared, server, import);
@@ -792,7 +820,7 @@ impl RoomRipView {
 
     fn run_import(&mut self, shared: &Shared, server: Arc<dyn Server>, write: bool) {
         let Some(form) = &self.form else { return };
-        let (capture, path, owner, name, door, include, category, bots, sprite_matches) = (
+        let (capture, path, owner, name, door, include, category, bots, sprite_matches, empty_wired) = (
             form.capture.clone(),
             form.path.clone(),
             form.owner.trim().to_string(),
@@ -802,6 +830,7 @@ impl RoomRipView {
             form.category,
             form.bots,
             form.sprite_matches,
+            form.empty_wired,
         );
         let state = self.state.clone();
         let shared_task = shared.clone();
@@ -811,7 +840,7 @@ impl RoomRipView {
             s.banner = None;
         }
         shared.spawn(async move {
-            let result = import_task(&*server, &capture, &owner, &name, door, include, category, (bots, sprite_matches), write).await;
+            let result = import_task(&*server, &capture, &owner, &name, door, include, category, (bots, sprite_matches, empty_wired), write).await;
             let mut s = state.lock();
             s.working = false;
             match result {
@@ -920,6 +949,12 @@ fn report(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan) {
         if r.wall_not_fitting > 0 {
             why.push(tf("{count} with a wall position too long", &[("count", &r.wall_not_fitting.to_string())]));
         }
+        if r.outside_plan > 0 {
+            why.push(tf("{count} outside the floor plan", &[("count", &r.outside_plan.to_string())]));
+        }
+        if r.wired_boxes_left_out > 0 {
+            why.push(tf("{count} wired boxes of tiles whose settings were not all read", &[("count", &r.wired_boxes_left_out.to_string())]));
+        }
         if r.sprite_left_out > 0 {
             why.push(tf("{count} known only by sprite id (not checked)", &[("count", &r.sprite_left_out.to_string())]));
         }
@@ -975,6 +1010,7 @@ fn report(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan) {
         r.sprite_matches.iter().map(|(sprite, kind, name, n)| format!("{n} × sprite {sprite} ({}) → {name}", if *kind == 'i' { t("wall") } else { t("floor") })).collect(),
     );
     list(ui, t("Wired boxes that come empty"), r.wired_empty.clone());
+    list(ui, t("Wired left out, a tile at a time (a box without its settings would run with the defaults)"), r.wired_left_out.clone());
     list(ui, t("Cleaned off"), r.cleaned.clone());
     list(ui, t("Notes"), r.notes.clone());
 }
@@ -1206,7 +1242,7 @@ async fn import_task(
     door: Door,
     include: BTreeSet<(char, i32)>,
     category: Option<i64>,
-    (bots, sprite_matches): (bool, bool),
+    (bots, sprite_matches, empty_wired): (bool, bool, bool),
     write: bool,
 ) -> anyhow::Result<(ImportPlan, Option<ImportRecord>)> {
     let (session, database) = open_hotel(server).await?;
@@ -1316,7 +1352,7 @@ async fn import_task(
             }
             Err(e) => target.categories_error = Some(format!("{e:#}")),
         }
-        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category, bots, sprite_matches };
+        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category, bots, sprite_matches, empty_wired };
         let plan = room::plan(capture, &target, &choice)?;
         if !write {
             return Ok((plan, None));

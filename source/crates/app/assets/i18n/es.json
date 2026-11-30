@@ -4301,5 +4301,15 @@
   "Known only by sprite id, left out unless you tick them in (what each would become)": "Conocidos solo por sprite id, dejados fuera salvo que los marques (en qué se convertiría cada uno)",
   "Not needed for official Habbo; for a retro its furnidata URL or file": "No hace falta para Habbo oficial; para un retro la URL o el archivo de su furnidata",
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "Los nombres de clase de los furnis: para emparejarlos con tu items_base, comprobarlos con tus gamedata y saber qué furnis son cajas wired.",
-  "{count} known only by sprite id (not checked)": "{count} conocidos solo por sprite id (sin comprobar)"
+  "{count} known only by sprite id (not checked)": "{count} conocidos solo por sprite id (sin comprobar)",
+  "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "Añadir a tu hotel los {kinds} furnis que faltan ({count} en la sala) ...",
+  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Importar también los wired cuyos ajustes no se leyeron ({count} cajas): llegan vacíos y funcionan con los valores por defecto de Polaris (un congelamiento o teletransporte podría afectar a todos los que entren)",
+  "Every furniture instead": "Todos los furnis",
+  "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Salir de la lista de la sala: vuelve a comprobar para ver todos los furnis de Habbo que faltan en la base de datos.",
+  "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Solo los furnis que faltan en la sala {room} ({asked}): {new} se pueden importar ahora.",
+  "Only the {count} furni the room {room} misses (from the Room ripper).": "Solo los {count} furnis que faltan en la sala {room} (del Room ripper).",
+  "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Abre Import Assets solo con estos furnis (de tu descarga de Habbo en Get Assets): los muestra, los añade a items_base y al catálogo, y pone sus archivos en el servidor. Luego vuelve y repite la vista previa.",
+  "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired dejados fuera, una casilla a la vez (una caja sin ajustes funcionaría con los valores por defecto)",
+  "{count} outside the floor plan": "{count} fuera del plano",
+  "{count} wired boxes of tiles whose settings were not all read": "{count} cajas wired de casillas cuyos ajustes no se leyeron todos"
 }

@@ -4301,5 +4301,15 @@
   "Known only by sprite id, left out unless you tick them in (what each would become)": "Nur über die Sprite-ID bekannt, ausgelassen, außer du hakst sie an (was jedes würde)",
   "Not needed for official Habbo; for a retro its furnidata URL or file": "Für das offizielle Habbo nicht nötig; für ein Retro die URL oder Datei seiner Furnidata",
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "Die Klassennamen der Möbel: um sie deiner items_base zuzuordnen, mit deinen Gamedata zu prüfen und die Wired-Boxen zu erkennen.",
-  "{count} known only by sprite id (not checked)": "{count} nur über die Sprite-ID bekannt (ungeprüft)"
+  "{count} known only by sprite id (not checked)": "{count} nur über die Sprite-ID bekannt (ungeprüft)",
+  "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "Die {kinds} fehlenden Möbel ({count} im Raum) zu deinem Hotel hinzufügen ...",
+  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Auch die Wired importieren, deren Einstellungen nicht gelesen wurden ({count} Boxen): sie kommen leer und laufen mit Polaris' Standardwerten (ein Einfrieren oder Teleport könnte jeden treffen, der eintritt)",
+  "Every furniture instead": "Alle Möbel",
+  "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Die Liste des Raums verlassen: prüfe erneut, um alle Habbo-Möbel zu sehen, die der Datenbank fehlen.",
+  "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Nur die Möbel, die dem Raum {room} fehlen ({asked}): {new} können jetzt importiert werden.",
+  "Only the {count} furni the room {room} misses (from the Room ripper).": "Nur die {count} Möbel, die dem Raum {room} fehlen (aus dem Room ripper).",
+  "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Öffnet Import Assets nur für diese Möbel (aus deinem Habbo-Download in Get Assets): zeigt sie, fügt sie items_base und dem Katalog hinzu und legt ihre Dateien auf den Server. Komm danach zurück und mach die Vorschau neu.",
+  "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired ausgelassen, ein Feld nach dem anderen (eine Box ohne Einstellungen liefe mit den Standardwerten)",
+  "{count} outside the floor plan": "{count} außerhalb des Grundrisses",
+  "{count} wired boxes of tiles whose settings were not all read": "{count} Wired-Boxen auf Feldern, deren Einstellungen nicht alle gelesen wurden"
 }

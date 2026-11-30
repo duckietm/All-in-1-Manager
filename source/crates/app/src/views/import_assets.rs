@@ -29,6 +29,30 @@ use crate::gui::wizard::Wizard;
 use crate::gui::Shared;
 use crate::i18n::{t, tf};
 
+/// Furni the Room ripper asked for: the room's name and their class names (lower case). The Habbo page then offers
+/// only these, and none of its other work (sprite_ids, offer_ids, catalogue items of furni that have none).
+static FOCUS: std::sync::Mutex<Option<(String, std::collections::BTreeSet<String>)>> = std::sync::Mutex::new(None);
+
+/// Opens the Habbo page on the furni a captured room misses (see [`FOCUS`]).
+pub fn focus_on(room: &str, names: std::collections::BTreeSet<String>) {
+    *FOCUS.lock().unwrap() = Some((room.to_string(), names.into_iter().map(|n| n.to_lowercase()).collect()));
+}
+
+fn focus() -> Option<(String, std::collections::BTreeSet<String>)> {
+    FOCUS.lock().unwrap().clone()
+}
+
+/// The plan narrowed to the furni of [`FOCUS`]: only those of them the database lacks, nothing else.
+fn narrow(plan: &mut Plan, names: &std::collections::BTreeSet<String>) {
+    plan.new.retain(|f| names.contains(&f.classname.to_lowercase()));
+    plan.no_bundle.retain(|n| names.contains(&n.to_lowercase()));
+    plan.too_long.retain(|n| names.contains(&n.to_lowercase()));
+    plan.capped.retain(|(n, _)| names.contains(&n.to_lowercase()));
+    plan.uncatalogued.clear();
+    plan.moved.clear();
+    plan.offers.clear();
+}
+
 /// Habbo's furniture, or a Nitro retro profile's custom furniture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -616,6 +640,15 @@ impl InstallStep for ImportAssetsStep {
         if self.mode == Mode::Custom {
             self.custom_options(ui, palette);
         }
+        if let Some((room, names)) = focus().filter(|_| self.mode == Mode::Habbo) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tf("Only the {count} furni the room {room} misses (from the Room ripper).", &[("count", &names.len().to_string()), ("room", &room)])).size(12.5).strong());
+                if ui.add(widgets::secondary_button(t("Every furniture instead"))).on_hover_text(t("Leave the room's list: check again to see every Habbo furniture the database lacks.")).clicked() {
+                    *FOCUS.lock().unwrap() = None;
+                    self.form.lock().set_plan(None);
+                }
+            });
+        }
         let mut form = self.form.lock();
         let form = &mut *form;
         if form.plan.is_none() {
@@ -855,7 +888,11 @@ impl InstallStep for ImportAssetsStep {
             return Ok(false);
         }
         // Thousands of .hab files on a new hotel: not on the window's thread.
-        let plan = tokio::task::spawn_blocking(move || furni_import::plan(&furnidata, &furniture, &state)).await?;
+        let mut plan = tokio::task::spawn_blocking(move || furni_import::plan(&furnidata, &furniture, &state)).await?;
+        let focus = focus();
+        if let Some((_, names)) = &focus {
+            narrow(&mut plan, names);
+        }
         let (new, no_bundle, uncatalogued) = (plan.new.len(), plan.no_bundle.len(), plan.uncatalogued.len());
         {
             let mut form = self.form.lock();
@@ -865,6 +902,15 @@ impl InstallStep for ImportAssetsStep {
         }
         let skipped =
             if no_bundle > 0 { format!(" {}", tf("{count} more are missing but have no .hab or .nitro file in the download.", &[("count", &no_bundle.to_string())])) } else { String::new() };
+        if let Some((room, names)) = &focus {
+            let message = tf(
+                "Only the furni the room {room} misses ({asked}): {new} can be imported now.",
+                &[("room", room), ("asked", &names.len().to_string()), ("new", &new.to_string())],
+            );
+            let kind = if new == 0 { ResultKind::Warning } else { ResultKind::Info };
+            ui.detected(kind, &tf("{count} furniture can be imported", &[("count", &new.to_string())]), &format!("{message}{skipped} {now}"));
+            return Ok(false);
+        }
         if new == 0 {
             ui.detected(ResultKind::Success, t("Every downloaded Habbo furniture is in the database"), &format!("{now}{skipped}"));
             // Done, unless the option for the furniture without a catalogue item has something to do.

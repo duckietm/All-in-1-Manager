@@ -174,6 +174,7 @@ fn main() {
                 category: None,
                 bots: true,
                 sprite_matches: false,
+                empty_wired: false,
             };
             match room::plan(&capture, &target, &choice) {
                 Err(e) => {
@@ -188,8 +189,8 @@ fn main() {
                     std::fs::write(&args[5], out).unwrap();
                     // What the database must hold afterwards: floor, wall, bots, custom model.
                     println!("{} {} {} {} {}", r.floor_items, r.wall_items, r.bots, u8::from(r.custom_model), plan.statements.len());
-                    eprintln!("captured floor {} wall {} bots {}; valuables left {}; not sold imported {}; missing {}; sprite {}; would break {}", r.captured_floor, r.captured_wall, r.captured_bots,
-                        r.valuables.iter().filter(|v| !v.included).count(), r.not_sold_imported, r.missing.iter().map(|m| m.1).sum::<usize>(), r.matched_by_sprite, r.broken.iter().map(|b| b.2).sum::<usize>());
+                    eprintln!("captured floor {} wall {} bots {}; valuables left {}; not sold imported {}; missing {}; sprite {}; would break {}; wired boxes left out {}; outside plan {}", r.captured_floor, r.captured_wall, r.captured_bots,
+                        r.valuables.iter().filter(|v| !v.included).count(), r.not_sold_imported, r.missing.iter().map(|m| m.1).sum::<usize>(), r.matched_by_sprite, r.broken.iter().map(|b| b.2).sum::<usize>(), r.wired_boxes_left_out, r.outside_plan);
                     for (name, why, n) in r.broken.iter().take(6) {
                         eprintln!("    break: {n} x {name}: {why}");
                     }
@@ -222,7 +223,7 @@ fn main() {
             let target = target(Path::new(&args[1]));
             for file in &args[2..] {
                 let capture = RoomCapture::load(Path::new(file)).unwrap();
-                let choice = ImportChoice { owner_id: 1, owner_name: "x".into(), room_name: "x".into(), door: capture.door_or_guess().unwrap(), now: 0, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false };
+                let choice = ImportChoice { owner_id: 1, owner_name: "x".into(), room_name: "x".into(), door: capture.door_or_guess().unwrap(), now: 0, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false, empty_wired: false };
                 println!("\n=== {file}  floor {} wall {} bots {}", capture.floor_items.len(), capture.wall_items.len(), capture.bots.len());
                 match room::plan(&capture, &target, &choice) {
                     Err(e) => println!("  ERROR {e:#}"),

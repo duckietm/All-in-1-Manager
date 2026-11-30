@@ -63,6 +63,10 @@ pub const WIRED_VARIABLE: Message = incoming("WiredFurniVariable", 2955, &["Wire
 /// Polaris' wired rights of the room (a custom message); official Habbo sends WiredPermissions.
 pub const WIRED_ROOM_SETTINGS: Message = incoming("WiredRoomSettingsData", 5102, &["WiredRoomSettingsData"]);
 pub const WIRED_PERMISSIONS: Message = incoming("WiredPermissions", 0, &["WiredPermissions", "WiredPermissionsEvent"]);
+/// The avatars in the room (users, pets and bots): the capture keeps the bots.
+pub const USERS: Message = incoming("Users", 374, &["Users", "UsersEvent", "RoomUsersComposer", "RoomUnitEvent"]);
+/// An avatar left the room (its room index, as a string): a bot picked up while capturing is not copied.
+pub const USER_REMOVE: Message = incoming("UserRemove", 2661, &["UserRemove", "UserRemoveMessageEvent", "RoomUserRemoveComposer", "RoomUnitRemoveEvent"]);
 
 /// Opens a wired box's settings without switching its light (Polaris; official `Open`).
 pub const WIRED_OPEN: Message = outgoing("Open", 768, &["Open", "OpenMessageComposer", "OpenMessage"]);
@@ -73,6 +77,7 @@ pub const INCOMING: &[Message] = &[
     ROOM_READY, FLOOR_HEIGHT_MAP, ROOM_VISUALIZATION, ROOM_ENTRY_TILE, ROOM_PROPERTY, OBJECTS, OBJECT_ADD, OBJECT_UPDATE, OBJECT_REMOVE,
     OBJECT_REMOVE_MULTIPLE, OBJECT_DATA_UPDATE, OBJECTS_DATA_UPDATE, ITEMS, ITEM_ADD, ITEM_UPDATE, ITEM_REMOVE, ITEMS_STATE_UPDATE, ROOM_INFO,
     WIRED_TRIGGER, WIRED_ACTION, WIRED_CONDITION, WIRED_ADDON, WIRED_SELECTOR, WIRED_VARIABLE, WIRED_ROOM_SETTINGS, WIRED_PERMISSIONS,
+    USERS, USER_REMOVE,
 ];
 pub const OUTGOING: &[Message] = &[WIRED_OPEN, USE_FURNITURE];
 
@@ -390,7 +395,7 @@ fn read_floor_item(r: &mut Reader<'_>, extra_ints: usize, list: Option<(&BTreeMa
         r.i32("polaris field")?;
     }
     let class_name = if type_id < 0 { Some(r.string("class name")?) } else { None };
-    let z = z.replace(',', ".").trim().parse::<f64>().unwrap_or(0.0);
+    let z = z.replace(',', ".").trim().parse::<f64>().ok().filter(|z| z.is_finite()).unwrap_or(0.0);
     Ok((FloorItem { id, type_id, class_name, x, y, z, dir: dir.rem_euclid(8), stuff, limited, owner_id }, loose))
 }
 
@@ -604,6 +609,117 @@ pub fn parse_objects_data(body: &[u8]) -> Result<Vec<(i32, StuffData, Option<Lim
         .collect()
 }
 
+/// A bot in the room, as the Users packet shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bot {
+    pub id: i32,
+    pub name: String,
+    pub motto: String,
+    pub figure: String,
+    /// `M` or `F`.
+    pub gender: String,
+    pub x: i32,
+    pub y: i32,
+    pub z: f64,
+    pub dir: i32,
+    /// Who owns it in the other hotel.
+    pub owner_name: String,
+    /// Its index in the room while captured (UserRemove names it); not saved.
+    #[serde(skip)]
+    pub index: i32,
+}
+
+/// Reads one avatar of a Users packet; `user_extra_ints`: the ints official Habbo adds after a user (1; 0 elsewhere).
+fn read_avatar(r: &mut Reader<'_>, user_extra_ints: usize) -> Result<Option<Bot>> {
+    let id = r.i32("avatar id")?;
+    let name = r.string("name")?;
+    let motto = r.string("motto")?;
+    let figure = r.string("figure")?;
+    let index = r.i32("room index")?;
+    let x = r.i32("x")?;
+    let y = r.i32("y")?;
+    let z = r.string("z")?;
+    let dir = r.i32("direction")?;
+    match r.i32("avatar type")? {
+        1 => {
+            r.string("gender")?;
+            r.i32("group id")?;
+            r.i32("group status")?;
+            r.string("group name")?;
+            r.string("swim figure")?;
+            r.i32("achievement score")?;
+            r.bool("moderator")?;
+            for _ in 0..user_extra_ints {
+                r.i32("user field")?;
+            }
+            Ok(None)
+        }
+        2 => {
+            r.i32("pet type")?;
+            r.i32("pet owner id")?;
+            r.string("pet owner")?;
+            r.i32("rarity")?;
+            for what in ["saddle", "riding", "can breed", "can harvest", "can revive", "breeding permission"] {
+                r.bool(what)?;
+            }
+            r.i32("pet level")?;
+            r.string("pet posture")?;
+            Ok(None)
+        }
+        // A public bot (the hotel's own): nothing more, and not copied.
+        3 => Ok(None),
+        4 => {
+            let gender = r.string("bot gender")?;
+            r.i32("bot owner id")?;
+            let owner_name = r.string("bot owner")?;
+            let skills = r.count(2, "bot skills")?;
+            for _ in 0..skills {
+                r.u16("bot skill")?;
+            }
+            let gender = if gender.trim().eq_ignore_ascii_case("f") { "F" } else { "M" }.to_string();
+            let z = z.replace(',', ".").trim().parse::<f64>().ok().filter(|z| z.is_finite()).unwrap_or(0.0);
+            Ok(Some(Bot { id, name, motto, figure, gender, x, y, z, dir: dir.rem_euclid(8), owner_name, index }))
+        }
+        other => bail!("unknown avatar type {other}"),
+    }
+}
+
+/// Users: the bots among the room's avatars. The packet is read whole in the layout that ends exactly at its end
+/// (official Habbo adds an int after each user), so a bot is never read from the wrong bytes.
+pub fn parse_users(body: &[u8]) -> Result<Vec<Bot>> {
+    let mut first_error = None;
+    for extra in [0, 1] {
+        let mut r = Reader::new(body);
+        let read = (|| -> Result<Vec<Bot>> {
+            let n = r.count(30, "avatars")?;
+            let mut bots = Vec::new();
+            for i in 0..n {
+                if let Some(bot) = read_avatar(&mut r, extra).map_err(|e| e.context(format!("avatar {i}")))? {
+                    bots.push(bot);
+                }
+            }
+            if !r.is_empty() {
+                bail!("{} bytes left after the avatars", r.remaining());
+            }
+            Ok(bots)
+        })();
+        match read {
+            Ok(bots) => return Ok(bots),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_error.unwrap())
+}
+
+/// UserRemove: the room index of the avatar that left.
+pub fn parse_user_remove(body: &[u8]) -> Result<i32> {
+    let mut r = Reader::new(body);
+    let index = r.string("room index")?;
+    index.trim().parse().map_err(|_| anyhow::anyhow!("room index {index:?} is no number"))
+}
+
 /// ItemsStateUpdate: wall furni states.
 pub fn parse_items_state(body: &[u8]) -> Result<Vec<(i32, String)>> {
     let mut r = Reader::new(body);
@@ -767,6 +883,12 @@ pub struct WiredSettings {
     pub delay: i32,
     /// Conditions: the quantifier.
     pub quantifier: i32,
+    /// Selectors: whether they filter the selection so far (instead of adding to it), and whether they invert it.
+    /// Captures made before these were kept read as false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filter: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
 }
 
 fn ints(r: &mut Reader<'_>, what: &str) -> Result<Vec<i32>> {
@@ -791,13 +913,13 @@ fn wired_current(body: &[u8], kind: WiredKind) -> Result<WiredSettings> {
     let furni_sources = ints(&mut r, "furni sources")?;
     let user_sources = ints(&mut r, "user sources")?;
     let code = r.i32("code")?;
-    let (mut delay, mut quantifier) = (0, 0);
+    let (mut delay, mut quantifier, mut filter, mut invert) = (0, 0, false, false);
     match kind {
         WiredKind::Action => delay = r.i32("delay")?,
         WiredKind::Condition => quantifier = r.i32("quantifier")?,
         WiredKind::Selector => {
-            r.bool("filter")?;
-            r.bool("invert")?;
+            filter = r.bool("filter")?;
+            invert = r.bool("invert")?;
         }
         _ => {}
     }
@@ -806,7 +928,7 @@ fn wired_current(body: &[u8], kind: WiredKind) -> Result<WiredSettings> {
     if advanced > 1 {
         bail!("not the current wired layout");
     }
-    Ok(WiredSettings { kind: Some(kind), box_id, code, string_param, int_params, stuff_ids, stuff_ids2, furni_sources, user_sources, variable_ids, delay, quantifier })
+    Ok(WiredSettings { kind: Some(kind), box_id, code, string_param, int_params, stuff_ids, stuff_ids2, furni_sources, user_sources, variable_ids, delay, quantifier, filter, invert })
 }
 
 /// The legacy (Arcturus, 2016 Flash) layout: `bool stuffTypeSelection, furniLimit, stuffIds, stuffTypeId, id,
@@ -1054,6 +1176,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_selector_keeps_its_filter_and_invert_and_old_captures_still_load() {
+        let selector = Writer::new(1)
+            .i32(5)
+            .i32(1).i32(10)
+            .i32(0)
+            .i32(900)
+            .i32(33)
+            .string("")
+            .i32(0)
+            .i32(0)
+            .i32(1).i32(100)
+            .i32(0)
+            .i32(0)
+            .bool(true)
+            .bool(false)
+            .bool(false)
+            .packet();
+        let s = parse_wired(&selector.body, WiredKind::Selector).unwrap();
+        assert_eq!((s.filter, s.invert, s.stuff_ids.clone()), (true, false, vec![10]));
+        // Written without the switches when off; a capture from before them reads them as off.
+        let old = r#"{"box_id":3,"code":0,"string_param":"","int_params":[],"stuff_ids":[],"delay":0,"quantifier":0}"#;
+        let s: WiredSettings = serde_json::from_str(old).unwrap();
+        assert!(!s.filter && !s.invert);
+        assert!(!serde_json::to_string(&s).unwrap().contains("filter"));
+    }
+
+    #[test]
     fn headers_for_retros_and_official() {
         let retro = RoomHeaders::resolve(&BTreeMap::new(), &[], true);
         assert_eq!(retro.incoming.get("Objects"), Some(&1778));
@@ -1067,5 +1216,34 @@ pub(crate) mod tests {
         assert_eq!(official.incoming.get("Objects"), Some(&3001));
         assert!(official.missing_required().contains(&"RoomReady"));
         assert!(is_wired_class("wf_act_toggle_state") && is_wired_class("WF_TRG_ENTER_ROOM") && !is_wired_class("wf_blob") && !is_wired_class("chair"));
+    }
+
+    /// One avatar of a Users packet: a user (with `user_extra` ints after it, as official Habbo sends) or a bot.
+    fn avatar(w: Writer, id: i32, name: &str, bot: bool, user_extra: usize) -> Writer {
+        let mut w = w.i32(id).string(name).string("motto").string("hd-180-1").i32(0).i32(3).i32(4).string("0.01").i32(2).i32(if bot { 4 } else { 1 });
+        if bot {
+            w = w.string("f").i32(77).string("owner").i32(2).u16(1).u16(2);
+        } else {
+            w = w.string("m").i32(-1).i32(-1).string("").string("").i32(10).bool(false);
+            for _ in 0..user_extra {
+                w = w.i32(0);
+            }
+        }
+        w
+    }
+
+    #[test]
+    fn the_bots_are_read_from_users_in_the_layout_that_ends_exactly() {
+        for extra in [0, 1] {
+            let w = avatar(avatar(avatar(Writer::new(374).i32(3), 1, "user", false, extra), 2, "Femke", true, extra), 3, "other", false, extra);
+            let bots = parse_users(&w.packet().body).unwrap();
+            assert_eq!(bots.len(), 1, "layout with {extra} extra ints");
+            let b = &bots[0];
+            assert_eq!((b.id, b.name.as_str(), b.gender.as_str(), b.x, b.y, b.dir, b.owner_name.as_str()), (2, "Femke", "F", 3, 4, 2, "owner"));
+            assert!((b.z - 0.01).abs() < 1e-9);
+        }
+        // Cut short: an error, never a bot read from the wrong bytes.
+        let body = avatar(Writer::new(374).i32(2), 2, "Femke", true, 0).packet().body;
+        assert!(parse_users(&body).is_err());
     }
 }

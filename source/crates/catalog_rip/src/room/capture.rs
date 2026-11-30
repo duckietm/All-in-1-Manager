@@ -17,7 +17,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::packet_log::{self, Names, PacketLog};
-use super::packets::{self as p, Door, FloorItem, RoomHeaders, RoomInfo, WallItem, WiredKind, WiredSettings};
+use super::packets::{self as p, Bot, Door, FloorItem, RoomHeaders, RoomInfo, WallItem, WiredKind, WiredSettings};
 use crate::furnidata::Furnidata;
 use crate::gearth::{Event, ExtensionInfo, Session};
 use crate::wire::Packet;
@@ -59,6 +59,9 @@ pub struct RoomCapture {
     pub owners: BTreeMap<i32, String>,
     pub floor_items: BTreeMap<i32, FloorItem>,
     pub wall_items: BTreeMap<i32, WallItem>,
+    /// The bots in the room, by id (the hotel's own public bots are not kept).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bots: BTreeMap<i32, Bot>,
     /// The settings of the wired boxes that were read, by box id.
     pub wired: BTreeMap<i32, WiredSettings>,
     /// Whether the hotel said the user may read the wired here (None: it did not say).
@@ -73,6 +76,33 @@ pub struct RoomCapture {
     /// The furnidata was there to fill `rare_classes` (false for a capture without it, or made before).
     #[serde(default)]
     pub rares_checked: bool,
+    /// The size (xdim, ydim) the other hotel's furnidata gives the room's furni, by `s:` or `i:` and class name (lower
+    /// case): the import compares it with your gamedata's, so a different furni of the same name is not placed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_sizes: BTreeMap<String, (i32, i32)>,
+}
+
+/// A furnidata entry's size (xdim, ydim), as numbers or text.
+pub fn furni_size(entry: &serde_json::Value) -> Option<(i32, i32)> {
+    let n = |key: &str| {
+        let v = entry.get(key)?;
+        v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).and_then(|n| i32::try_from(n).ok())
+    };
+    Some((n("xdim")?, n("ydim")?))
+}
+
+/// The sizes the furnidata gives the room's furni, by `s:`/`i:` and class name (lower case).
+pub fn furnidata_sizes(room: &RoomCapture, furnidata: &Furnidata) -> BTreeMap<String, (i32, i32)> {
+    let floor = room.floor_items.values().map(|i| ('s', i.type_id));
+    let wall = room.wall_items.values().map(|i| ('i', i.type_id));
+    floor
+        .chain(wall)
+        .filter_map(|(kind, type_id)| {
+            let class = if kind == 'i' { furnidata.wall.get(&type_id) } else { furnidata.floor.get(&type_id) }?;
+            let size = furni_size(furnidata.entries.get(&(kind, type_id))?)?;
+            Some((format!("{kind}:{}", class.to_ascii_lowercase()), size))
+        })
+        .collect()
 }
 
 /// The class names (lower case) of the room's furni that the furnidata marks `rare` (true, 1 or "1").
@@ -103,6 +133,7 @@ pub struct CaptureSummary {
     pub wall_items: usize,
     pub wired_boxes: usize,
     pub wired_read: usize,
+    pub bots: usize,
 }
 
 impl RoomCapture {
@@ -125,6 +156,7 @@ impl RoomCapture {
             wall_items: self.wall_items.len(),
             wired_boxes: boxes.len().max(self.wired.len()),
             wired_read: self.wired.len(),
+            bots: self.bots.len(),
         }
     }
 
@@ -197,6 +229,215 @@ pub fn guess_door(heightmap: &str) -> Option<Door> {
     rows.iter().enumerate().find_map(|(y, r)| r.iter().position(|c| walkable(*c)).map(|x| Door { x: x as i32, y: y as i32, dir: 2 }))
 }
 
+/// The hotel's name in file names: from the host, or the name the user gave when G-Earth gives no host.
+pub fn capture_hotel_name(host: &str, given: Option<&str>) -> String {
+    match given.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) if host.trim().is_empty() => crate::rip::hotel_name(name),
+        _ => crate::rip::hotel_name(host),
+    }
+}
+
+/// Whether a packet starts a login: the client's ClientHello (header 4000 in every client version).
+fn is_login_start(to_server: bool, header: u16, name: Option<&str>) -> bool {
+    to_server && (header == 4000 || name.is_some_and(|n| n.eq_ignore_ascii_case("ClientHello")))
+}
+
+// ---------------------------------------------------------------------------------------------- rebuilding
+
+/// What a packet recording's README says: the hotel's host, the client and the profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RecordingInfo {
+    pub host: String,
+    /// Client type and version (`NITRO PRODUCTION-...`).
+    pub client: String,
+    pub profile: String,
+}
+
+impl RecordingInfo {
+    pub fn parse(readme: &str) -> RecordingInfo {
+        let field = |name: &str| {
+            readme.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string())).unwrap_or_default()
+        };
+        RecordingInfo { host: field("Hotel:"), client: field("Client:"), profile: field("Profile:") }
+    }
+
+    /// Whether it was recorded on official Habbo.
+    pub fn official(&self) -> bool {
+        crate::furnidata::official_url(&self.host).is_some()
+    }
+}
+
+/// The hotel name of a recording folder (`<hotel>_<yyyymmdd-hhmmss>`).
+fn recording_hotel(folder: &Path) -> String {
+    let name = folder.file_name().and_then(|n| n.to_str()).unwrap_or("hotel");
+    name.rsplit_once('_').map_or(name, |(hotel, _)| hotel).to_string()
+}
+
+/// The room ripper's key of an incoming packet recorded under `name` (a name G-Earth or the ripper gave it).
+fn incoming_key(name: &str) -> Option<&'static str> {
+    p::INCOMING.iter().find(|m| m.key.eq_ignore_ascii_case(name) || m.names.iter().any(|n| n.eq_ignore_ascii_case(name))).map(|m| m.key)
+}
+
+/// What a rebuild made: the rooms read again, where each was saved, and what it said.
+#[derive(Debug, Clone, Default)]
+pub struct Rebuilt {
+    pub rooms: Vec<(PathBuf, CaptureSummary)>,
+    /// A capture of the same room that was there is kept as `<name>.json.bak-<time>`.
+    pub kept: Vec<PathBuf>,
+    pub log: Vec<String>,
+}
+
+/// Reads the rooms of a packet recording again, as a capture does while it runs: every room entered, with what the
+/// reader knows now. Saved in `folder`; a capture of the same room already there is kept beside it (`.json.bak-…`),
+/// never overwritten. Stops where the client logged in again (another client's packet ids may follow). `furnidata`:
+/// the other hotel's, for the class names (None: furni are matched by sprite id).
+pub fn rebuild(recording: &Path, folder: &Path, furnidata: Option<Furnidata>, hotel_name: Option<&str>) -> Result<Rebuilt> {
+    use std::io::BufRead;
+    let readme = std::fs::read_to_string(recording.join("README.txt")).unwrap_or_default();
+    let info = RecordingInfo::parse(&readme);
+    let file = std::fs::File::open(recording.join("packets.jsonl")).with_context(|| format!("{} has no packets.jsonl", recording.display()))?;
+    let work = recording.join("rebuilt");
+    let _ = std::fs::remove_dir_all(&work);
+    let options = CaptureOptions { folder: work.clone(), ..CaptureOptions::default() };
+    let lines = std::sync::Mutex::new(Vec::new());
+    let saved = std::sync::Mutex::new(BTreeMap::new());
+    let log = |line: &str| lines.lock().unwrap().push(line.to_string());
+    let sink = |event: CaptureEvent| {
+        if let CaptureEvent::Room { path, summary } = event {
+            saved.lock().unwrap().insert(path, summary);
+        }
+    };
+    let headers = RoomHeaders::default();
+    let (client_type, hotel_version) = info.client.split_once(' ').map_or((info.client.clone(), String::new()), |(a, b)| (a.to_string(), b.to_string()));
+    let mut capturer = Capturer {
+        options: &options,
+        names: Names::new(&[], &headers, false),
+        headers,
+        furnidata,
+        connection_host: info.host.clone(),
+        hotel: match recording_hotel(recording) {
+            // Recorded without a host: the name the user gives now.
+            unnamed if unnamed == "hotel" => capture_hotel_name(&info.host, hotel_name),
+            hotel => hotel,
+        },
+        client_type,
+        profile: info.profile.clone(),
+        official: info.official(),
+        room: None,
+        dirty: false,
+        last_save: Instant::now(),
+        reader: None,
+        log: &log,
+        sink: &sink,
+        hotel_version,
+        record_wanted: false,
+        recording: None,
+    };
+    let (mut read, mut unreadable) = (0usize, 0usize);
+    for (n, line) in std::io::BufReader::new(file).lines().enumerate() {
+        let line = line.with_context(|| format!("reading line {} of packets.jsonl", n + 1))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(packet) = serde_json::from_str::<serde_json::Value>(&line) else {
+            unreadable += 1;
+            continue;
+        };
+        let to_server = packet["dir"] == "out";
+        let header = packet["header"].as_u64().and_then(|h| u16::try_from(h).ok()).unwrap_or(0);
+        let name = packet["name"].as_str();
+        // A new login may be to another hotel (habbo.it, then habbo.nl), whose furni have other ids: its rooms read
+        // with this hotel's furnidata would get other furni. The recording does not say which hotel, so it ends here.
+        if is_login_start(to_server, header, name) {
+            log("The client logged in again here, maybe to another hotel: the rest of the recording is not read (its furni ids may be another hotel's).");
+            break;
+        }
+        let Some(key) = name.filter(|_| !to_server).and_then(incoming_key) else { continue };
+        let Some(body) = packet["hex"].as_str().and_then(unhex) else {
+            unreadable += 1;
+            continue;
+        };
+        capturer.packet(key, &body);
+        read += 1;
+    }
+    if capturer.dirty {
+        capturer.save();
+    }
+    drop(capturer);
+    if unreadable > 0 {
+        log(&format!("{unreadable} lines of packets.jsonl could not be read."));
+    }
+    let mut rebuilt = Rebuilt::default();
+    std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let mut failed = Vec::new();
+    for (path, summary) in saved.into_inner().unwrap() {
+        let Some(name) = path.file_name() else { continue };
+        let target = folder.join(name);
+        let result = (|| -> Result<Option<PathBuf>> {
+            let mut kept = None;
+            if target.exists() {
+                // A name no earlier backup has (rename would replace it on Windows).
+                let keep = (0..)
+                    .map(|n| folder.join(if n == 0 { format!("{}.bak-{stamp}", name.to_string_lossy()) } else { format!("{}.bak-{stamp}-{n}", name.to_string_lossy()) }))
+                    .find(|p| !p.exists())
+                    .expect("a free name");
+                std::fs::copy(&target, &keep).with_context(|| format!("keeping {}", target.display()))?;
+                kept = Some(keep);
+            }
+            std::fs::copy(&path, &target).with_context(|| format!("saving {}", target.display()))?;
+            Ok(kept)
+        })();
+        match result {
+            Ok(kept) => {
+                rebuilt.kept.extend(kept);
+                rebuilt.rooms.push((target, summary));
+            }
+            Err(e) => failed.push(format!("{}: {e:#}", name.to_string_lossy())),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    let mut log = lines.into_inner().unwrap();
+    log.push(format!("{read} room packets read, {} rooms rebuilt.", rebuilt.rooms.len()));
+    for failure in &failed {
+        log.push(format!("Not saved: {failure}"));
+    }
+    if !failed.is_empty() && rebuilt.rooms.is_empty() {
+        anyhow::bail!("No room could be saved: {}", failed.join("; "));
+    }
+    rebuilt.log = log;
+    Ok(rebuilt)
+}
+
+/// The packet recordings in `folder` (each a folder with packets.jsonl), newest first, with their README's info.
+pub fn list_recordings(folder: &Path) -> Vec<(PathBuf, RecordingInfo)> {
+    let mut list: Vec<(PathBuf, RecordingInfo)> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("packets.jsonl").is_file())
+        .map(|p| {
+            let info = RecordingInfo::parse(&std::fs::read_to_string(p.join("README.txt")).unwrap_or_default());
+            (p, info)
+        })
+        .collect();
+    // The folder names end in the time they started.
+    list.sort_by(|a, b| b.0.file_name().map(|n| recording_stamp(n)).cmp(&a.0.file_name().map(|n| recording_stamp(n))));
+    list
+}
+
+fn recording_stamp(name: &std::ffi::OsStr) -> String {
+    name.to_string_lossy().rsplit_once('_').map(|(_, s)| s.to_string()).unwrap_or_default()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
+}
+
 // ---------------------------------------------------------------------------------------------- the session
 
 /// How to capture.
@@ -213,6 +454,9 @@ pub struct CaptureOptions {
     pub gearth_folder: Option<PathBuf>,
     /// Where packet recordings go.
     pub packets_folder: PathBuf,
+    /// What to call the hotel in file names when G-Earth gives no host (some retro clients): else `hotel`, and the
+    /// rooms of two such retros would share their file names.
+    pub hotel_name: Option<String>,
 }
 
 impl Default for CaptureOptions {
@@ -225,6 +469,7 @@ impl Default for CaptureOptions {
             wired_timeout_ms: 4000,
             ports: crate::gearth::default_ports(),
             gearth_folder: None,
+            hotel_name: None,
         }
     }
 }
@@ -353,9 +598,42 @@ impl Capturer<'_> {
         }
     }
 
-    /// Adds a packet to the recording; stops it when it is full.
+    /// The connection to the hotel ended: the room is saved and left, and a recording stops (or no longer waits), so
+    /// the next login (its SSO ticket) is never in it.
+    fn connection_ended(&mut self, session: &Session) {
+        if self.dirty {
+            self.save();
+        }
+        self.room = None;
+        self.reader = None;
+        if self.recording.is_some() || self.record_wanted {
+            (self.log)("The packet recording stops here: a new login is never recorded. Start it again once you are in a room.");
+            self.stop_recording(session);
+        }
+    }
+
+    /// Why a new connection is not the client the capture was set up for (None: the same hotel, client type and
+    /// version, whose packet ids the capture knows).
+    fn other_client(&self, info: &crate::gearth::ConnectionInfo) -> Option<String> {
+        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        if !same(&info.client_type, &self.client_type) || !same(&info.hotel_version, &self.hotel_version) {
+            Some(format!("now with a {} client {} (it was {} {})", info.client_type, info.hotel_version, self.client_type, self.hotel_version))
+        } else if !same(&info.host, &self.connection_host) {
+            Some(format!("now to {} (it was {})", if info.host.is_empty() { "another hotel" } else { &info.host }, self.connection_host))
+        } else {
+            None
+        }
+    }
+
+    /// Adds a packet to the recording; stops it when it is full, or when the client logs in again (ClientHello,
+    /// header 4000 in every version): a login is never recorded.
     fn record(&mut self, to_server: bool, header: u16, body: &[u8], session: &Session) {
         let Some(recording) = &mut self.recording else { return };
+        if is_login_start(to_server, header, self.names.name(to_server, header)) {
+            (self.log)("The client logs in again: the packet recording stops here, so the login is not in it.");
+            self.stop_recording(session);
+            return;
+        }
         let room = recording.add(to_server, header, body, &self.names);
         let (packets, wired) = (recording.packets, recording.wired_packets);
         if !room {
@@ -390,6 +668,7 @@ impl Capturer<'_> {
         if let Some(furnidata) = &self.furnidata {
             room.rare_classes = furnidata_rares(room, furnidata);
             room.rares_checked = true;
+            room.source_sizes = furnidata_sizes(room, furnidata);
         }
         match room.save(&self.options.folder) {
             Ok(path) => (self.sink)(CaptureEvent::Room { path, summary: room.summary() }),
@@ -563,6 +842,24 @@ impl Capturer<'_> {
                         room.info = Some(info);
                     }
                 }
+                k if k == p::USER_REMOVE.key => {
+                    let index = p::parse_user_remove(body)?;
+                    self.room.as_mut().unwrap().bots.retain(|_, bot| bot.index != index);
+                }
+                k if k == p::USERS.key => match p::parse_users(body) {
+                    Ok(bots) => {
+                        let room = self.room.as_mut().unwrap();
+                        for bot in bots {
+                            room.bots.insert(bot.id, bot);
+                        }
+                    }
+                    Err(e) => {
+                        // Said once a room: Users comes each time someone enters.
+                        if !self.room.as_ref().is_some_and(|r| r.problems.iter().any(|p| p.starts_with(p::USERS.key))) {
+                            self.problem(p::USERS.key, e.context("its bots are not copied"));
+                        }
+                    }
+                },
                 k if k == p::WIRED_ROOM_SETTINGS.key || k == p::WIRED_PERMISSIONS.key => {
                     self.room.as_mut().unwrap().can_read_wired = Some(p::parse_wired_rights(k, body)?);
                 }
@@ -779,7 +1076,19 @@ pub async fn capture(
             None
         }
     };
-    let hotel = crate::rip::hotel_name(&connection.host);
+    // Without the other hotel's furnidata its furni are known only by sprite id, which in another hotel is often
+    // another furni (28% on real retro rooms): ask before capturing so.
+    if furnidata.is_none() && !official {
+        let question = "This retro has no furnidata the capture can read (fill in its FurnitureData URL or file before Start). Without it its furni are known only by sprite id: imports leave them out unless you choose otherwise, and the wired boxes cannot be told apart. Capture all the same?".to_string();
+        if !ask(question).await {
+            anyhow::bail!("Capture not started: fill in the retro's furnidata (URL or FurnitureData.json file) and click Start again.");
+        }
+        log("Capturing without the furnidata, as you chose: the furni are known only by sprite id.");
+    }
+    let hotel = capture_hotel_name(&connection.host, options.hotel_name.as_deref());
+    if connection.host.trim().is_empty() && options.hotel_name.as_deref().is_none_or(|n| n.trim().is_empty()) {
+        log("G-Earth gives no host for this client: fill in the hotel's name before Start, or its rooms are saved as hotel_<room id> and can mix with another retro's.");
+    }
     sink(CaptureEvent::Connected { host: connection.host.clone(), client_type: connection.client_type.clone(), profile: profile.name.clone() });
     log(&format!("Connected to {} ({} client, profile {}). Enter a room.", connection.host, connection.client_type, profile.name));
     let headers_for_names = headers.clone();
@@ -839,9 +1148,15 @@ pub async fn capture(
                 }
                 Some(Event::ConnectionEnd) => {
                     log("The hotel connection ended: log in again through G-Earth to go on capturing.");
-                    if capturer.dirty {
-                        capturer.save();
+                    capturer.connection_ended(&session);
+                }
+                Some(Event::ConnectionStart(info)) => {
+                    if let Some(why) = capturer.other_client(&info) {
+                        break Err(anyhow::anyhow!(
+                            "The client connected again, {why}: click Start again, so the capture uses the packet ids of this client."
+                        ));
                     }
+                    log(&format!("Connected again to {} ({} client): enter a room.", info.host, info.client_type));
                 }
                 Some(Event::Closed(reason)) => break Err(anyhow::anyhow!("G-Earth closed the connection ({reason}).")),
                 None => break Err(anyhow::anyhow!("The connection to G-Earth ended.")),
@@ -888,6 +1203,120 @@ mod tests {
             room.wall_items.insert(id, WallItem { id, type_id, class_name: None, location: String::new(), data: String::new(), owner_id: 1 });
         }
         assert_eq!(furnidata_rares(&room, &data), BTreeSet::from(["rare_dragon".to_string(), "wall_rare".to_string()]));
+    }
+
+    fn string(out: &mut Vec<u8>, text: &str) {
+        out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+
+    fn int(out: &mut Vec<u8>, value: i32) {
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+
+    /// ObjectAdd of a floor furni in the plain (Arcturus) layout, legacy stuff data `1`, owner 5.
+    fn object_add(id: i32, type_id: i32, x: i32) -> Vec<u8> {
+        let mut b = Vec::new();
+        for v in [id, type_id, x, 1, 2] {
+            int(&mut b, v);
+        }
+        string(&mut b, "0.0");
+        string(&mut b, "0.0");
+        int(&mut b, 0);
+        int(&mut b, 0);
+        string(&mut b, "1");
+        for v in [-1, 0, 5] {
+            int(&mut b, v);
+        }
+        string(&mut b, "bob");
+        b
+    }
+
+    fn line(dir: &str, header: u16, name: Option<&str>, body: &[u8]) -> String {
+        let hex: String = body.iter().map(|b| format!("{b:02x}")).collect();
+        serde_json::json!({"t": 0, "dir": dir, "header": header, "name": name, "length": body.len(), "hex": hex}).to_string()
+    }
+
+    #[test]
+    fn a_recording_is_read_again_into_its_rooms_up_to_a_new_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("packets").join("hotel_20261129-210037");
+        std::fs::create_dir_all(&recording).unwrap();
+        std::fs::write(recording.join("README.txt"), "Packet recording\n\nHotel:    \nClient:   NITRO PRODUCTION-1\nProfile:  Arcturus\n").unwrap();
+        let mut ready = Vec::new();
+        string(&mut ready, "model_a");
+        int(&mut ready, 42);
+        let mut map = vec![0u8];
+        int(&mut map, -1);
+        string(&mut map, "x00\r000");
+        let lines = [
+            line("in", 2031, Some("RoomReady"), &ready),
+            line("in", 1301, Some("FloorHeightMapEvent"), &map),
+            line("in", 1534, Some("ObjectAdd"), &object_add(7, 300, 1)),
+            line("in", 9999, None, &[1, 2, 3]),
+            line("out", 4000, Some("ClientHello"), b"\x00\x05WIN63"),
+            // After the new login: another client's ids, never read.
+            line("in", 1534, Some("ObjectAdd"), &object_add(8, 301, 2)),
+        ];
+        std::fs::write(recording.join("packets.jsonl"), lines.join("\n")).unwrap();
+        let captures = dir.path().join("captures");
+        std::fs::create_dir_all(&captures).unwrap();
+        std::fs::write(captures.join("hotel_42.json"), "the capture made live").unwrap();
+
+        let rebuilt = rebuild(&recording, &captures, None, None).unwrap();
+        assert_eq!(rebuilt.rooms.len(), 1, "{:?}", rebuilt.log);
+        let room = RoomCapture::load(&captures.join("hotel_42.json")).unwrap();
+        assert_eq!((room.room_id, room.model_name.as_str(), room.heightmap.as_str()), (42, "model_a", "x00\r000"));
+        assert_eq!(room.floor_items.keys().copied().collect::<Vec<_>>(), vec![7]);
+        assert_eq!((room.client_type.as_str(), room.profile.as_str()), ("NITRO", "Arcturus"));
+        // The capture that was there is kept, not overwritten.
+        assert_eq!(rebuilt.kept.len(), 1);
+        assert_eq!(std::fs::read_to_string(&rebuilt.kept[0]).unwrap(), "the capture made live");
+        assert!(rebuilt.log.iter().any(|l| l.contains("logged in again")), "{:?}", rebuilt.log);
+        assert!(!recording.join("rebuilt").exists());
+        // Listed as a recording, newest first.
+        let list = list_recordings(&dir.path().join("packets"));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].1.client, "NITRO PRODUCTION-1");
+        // Named now: the room gets the hotel's name.
+        let rebuilt = rebuild(&recording, &captures, None, Some("Leet Hotel")).unwrap();
+        assert!(rebuilt.rooms[0].0.ends_with("leet_hotel_42.json") || rebuilt.rooms[0].0.ends_with("Leet_Hotel_42.json"), "{:?}", rebuilt.rooms);
+    }
+
+    #[test]
+    fn a_hotel_without_a_host_gets_the_name_given() {
+        assert_eq!(capture_hotel_name("", None), "hotel");
+        assert_eq!(capture_hotel_name("", Some("  ")), "hotel");
+        assert_eq!(capture_hotel_name("game-it.habbo.com", Some("mine")), "habbo.it");
+        assert_ne!(capture_hotel_name("", Some("Leet")), "hotel");
+    }
+
+    #[test]
+    fn a_login_is_the_client_hello() {
+        assert!(is_login_start(true, 4000, None));
+        assert!(is_login_start(true, 77, Some("ClientHello")));
+        assert!(!is_login_start(false, 4000, None));
+        assert!(!is_login_start(true, 99, Some("UseFurniture")));
+    }
+
+    #[test]
+    fn a_connection_of_another_client_or_hotel_is_told_apart() {
+        let options = CaptureOptions::default();
+        let sink = |_: CaptureEvent| {};
+        let mut capturer = reading(&options, &sink, RoomHeaders::default());
+        capturer.client_type = "NITRO".into();
+        capturer.hotel_version = "PRODUCTION-1".into();
+        let info = |host: &str, client: &str, version: &str| crate::gearth::ConnectionInfo {
+            host: host.into(),
+            port: 30000,
+            hotel_version: version.into(),
+            client_identifier: String::new(),
+            client_type: client.into(),
+            packets: Vec::new(),
+        };
+        assert_eq!(capturer.other_client(&info("", "nitro", "PRODUCTION-1")), None);
+        assert!(capturer.other_client(&info("", "FLASH", "WIN63-2026")).is_some_and(|w| w.contains("FLASH client WIN63-2026")));
+        assert!(capturer.other_client(&info("game-it.habbo.com", "NITRO", "PRODUCTION-1")).is_some_and(|w| w.contains("game-it.habbo.com")));
     }
 
     #[test]

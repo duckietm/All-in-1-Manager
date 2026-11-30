@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aio_catalog_rip::room::{
-    self, BaseItem, CaptureEvent, CaptureOptions, CatalogPage, Catalogue, Command, Door, ImportChoice, ImportPlan, ImportRecord, PlanValue, Recording, RoomCapture, RoomCategory, Target, Valuable,
-    ValuableItem,
+    self, BaseItem, CaptureEvent, CaptureOptions, CatalogPage, Catalogue, Command, Door, ImportChoice, ImportPlan, ImportRecord, PlanValue, Recording, RecordingInfo, RoomCapture, RoomCategory, Target,
+    Valuable, ValuableItem,
 };
 use aio_catalog_rip::{HotelProfile, ProfileChoice};
 use aio_remote::sql_session::{Linked, SqlSession, SqlValue};
@@ -62,6 +62,31 @@ fn profiles_folder() -> PathBuf {
 
 type Banner = Option<(ResultKind, String, String)>;
 
+/// What the page remembers per hotel profile ("" = detect from the connection): the furnidata URL and the hotel's
+/// name for clients G-Earth gives no host for. In configuration/plugins/room-rip/settings.json.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Remembered {
+    #[serde(default)]
+    furnidata_url: String,
+    #[serde(default)]
+    hotel_name: String,
+}
+
+fn settings_file() -> PathBuf {
+    plugin_folder().join("settings.json")
+}
+
+fn load_remembered() -> BTreeMap<String, Remembered> {
+    std::fs::read_to_string(settings_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_remembered(all: &BTreeMap<String, Remembered>) {
+    let _ = std::fs::create_dir_all(plugin_folder());
+    if let Ok(json) = serde_json::to_vec_pretty(all) {
+        let _ = std::fs::write(settings_file(), json);
+    }
+}
+
 #[derive(Default)]
 struct State {
     capturing: bool,
@@ -82,10 +107,18 @@ struct State {
     plan: Option<(PathBuf, ImportPlan)>,
     working: bool,
     banner: Banner,
+    /// How the last reading of the wired ended.
+    wired_result: Banner,
+    /// Rooms are being read again from a recording.
+    rebuilding: bool,
+    /// What the last rebuild did.
+    rebuilt: Banner,
 }
 
 /// The import form of one capture.
 struct Form {
+    /// Import the furni known only by sprite id too (off: left out, see the preview).
+    sprite_matches: bool,
     path: PathBuf,
     capture: RoomCapture,
     owner: String,
@@ -95,6 +128,8 @@ struct Form {
     include: BTreeSet<(char, i32)>,
     /// The room category chosen in the preview (None: the first one a user may pick).
     category: Option<i64>,
+    /// Copy the bots of the capture.
+    bots: bool,
 }
 
 pub struct RoomRipView {
@@ -102,9 +137,16 @@ pub struct RoomRipView {
     profiles: Vec<HotelProfile>,
     profile: Option<String>,
     furnidata_url: String,
+    /// The hotel's name in file names, for clients G-Earth gives no host for.
+    hotel_name: String,
+    /// The furnidata URL and hotel name, by profile.
+    remembered: BTreeMap<String, Remembered>,
     /// "Read the wired" may double click a box where Open is unknown or gets no answer (it blinks for everyone).
     double_click: bool,
     captures: Vec<(PathBuf, RoomCapture)>,
+    /// The packet recordings, newest first, and the one chosen to rebuild rooms from.
+    recordings: Vec<(PathBuf, RecordingInfo)>,
+    recording: Option<PathBuf>,
     imports: Vec<(PathBuf, ImportRecord)>,
     form: Option<Form>,
 }
@@ -120,17 +162,51 @@ impl RoomRipView {
             profiles: aio_catalog_rip::load_profiles(&profiles_folder()).0,
             profile: None,
             furnidata_url: String::new(),
+            hotel_name: String::new(),
+            remembered: load_remembered(),
             double_click: false,
             captures: Vec::new(),
+            recordings: Vec::new(),
+            recording: None,
             imports: Vec::new(),
             form: None,
         };
+        view.recall();
         view.reload();
         view
     }
 
+    /// The key of the chosen profile in [`Remembered`].
+    fn profile_key(&self) -> String {
+        self.profile.clone().unwrap_or_default()
+    }
+
+    /// Fills the furnidata URL and hotel name remembered for the chosen profile ("Detect" remembers nothing: two retros
+    /// detected alike would share one furnidata, and get the other's furni).
+    fn recall(&mut self) {
+        let remembered = if self.profile.is_some() { self.remembered.get(&self.profile_key()).cloned().unwrap_or_default() } else { Remembered::default() };
+        self.furnidata_url = remembered.furnidata_url;
+        self.hotel_name = remembered.hotel_name;
+    }
+
+    /// Keeps the furnidata URL and hotel name for the chosen profile.
+    fn remember(&mut self) {
+        if self.profile.is_none() {
+            return;
+        }
+        let value = Remembered { furnidata_url: self.furnidata_url.trim().to_string(), hotel_name: self.hotel_name.trim().to_string() };
+        if self.remembered.get(&self.profile_key()) != Some(&value) {
+            self.remembered.insert(self.profile_key(), value);
+            save_remembered(&self.remembered);
+        }
+    }
+
     fn reload(&mut self) {
         self.captures = room::list_captures(&captures_folder());
+        self.recordings = room::list_recordings(&packets_folder());
+        if !self.recording.as_ref().is_some_and(|r| self.recordings.iter().any(|(p, _)| p == r)) {
+            self.recording = self.recordings.first().map(|(p, _)| p.clone());
+        }
         self.imports = std::fs::read_dir(imports_folder())
             .into_iter()
             .flatten()
@@ -143,7 +219,7 @@ impl RoomRipView {
 
     pub fn busy(&self) -> bool {
         let state = self.state.lock();
-        state.capturing || state.working
+        state.capturing || state.working || state.rebuilding
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
@@ -191,20 +267,50 @@ impl RoomRipView {
                 egui::Grid::new("room-rip-options").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                     ui.label(t("Hotel profile"));
                     let selected = self.profile.clone().unwrap_or_else(|| t("Detect from the connection").to_string());
+                    let before = self.profile.clone();
+                    let typed = (self.furnidata_url.clone(), self.hotel_name.clone());
                     egui::ComboBox::from_id_salt("room-rip-profile").selected_text(selected).width(320.0).show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.profile, None, t("Detect from the connection"));
                         for profile in &self.profiles {
                             ui.selectable_value(&mut self.profile, Some(profile.name.clone()), &profile.name);
                         }
                     });
+                    if self.profile != before {
+                        // What was typed stays with the profile it was typed for.
+                        let chosen = std::mem::replace(&mut self.profile, before);
+                        (self.furnidata_url, self.hotel_name) = typed;
+                        self.remember();
+                        self.profile = chosen;
+                        self.recall();
+                    }
                     ui.end_row();
                     ui.label(t("Furnidata of that hotel"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.furnidata_url)
-                            .hint_text(t("Not needed for official Habbo; for a retro its furnidata URL"))
-                            .desired_width(420.0),
-                    )
-                    .on_hover_text(t("The class names of the furni: to match them with your items_base and to know which furni are wired boxes."));
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.furnidata_url)
+                                    .hint_text(t("Not needed for official Habbo; for a retro its furnidata URL or file"))
+                                    .desired_width(420.0),
+                            )
+                            .on_hover_text(t("The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes."));
+                            if ui.add(widgets::secondary_button(t("File ..."))).clicked() {
+                                if let Some(file) = rfd::FileDialog::new().add_filter("FurnitureData", &["json", "xml"]).pick_file() {
+                                    self.furnidata_url = file.display().to_string();
+                                }
+                            }
+                        });
+                        if self.furnidata_url.trim().is_empty() {
+                            ui.label(
+                                RichText::new(t("A retro needs its furnidata: without it its furni are known only by sprite id, and another hotel's sprite id is often another furni here (left out of imports unless you choose otherwise)."))
+                                    .size(11.5)
+                                    .color(palette.warning_text),
+                            );
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t("Hotel name"));
+                    ui.add(egui::TextEdit::singleline(&mut self.hotel_name).hint_text(t("Only for a retro G-Earth shows no host for")).desired_width(260.0))
+                        .on_hover_text(t("Some retro clients connect without a host: their rooms would all be saved as hotel_<room id> and could mix with another retro's. The name given here is used instead. Remembered with the furnidata for this profile."));
                     ui.end_row();
                 });
             });
@@ -226,7 +332,10 @@ impl RoomRipView {
                         }
                     } else {
                         if ui.add_enabled(connected.is_some(), widgets::primary_button(t("Read the wired"))).clicked() {
-                            self.state.lock().reading = true;
+                            let mut state = self.state.lock();
+                            state.reading = true;
+                            state.wired_result = None;
+                            drop(state);
                             self.command(Command::ReadWired { double_click: self.double_click });
                         }
                         ui.checkbox(&mut self.double_click, t("Double click where Open does not work"))
@@ -254,6 +363,11 @@ impl RoomRipView {
             if let Some((done, total)) = wired.filter(|_| reading) {
                 ui.add_space(6.0);
                 ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(tf("Wired: {done} of {total} boxes", &[("done", &done.to_string()), ("total", &total.to_string())])));
+            }
+            let wired_result = self.state.lock().wired_result.clone();
+            if let Some((kind, heading, message)) = &wired_result {
+                ui.add_space(6.0);
+                widgets::result_banner(ui, palette, *kind, heading, message);
             }
             if let Some(error) = self.state.lock().error.clone() {
                 ui.add_space(6.0);
@@ -320,9 +434,11 @@ impl RoomRipView {
             state.cancel = Some(cancel.clone());
             state.commands = Some(commands);
         }
+        self.remember();
         let options = CaptureOptions {
             folder: captures_folder(),
             furnidata_url: Some(self.furnidata_url.trim().to_string()).filter(|s| !s.is_empty()),
+            hotel_name: Some(self.hotel_name.trim().to_string()).filter(|s| !s.is_empty()),
             gearth_folder: Some(gearth_folder()),
             packets_folder: packets_folder(),
             ..CaptureOptions::default()
@@ -352,15 +468,50 @@ impl RoomRipView {
                 })
             };
             let event_state = state.clone();
+            let sink_shared = shared.clone();
             let sink = move |event: CaptureEvent| {
                 let mut s = event_state.lock();
                 match event {
                     CaptureEvent::Connected { host, client_type, profile } => s.connected = Some(tf("Connected: {host} ({client}, {profile})", &[("host", &host), ("client", &client_type), ("profile", &profile)])),
                     CaptureEvent::Room { .. } => s.refresh = true,
                     CaptureEvent::WiredProgress { done, total } => s.wired = Some((done, total)),
-                    CaptureEvent::WiredDone { .. } => {
+                    CaptureEvent::WiredDone { read, total, no_rights } => {
                         s.reading = false;
                         s.refresh = true;
+                        let (r, n) = (read.to_string(), total.to_string());
+                        let (kind, heading, message, status) = if no_rights {
+                            (
+                                ResultKind::Warning,
+                                t("The wired could not be read here"),
+                                t("The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.").to_string(),
+                                t("Reading the wired ended: no rights in this room."),
+                            )
+                        } else if total == 0 {
+                            (
+                                ResultKind::Info,
+                                t("No wired box to read"),
+                                t("This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).").to_string(),
+                                t("Reading the wired ended: nothing to read."),
+                            )
+                        } else if read >= total {
+                            (
+                                ResultKind::Success,
+                                t("The wired is read"),
+                                tf("All {total} wired boxes of the room are read and saved with the capture.", &[("total", &n)]),
+                                t("Reading the wired ended: every box read."),
+                            )
+                        } else {
+                            (
+                                ResultKind::Warning,
+                                t("Part of the wired is read"),
+                                tf("{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.", &[("read", &r), ("total", &n)]),
+                                t("Reading the wired ended: some boxes did not answer."),
+                            )
+                        };
+                        s.wired_result = banner(kind, heading, &message);
+                        sink_shared.set_status(status);
+                        // Shows the user, who may be in the hotel's window, that it ended: the taskbar button flashes.
+                        sink_shared.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
                     }
                     CaptureEvent::Recording(recording) => match recording {
                         Recording::Waiting => s.recording = Some((true, 0, 0)),
@@ -402,6 +553,7 @@ impl RoomRipView {
                     open_folder(&captures_folder());
                 }
             });
+            self.rebuild_row(ui, palette, shared);
             if self.captures.is_empty() {
                 widgets::muted(ui, palette, t("No rooms yet: start the capture and enter a room."), 12.5);
                 return;
@@ -416,7 +568,11 @@ impl RoomRipView {
                     let summary = capture.summary();
                     ui.label(RichText::new(&summary.name).strong()).on_hover_text(tf("Room {id}, by {owner}", &[("id", &summary.room_id.to_string()), ("owner", &summary.owner)]));
                     ui.label(&capture.hotel);
-                    ui.label(tf("{floor} floor, {wall} wall", &[("floor", &summary.floor_items.to_string()), ("wall", &summary.wall_items.to_string())]));
+                    let mut furni = tf("{floor} floor, {wall} wall", &[("floor", &summary.floor_items.to_string()), ("wall", &summary.wall_items.to_string())]);
+                    if summary.bots > 0 {
+                        furni.push_str(&tf(", {count} bots", &[("count", &summary.bots.to_string())]));
+                    }
+                    ui.label(furni);
                     let wired = if summary.wired_boxes == 0 { "-".to_string() } else { format!("{} / {}", summary.wired_read, summary.wired_boxes) };
                     ui.label(wired);
                     ui.horizontal(|ui| {
@@ -434,7 +590,7 @@ impl RoomRipView {
         if let Some(index) = open {
             let (path, capture) = self.captures[index].clone();
             let door = capture.door_or_guess().unwrap_or(Door { x: 0, y: 0, dir: 2 });
-            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None });
+            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false });
             self.state.lock().plan = None;
             self.state.lock().banner = None;
         }
@@ -448,6 +604,135 @@ impl RoomRipView {
         }
     }
 
+    /// Reading the rooms of a packet recording again, with what the ripper knows now.
+    fn rebuild_row(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        if self.recordings.is_empty() {
+            return;
+        }
+        let (rebuilding, capturing, rebuilt) = {
+            let s = self.state.lock();
+            (s.rebuilding, s.capturing, s.rebuilt.clone())
+        };
+        ui.add_space(6.0);
+        let label = |path: &PathBuf, info: &RecordingInfo| {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if info.client.is_empty() {
+                name
+            } else {
+                format!("{name} ({})", info.client)
+            }
+        };
+        let mut go = false;
+        ui.horizontal(|ui| {
+            ui.label(t("From a packet recording"));
+            let selected = self.recordings.iter().find(|(p, _)| Some(p) == self.recording.as_ref()).map(|(p, i)| label(p, i)).unwrap_or_default();
+            ui.add_enabled_ui(!rebuilding, |ui| {
+                egui::ComboBox::from_id_salt("room-rip-recording").selected_text(selected).width(360.0).show_ui(ui, |ui| {
+                    for (path, info) in &self.recordings {
+                        ui.selectable_value(&mut self.recording, Some(path.clone()), label(path, info));
+                    }
+                });
+            });
+            // Not while capturing: the capture may be writing the same rooms.
+            if ui
+                .add_enabled(!rebuilding && !capturing && self.recording.is_some(), widgets::secondary_button(t("Rebuild its rooms")))
+                .on_hover_text(t("Reads the rooms of the recording again with what the ripper knows now, without entering them again. The furnidata above gives the class names (official Habbo finds its own). A capture of the same room already here is kept beside it (.json.bak-...)."))
+                .on_disabled_hover_text(t("Stop the capture first."))
+                .clicked()
+            {
+                go = true;
+            }
+            if rebuilding {
+                ui.spinner();
+            }
+        });
+        if let Some((kind, heading, message)) = &rebuilt {
+            ui.add_space(4.0);
+            widgets::result_banner(ui, palette, *kind, heading, message);
+        }
+        if go {
+            if let Some((path, info)) = self.recordings.iter().find(|(p, _)| Some(p) == self.recording.as_ref()).cloned() {
+                self.rebuild(shared, path, info);
+            }
+        }
+    }
+
+    fn rebuild(&mut self, shared: &Shared, recording: PathBuf, info: RecordingInfo) {
+        self.remember();
+        // The furnidata and name of the hotel the recording was made on: what is typed above only when that profile is
+        // the one chosen, else what is remembered for it, its profile's furnidata, or official Habbo's. Another
+        // hotel's furnidata would give its sprite ids wrong class names, and so wrong furni.
+        let filled = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+        let typed = self.profile.as_deref() == Some(info.profile.as_str());
+        let remembered = self.remembered.get(&info.profile).cloned().unwrap_or_default();
+        let profile_url = self.profiles.iter().find(|p| p.name == info.profile).and_then(|p| p.furnidata_url.as_deref().and_then(filled));
+        let furnidata = typed
+            .then(|| filled(&self.furnidata_url))
+            .flatten()
+            .or_else(|| filled(&remembered.furnidata_url))
+            .or(profile_url)
+            .or_else(|| aio_catalog_rip::furnidata::official_url(&info.host));
+        let hotel_name = typed.then(|| filled(&self.hotel_name)).flatten().or_else(|| filled(&remembered.hotel_name));
+        let state = self.state.clone();
+        {
+            let mut s = state.lock();
+            s.rebuilding = true;
+            s.rebuilt = None;
+        }
+        let shared_task = shared.clone();
+        shared.spawn(async move {
+            let mut notes = Vec::new();
+            let data = match &furnidata {
+                Some(source) => match aio_catalog_rip::furnidata::load(source).await {
+                    Ok(data) => {
+                        notes.push(tf("Furnidata: {source}", &[("source", source)]));
+                        Some(data)
+                    }
+                    Err(e) => {
+                        notes.push(tf("The furnidata could not be read ({error}): furni are matched by sprite id.", &[("error", &format!("{e:#}"))]));
+                        None
+                    }
+                },
+                None => {
+                    notes.push(t("No furnidata for the hotel of this recording (choose its profile above and fill in its furnidata URL): furni are matched by sprite id.").to_string());
+                    None
+                }
+            };
+            let folder = captures_folder();
+            let result = tokio::task::spawn_blocking(move || room::rebuild(&recording, &folder, data, hotel_name.as_deref())).await.map_err(anyhow::Error::from).and_then(|r| r);
+            let mut s = state.lock();
+            s.rebuilding = false;
+            s.refresh = true;
+            match result {
+                Ok(rebuilt) => {
+                    for line in &rebuilt.log {
+                        s.log.push(line);
+                    }
+                    let mut lines: Vec<String> = rebuilt
+                        .rooms
+                        .iter()
+                        .map(|(_, r)| tf("{name}: {floor} floor and {wall} wall furni", &[("name", &r.name), ("floor", &r.floor_items.to_string()), ("wall", &r.wall_items.to_string())]))
+                        .collect();
+                    if lines.is_empty() {
+                        lines.push(t("The recording has no room in it.").to_string());
+                    }
+                    if !rebuilt.kept.is_empty() {
+                        let files: Vec<String> = rebuilt.kept.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).collect();
+                        lines.push(tf("The captures that were here are kept as {files}.", &[("files", &files.join(", "))]));
+                    }
+                    if rebuilt.log.iter().any(|l| l.contains("logged in again")) {
+                        lines.push(t("The client logged in again during the recording: what came after is not read.").to_string());
+                    }
+                    lines.extend(notes);
+                    let kind = if rebuilt.rooms.is_empty() { ResultKind::Error } else { ResultKind::Success };
+                    s.rebuilt = banner(kind, &tf("{count} rooms rebuilt from the recording", &[("count", &rebuilt.rooms.len().to_string())]), &lines.join("\n"));
+                }
+                Err(error) => s.rebuilt = banner(ResultKind::Error, t("The rooms could not be rebuilt"), &format!("{error:#}")),
+            }
+            shared_task.ctx.request_repaint();
+        });
+    }
+
     // ---- Import ----
 
     fn import_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
@@ -458,6 +743,7 @@ impl RoomRipView {
         let mut close = false;
         let mut preview = false;
         let mut import = false;
+        let mut add_missing: Option<(String, BTreeSet<String>)> = None;
         let Some(form) = self.form.as_mut() else { return };
         widgets::card(ui, palette, egui::Margin::symmetric(24, 18), |ui| {
             ui.horizontal(|ui| {
@@ -516,6 +802,43 @@ impl RoomRipView {
                     preview = true;
                 }
                 report(ui, palette, &plan);
+                // Furni your items_base lacks (known by class name): Import Assets adds them from the Habbo download.
+                let names: BTreeSet<String> = plan.report.missing.iter().map(|(name, _)| name.clone()).filter(|n| !n.starts_with("sprite ")).collect();
+                if !names.is_empty() {
+                    let count: usize = plan.report.missing.iter().filter(|(n, _)| names.contains(n)).map(|(_, c)| c).sum();
+                    if ui
+                        .add_enabled(!working, widgets::secondary_button(&tf("Add the {kinds} missing furni ({count} in the room) to your hotel ...", &[("kinds", &names.len().to_string()), ("count", &count.to_string())])))
+                        .on_hover_text(t("Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again."))
+                        .clicked()
+                    {
+                        add_missing = Some((form.capture.name(), names));
+                    }
+                }
+                // No way to import them all the same: an empty box runs with Polaris' defaults (an empty "enter room ->
+                // freeze" stack froze everyone who entered a ripped room).
+                if plan.report.wired_boxes_left_out > 0 {
+                    ui.label(
+                        RichText::new(tf(
+                            "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.",
+                            &[("count", &plan.report.wired_boxes_left_out.to_string())],
+                        ))
+                        .size(12.0)
+                        .color(palette.warning_text),
+                    );
+                }
+                if !plan.report.sprite_matches.is_empty() {
+                    let count: usize = plan.report.sprite_matches.iter().map(|m| m.3).sum();
+                    let label = tf("Also import the {count} furni known only by sprite id (not checked: in a test 1 in 4 became another furni)", &[("count", &count.to_string())]);
+                    if ui.add_enabled(!working, egui::Checkbox::new(&mut form.sprite_matches, RichText::new(label).color(palette.warning_text))).changed() {
+                        preview = true;
+                    }
+                }
+                if plan.report.captured_bots > 0 {
+                    let label = tf("Copy the {count} bots of the room (as new bots of the owner)", &[("count", &plan.report.captured_bots.to_string())]);
+                    if ui.add_enabled(!working, egui::Checkbox::new(&mut form.bots, label)).changed() {
+                        preview = true;
+                    }
+                }
                 // Disabled while a preview runs: a tick then would be lost or shown against the old plan.
                 if ui.add_enabled_ui(!working, |ui| valuables(ui, palette, &plan, &mut form.include)).inner {
                     preview = true;
@@ -530,6 +853,10 @@ impl RoomRipView {
             self.form = None;
             return;
         }
+        if let Some((room, names)) = add_missing {
+            crate::views::import_assets::focus_on(&room, names);
+            shared.request(crate::gui::Request::Go(crate::gui::Page::ImportAssets));
+        }
         if preview || import {
             if let Some(server) = shared.session() {
                 self.run_import(shared, server, import);
@@ -539,8 +866,17 @@ impl RoomRipView {
 
     fn run_import(&mut self, shared: &Shared, server: Arc<dyn Server>, write: bool) {
         let Some(form) = &self.form else { return };
-        let (capture, path, owner, name, door, include, category) =
-            (form.capture.clone(), form.path.clone(), form.owner.trim().to_string(), form.name.trim().to_string(), form.door, form.include.clone(), form.category);
+        let (capture, path, owner, name, door, include, category, bots, sprite_matches) = (
+            form.capture.clone(),
+            form.path.clone(),
+            form.owner.trim().to_string(),
+            form.name.trim().to_string(),
+            form.door,
+            form.include.clone(),
+            form.category,
+            form.bots,
+            form.sprite_matches,
+        );
         let state = self.state.clone();
         let shared_task = shared.clone();
         {
@@ -549,7 +885,7 @@ impl RoomRipView {
             s.banner = None;
         }
         shared.spawn(async move {
-            let result = import_task(&*server, &capture, &owner, &name, door, include, category, write).await;
+            let result = import_task(&*server, &capture, &owner, &name, door, include, category, (bots, sprite_matches), write).await;
             let mut s = state.lock();
             s.working = false;
             match result {
@@ -642,6 +978,55 @@ fn report(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan) {
     };
     ui.label(RichText::new(t("What the import makes")).size(13.5).strong());
     line(ui, tf("{floor} floor and {wall} wall furni", &[("floor", &r.floor_items.to_string()), ("wall", &r.wall_items.to_string())]));
+    // Where the furni of the capture that do not come went.
+    let captured = r.captured_floor + r.captured_wall;
+    let made = r.floor_items + r.wall_items;
+    if made < captured {
+        let valuables = r.valuables.iter().filter(|v| !v.included).count();
+        let missing: usize = r.missing.iter().map(|(_, n)| n).sum();
+        let mut why = Vec::new();
+        if valuables > 0 {
+            why.push(tf("{count} valuables left out (below)", &[("count", &valuables.to_string())]));
+        }
+        if missing > 0 {
+            why.push(tf("{count} not in your items_base", &[("count", &missing.to_string())]));
+        }
+        if r.wall_not_fitting > 0 {
+            why.push(tf("{count} with a wall position too long", &[("count", &r.wall_not_fitting.to_string())]));
+        }
+        if r.outside_plan > 0 {
+            why.push(tf("{count} outside the floor plan", &[("count", &r.outside_plan.to_string())]));
+        }
+        if r.wired_boxes_left_out > 0 {
+            why.push(tf("{count} wired boxes of tiles whose settings were not all read", &[("count", &r.wired_boxes_left_out.to_string())]));
+        }
+        if r.sprite_left_out > 0 {
+            why.push(tf("{count} known only by sprite id (not checked)", &[("count", &r.sprite_left_out.to_string())]));
+        }
+        let broken: usize = r.broken.iter().map(|(_, _, n)| n).sum();
+        if broken > 0 {
+            why.push(tf("{count} that would break in your client", &[("count", &broken.to_string())]));
+        }
+        let text = tf("{made} of the {captured} furni of the capture: {why}", &[("made", &made.to_string()), ("captured", &captured.to_string()), ("why", &why.join(", "))]);
+        ui.label(RichText::new(text).size(12.5).strong().color(palette.warning_text));
+    }
+    if r.bots > 0 {
+        line(ui, tf("{count} bots", &[("count", &r.bots.to_string())]));
+    }
+    if r.gamedata_checked {
+        ui.label(RichText::new(t("Every furni checked against your FurnitureData.json and furniture folder: only furni your client can show come.")).size(12.5).color(palette.success_text));
+    } else {
+        let error = r.gamedata_error.clone().unwrap_or_default();
+        ui.label(
+            RichText::new(tf("Not checked against your gamedata ({error}): furni your client cannot show may come. Check the gamedata paths in Settings.", &[("error", &error)]))
+                .size(12.5)
+                .strong()
+                .color(palette.warning_text),
+        );
+    }
+    if r.not_sold_imported > 0 {
+        line(ui, tf("{count} furni your catalogue does not sell come as normal furni (the other hotel's furnidata says they are not rare)", &[("count", &r.not_sold_imported.to_string())]));
+    }
     line(
         ui,
         if r.custom_model { t("Its own floor plan (a custom model)").to_string() } else { tf("The hotel's model {model}", &[("model", &r.model)]) },
@@ -663,7 +1048,14 @@ fn report(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan) {
         });
     };
     list(ui, t("Not in your items_base, left out"), r.missing.iter().map(|(name, n)| format!("{n} × {name}")).collect());
+    list(ui, t("Would break in your client, left out"), r.broken.iter().map(|(name, why, n)| format!("{n} × {name}: {why}")).collect());
+    list(
+        ui,
+        if r.sprite_left_out > 0 { t("Known only by sprite id, left out unless you tick them in (what each would become)") } else { t("Matched by sprite id: check that each became the right furni") },
+        r.sprite_matches.iter().map(|(sprite, kind, name, n)| format!("{n} × sprite {sprite} ({}) → {name}", if *kind == 'i' { t("wall") } else { t("floor") })).collect(),
+    );
     list(ui, t("Wired boxes that come empty"), r.wired_empty.clone());
+    list(ui, t("Wired left out, a tile at a time (a box without its settings would run with the defaults)"), r.wired_left_out.clone());
     list(ui, t("Cleaned off"), r.cleaned.clone());
     list(ui, t("Notes"), r.notes.clone());
 }
@@ -830,6 +1222,61 @@ async fn open_hotel(server: &dyn Server) -> anyhow::Result<(SqlSession, String)>
     Ok((session, database))
 }
 
+/// Prints the hotel's own gamedata for [`room::parse_our_gamedata`]: each FurnitureData.json furni (kind, class name,
+/// id, xdim, ydim) and whether the furniture folder has its asset (`<class before *>.nitro` or `.hab`; `-` when the
+/// folder cannot be read). Runs on the server, so the 50 MB furnidata never crosses the connection.
+const OUR_GAMEDATA_SCRIPT: &str = "import json, os, sys
+furnidata, folder = sys.argv[1], sys.argv[2]
+names = set()
+try:
+    for f in os.listdir(folder):
+        base, ext = os.path.splitext(f)
+        if ext.lower() in ('.nitro', '.hab'):
+            names.add(base.lower())
+    assets = True
+except Exception:
+    assets = False
+with open(furnidata, encoding='utf-8-sig') as fh:
+    data = json.load(fh)
+out = sys.stdout
+for section, kind in (('roomitemtypes', 's'), ('wallitemtypes', 'i')):
+    for f in ((data.get(section) or {}).get('furnitype') or []):
+        c = str(f.get('classname', '')).strip()
+        if not c or '\\t' in c or '\\n' in c:
+            continue
+        a = ('1' if c.split('*')[0].lower() in names else '0') if assets else '-'
+        out.write('\\t'.join([kind, c, str(f.get('id', '')), str(f.get('xdim', '')), str(f.get('ydim', '')), a]) + '\\n')
+";
+
+/// The hotel's gamedata as last read, by server, for 10 minutes: each preview of an import would read it again.
+static OUR_GAMEDATA: std::sync::Mutex<Option<(String, std::time::Instant, Arc<room::OurGamedata>)>> = std::sync::Mutex::new(None);
+
+/// The hotel's FurnitureData.json and furniture folder (where the Manager's settings say they are), checked per furni
+/// before an import so nothing comes that its client cannot show.
+async fn our_gamedata(server: &dyn Server) -> anyhow::Result<Arc<room::OurGamedata>> {
+    let host = server.login().host.clone();
+    if let Some((cached, at, data)) = OUR_GAMEDATA.lock().unwrap().as_ref() {
+        if *cached == host && at.elapsed() < std::time::Duration::from_secs(600) {
+            return Ok(data.clone());
+        }
+    }
+    let (furnidata, folder) = (aio_remote::octane::furnidata(), aio_remote::octane::gamedata_path("furniture"));
+    let q = aio_remote::server::shell_quote;
+    let result = server.run_as_root(&format!("python3 -c {} {} {}", q(OUR_GAMEDATA_SCRIPT), q(&furnidata), q(&folder))).await?;
+    if !result.succeeded() {
+        let message = format!("{}{}", result.output, result.error);
+        let reason = message.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+        anyhow::bail!("{furnidata}: {reason}");
+    }
+    let data = room::parse_our_gamedata(&result.output);
+    if data.is_empty() {
+        anyhow::bail!("{furnidata} lists no furni");
+    }
+    let data = Arc::new(data);
+    *OUR_GAMEDATA.lock().unwrap() = Some((host, std::time::Instant::now(), data.clone()));
+    Ok(data)
+}
+
 /// Reads what the plan needs from the hotel and plans the import; with `write`, runs it and keeps the record.
 #[allow(clippy::too_many_arguments)]
 async fn import_task(
@@ -840,6 +1287,7 @@ async fn import_task(
     door: Door,
     include: BTreeSet<(char, i32)>,
     category: Option<i64>,
+    (bots, sprite_matches): (bool, bool),
     write: bool,
 ) -> anyhow::Result<(ImportPlan, Option<ImportRecord>)> {
     let (session, database) = open_hotel(server).await?;
@@ -898,9 +1346,13 @@ async fn import_task(
             offers.iter().map(|row| (row.first().and_then(int).unwrap_or(0), row.get(1).map(text).unwrap_or_default(), row.get(2).and_then(int).unwrap_or(0))).collect();
         let catalogue = Catalogue::new(&pages, offers.iter().map(|(page, ids, limited)| (*page, ids.as_str(), *limited)));
         let mut target = Target { database: database.clone(), items_base, catalogue: Some(catalogue), ..Target::default() };
+        match our_gamedata(server).await {
+            Ok(data) => target.gamedata = Some((*data).clone()),
+            Err(e) => target.gamedata_error = Some(format!("{e:#}")),
+        }
         let columns = session
             .select(
-                "SELECT `TABLE_NAME`, `COLUMN_NAME`, `CHARACTER_MAXIMUM_LENGTH` FROM information_schema.`COLUMNS` WHERE `TABLE_SCHEMA` = ? AND `TABLE_NAME` IN ('rooms', 'items')",
+                "SELECT `TABLE_NAME`, `COLUMN_NAME`, `CHARACTER_MAXIMUM_LENGTH`, `CHARACTER_SET_NAME` FROM information_schema.`COLUMNS` WHERE `TABLE_SCHEMA` = ? AND `TABLE_NAME` IN ('rooms', 'items', 'bots')",
                 vec![SqlValue::Text(database.clone())],
             )
             .await?;
@@ -909,11 +1361,15 @@ async fn import_task(
             if let Some(length) = row.get(2).and_then(int) {
                 target.lengths.insert(format!("{table}.{column}"), length as usize);
             }
-            if table == "rooms" {
-                target.room_columns.insert(column);
-            } else {
-                target.item_columns.insert(column);
+            // A text column: what it can store (an emoji in a utf8mb3 column would fail the whole import).
+            if let Some(charset) = row.get(3).map(text).filter(|c| !c.trim().is_empty()) {
+                target.charsets.insert(format!("{table}.{column}"), charset);
             }
+            match table.as_str() {
+                "rooms" => target.room_columns.insert(column),
+                "bots" => target.bot_columns.insert(column),
+                _ => target.item_columns.insert(column),
+            };
         }
         if target.room_columns.is_empty() || target.item_columns.is_empty() {
             anyhow::bail!("{database} has no rooms or items table: is it the hotel database?");
@@ -941,7 +1397,7 @@ async fn import_task(
             }
             Err(e) => target.categories_error = Some(format!("{e:#}")),
         }
-        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category };
+        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category, bots, sprite_matches, empty_wired: false };
         let plan = room::plan(capture, &target, &choice)?;
         if !write {
             return Ok((plan, None));
@@ -956,6 +1412,7 @@ async fn import_task(
             owner_id,
             owner_name,
             item_ids: plan.item_statements.iter().filter_map(|s| ids.get(*s).copied()).collect(),
+            bot_ids: plan.bot_statements.iter().filter_map(|s| ids.get(*s).copied()).collect(),
             custom_model: plan.report.custom_model,
             source: format!("{} room {}", capture.hotel, capture.room_id),
             imported_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
@@ -1032,7 +1489,14 @@ async fn undo_check(session: &SqlSession, record: &ImportRecord) -> anyhow::Resu
             Some(room::ItemNow { id: u64::try_from(int(row.first()?)?).ok()?, user_id: row.get(1).and_then(int).unwrap_or(0), room_id: row.get(2).and_then(int).unwrap_or(0) })
         }));
     }
-    let problems = room::undo_problems(record, room_now.as_ref(), &items);
+    let mut bots = Vec::new();
+    for (sql, values) in room::undo_bot_queries(record) {
+        let rows = session.select(&sql, sql_values(&values)?).await?;
+        bots.extend(rows.iter().filter_map(|row| {
+            Some(room::ItemNow { id: u64::try_from(int(row.first()?)?).ok()?, user_id: row.get(1).and_then(int).unwrap_or(0), room_id: row.get(2).and_then(int).unwrap_or(0) })
+        }));
+    }
+    let problems = room::undo_problems(record, room_now.as_ref(), &items, &bots);
     if !problems.is_empty() {
         anyhow::bail!("Undo cannot run now, so nothing was removed:\n- {}", problems.join("\n- "));
     }

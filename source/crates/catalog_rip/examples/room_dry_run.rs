@@ -174,7 +174,7 @@ fn main() {
                 category: None,
                 bots: true,
                 sprite_matches: false,
-                empty_wired: false,
+                empty_wired: std::env::var("EMPTY_WIRED").is_ok(),
             };
             match room::plan(&capture, &target, &choice) {
                 Err(e) => {
@@ -191,6 +191,9 @@ fn main() {
                     println!("{} {} {} {} {}", r.floor_items, r.wall_items, r.bots, u8::from(r.custom_model), plan.statements.len());
                     eprintln!("captured floor {} wall {} bots {}; valuables left {}; not sold imported {}; missing {}; sprite {}; would break {}; wired boxes left out {}; outside plan {}", r.captured_floor, r.captured_wall, r.captured_bots,
                         r.valuables.iter().filter(|v| !v.included).count(), r.not_sold_imported, r.missing.iter().map(|m| m.1).sum::<usize>(), r.matched_by_sprite, r.broken.iter().map(|b| b.2).sum::<usize>(), r.wired_boxes_left_out, r.outside_plan);
+                    for w in r.wired_empty.iter() {
+                        eprintln!("    wired: {w}");
+                    }
                     for (name, why, n) in r.broken.iter().take(6) {
                         eprintln!("    break: {n} x {name}: {why}");
                     }

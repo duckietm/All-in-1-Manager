@@ -883,6 +883,12 @@ pub struct WiredSettings {
     pub delay: i32,
     /// Conditions: the quantifier.
     pub quantifier: i32,
+    /// Selectors: whether they filter the selection so far (instead of adding to it), and whether they invert it.
+    /// Captures made before these were kept read as false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filter: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
 }
 
 fn ints(r: &mut Reader<'_>, what: &str) -> Result<Vec<i32>> {
@@ -907,13 +913,13 @@ fn wired_current(body: &[u8], kind: WiredKind) -> Result<WiredSettings> {
     let furni_sources = ints(&mut r, "furni sources")?;
     let user_sources = ints(&mut r, "user sources")?;
     let code = r.i32("code")?;
-    let (mut delay, mut quantifier) = (0, 0);
+    let (mut delay, mut quantifier, mut filter, mut invert) = (0, 0, false, false);
     match kind {
         WiredKind::Action => delay = r.i32("delay")?,
         WiredKind::Condition => quantifier = r.i32("quantifier")?,
         WiredKind::Selector => {
-            r.bool("filter")?;
-            r.bool("invert")?;
+            filter = r.bool("filter")?;
+            invert = r.bool("invert")?;
         }
         _ => {}
     }
@@ -922,7 +928,7 @@ fn wired_current(body: &[u8], kind: WiredKind) -> Result<WiredSettings> {
     if advanced > 1 {
         bail!("not the current wired layout");
     }
-    Ok(WiredSettings { kind: Some(kind), box_id, code, string_param, int_params, stuff_ids, stuff_ids2, furni_sources, user_sources, variable_ids, delay, quantifier })
+    Ok(WiredSettings { kind: Some(kind), box_id, code, string_param, int_params, stuff_ids, stuff_ids2, furni_sources, user_sources, variable_ids, delay, quantifier, filter, invert })
 }
 
 /// The legacy (Arcturus, 2016 Flash) layout: `bool stuffTypeSelection, furniLimit, stuffIds, stuffTypeId, id,
@@ -1167,6 +1173,33 @@ pub(crate) mod tests {
         let legacy = Writer::new(1).bool(false).i32(5).i32(1).i32(10).i32(900).i32(33).string("").i32(2).i32(1).i32(0).i32(0).i32(3).i32(2).i32(0).packet();
         let s = parse_wired(&legacy.body, WiredKind::Action).unwrap();
         assert_eq!((s.box_id, s.int_params.clone(), s.delay, s.code), (33, vec![1, 0], 2, 3));
+    }
+
+    #[test]
+    fn a_selector_keeps_its_filter_and_invert_and_old_captures_still_load() {
+        let selector = Writer::new(1)
+            .i32(5)
+            .i32(1).i32(10)
+            .i32(0)
+            .i32(900)
+            .i32(33)
+            .string("")
+            .i32(0)
+            .i32(0)
+            .i32(1).i32(100)
+            .i32(0)
+            .i32(0)
+            .bool(true)
+            .bool(false)
+            .bool(false)
+            .packet();
+        let s = parse_wired(&selector.body, WiredKind::Selector).unwrap();
+        assert_eq!((s.filter, s.invert, s.stuff_ids.clone()), (true, false, vec![10]));
+        // Written without the switches when off; a capture from before them reads them as off.
+        let old = r#"{"box_id":3,"code":0,"string_param":"","int_params":[],"stuff_ids":[],"delay":0,"quantifier":0}"#;
+        let s: WiredSettings = serde_json::from_str(old).unwrap();
+        assert!(!s.filter && !s.invert);
+        assert!(!serde_json::to_string(&s).unwrap().contains("filter"));
     }
 
     #[test]

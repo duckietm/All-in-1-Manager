@@ -4268,5 +4268,10 @@
   "your catalogue does not sell it": "luettelosi ei myy sitä",
   "Include every one: {reason}": "Ota kaikki mukaan: {reason}",
   "LTD in the other hotel": "LTD toisessa hotellissa",
+<<<<<<< HEAD
   "can be redeemed for currency": "voidaan lunastaa valuutaksi"
+=======
+  "can be redeemed for currency": "voidaan lunastaa valuutaksi",
+  "{server} uses the paths of {profile}, from now on.": "{server} käyttää nyt profiilin {profile} polkuja."
+>>>>>>> origin/main
 }

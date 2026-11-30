@@ -1112,10 +1112,14 @@ emulator and Octane); the furniture files and catalogue icons come from [Deploy 
    folder.
 3. **Stop the emulator**, once, for everything below (players are disconnected). Another furniture language is
    downloaded before this, while the hotel still runs, so a failed download changes nothing.
-4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), the SQL drops and
-   recreates the catalogue tables and `items_base` (and sets the catalogue's item ids in `emulator_settings`), and
-   `FurnitureData.json` goes to `gamedata/config` (an existing one is kept as `.bak-<time>`). A failed import puts the
-   database back.
+4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), then the catalogue
+   (the catalogue tables and `items_base`, and the catalogue's item ids in `emulator_settings`) and
+   `FurnitureData.json` to `gamedata/config` (an existing one is kept as `.bak-<time>`). The SQL is loaded into a
+   staging database (`<db>_aio_catalog`, removed afterwards) and only its rows go into the hotel's own tables, so their
+   layout stays the emulator's: a column the emulator's migrations added since (such as `recycler_prizes.chat_style_id`)
+   stays with its default, a column of the catalogue the emulator lacks is left out, and a table the hotel lacks is made
+   as in the catalogue; the log lists them. (Recreating the tables as the SQL has them made Polaris refuse to start:
+   "missing column ...".) A failed import puts the database back; SQL that cannot be read changes nothing.
 5. **Furniture language** (see below).
 6. **Start the emulator**, once, and wait until it has loaded. It also starts when a step above failed. When it does
    not load with the new catalogue, the database (from the backup of step 4) and the old `FurnitureData.json` go back

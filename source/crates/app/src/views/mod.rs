@@ -99,6 +99,7 @@ pub(crate) fn wizards(shared: &Shared) -> crate::gui::Wizards {
         deploy: deploy::wizard(shared),
         import_assets: import_assets::wizard(shared, import_assets::Mode::Habbo),
         import_custom: import_assets::wizard(shared, import_assets::Mode::Custom),
+        import_rip: import_assets::wizard(shared, import_assets::Mode::Rip),
         offer_fix: offer_fix::wizard(shared),
         item_fix: item_fix::wizard(shared),
     }

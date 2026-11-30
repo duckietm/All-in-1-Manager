@@ -1060,8 +1060,12 @@ enum Action {
     MergePages(i64, Vec<i64>),
     PickRip,
     PickMergeFurniture,
+    /// The source hotel's FurnitureData.json (true) or a copy of the hotel's own (false).
+    PickMergeFurnidata(bool),
     PreviewMerge(std::path::PathBuf),
     ApplyMerge,
+    /// The furni import, with a rip's missing_furnidata.json.
+    ImportMissingFurni(crate::views::import_assets::RipSource),
     ImportFile(std::path::PathBuf),
     Publish,
 }
@@ -1145,8 +1149,10 @@ impl View for CatalogManagerView {
                 Action::MergePages(target, sources) => ctl.spawn(move |c| c.merge_pages(target, sources)),
                 Action::PickRip => ctl.spawn(|c| c.pick_rip()),
                 Action::PickMergeFurniture => ctl.spawn(|c| c.pick_furniture()),
+                Action::PickMergeFurnidata(source) => ctl.spawn(move |c| c.pick_merge_furnidata(source)),
                 Action::PreviewMerge(folder) => ctl.spawn(move |c| c.preview_merge(folder)),
                 Action::ApplyMerge => ctl.spawn(|c| c.apply_merge()),
+                Action::ImportMissingFurni(source) => crate::views::import_assets::open_rip(shared, source),
                 Action::ImportFile(file) => ctl.spawn(move |c| c.import_path(file)),
                 Action::Publish => ctl.spawn(|c| c.publish()),
             }

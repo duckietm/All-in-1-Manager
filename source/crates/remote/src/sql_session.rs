@@ -741,6 +741,29 @@ impl SqlSession {
         Ok((changed, last_id))
     }
 
+    /// Like [`SqlSession::execute`], then the statements `tail` makes from the rows each of `statements` changed, in the
+    /// same transaction: all of them or none. Returns the rows each of `statements` changed.
+    pub async fn execute_then(
+        &self,
+        statements: &[(String, Vec<SqlValue>)],
+        tail: &(dyn Fn(&[u64]) -> Vec<(String, Vec<SqlValue>)> + Send + Sync),
+    ) -> Result<Vec<u64>> {
+        let mut conn = self.browse.lock().await;
+        let mut transaction = conn.start_transaction(TxOpts::default()).await?;
+        let mut changed = Vec::with_capacity(statements.len());
+        for (sql, params) in statements {
+            let params: Vec<Value> = params.iter().map(SqlValue::to_param).collect();
+            transaction.exec_drop(sql.as_str(), params).await?;
+            changed.push(transaction.affected_rows());
+        }
+        for (sql, params) in tail(&changed) {
+            let params: Vec<Value> = params.iter().map(SqlValue::to_param).collect();
+            transaction.exec_drop(sql.as_str(), params).await?;
+        }
+        transaction.commit().await?;
+        Ok(changed)
+    }
+
     /// Like [`SqlSession::execute`], but a statement can use what an earlier one inserted ([`Linked`]): one
     /// transaction, all or none. Returns the id each statement inserted (0 when it inserted none).
     pub async fn execute_linked(&self, statements: &[(String, Vec<Linked>)]) -> Result<Vec<u64>> {

@@ -187,6 +187,16 @@ impl Wizard {
         self.start(server);
     }
 
+    /// [`Self::open`], starting over from the first step even in the middle of a run (unless a step runs): the page
+    /// was opened for something new.
+    pub fn restart(&mut self, server: Option<&Arc<dyn Server>>) {
+        if self.busy {
+            return;
+        }
+        self.started_for = None;
+        self.open(server);
+    }
+
     fn start(&mut self, server: &Arc<dyn Server>) {
         if self.entries.is_empty() {
             self.enter_finish(server);

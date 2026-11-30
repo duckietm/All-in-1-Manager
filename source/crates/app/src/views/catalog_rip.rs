@@ -824,6 +824,15 @@ fn missing_table(error: &anyhow::Error) -> bool {
     text.contains("1146") || text.contains("doesn't exist")
 }
 
+/// MariaDB's ER_BAD_FIELD_ERROR (1054): a column the table does not have.
+fn unknown_column(error: &anyhow::Error) -> bool {
+    if let Some(code) = aio_remote::sql_session::server_error_code(error) {
+        return code == 1054;
+    }
+    let text = format!("{error:#}");
+    text.contains("1054") || text.contains("Unknown column")
+}
+
 /// Every row of `columns` (the first one the id) of `table`, read WINDOW rows at a time in id order. None: the table
 /// does not exist and `optional` (the Builders Club warehouse of an emulator without one); any other error fails.
 async fn read_windowed(select: &Select, table: &str, columns: &str, optional: bool) -> anyhow::Result<Option<Vec<Vec<SqlValue>>>> {
@@ -851,8 +860,17 @@ async fn read_windowed(select: &Select, table: &str, columns: &str, optional: bo
 async fn load_existing(select: &Select, database: &str) -> anyhow::Result<rip::ExistingCatalogue> {
     let db = aio_remote::sql_session::quote(database);
     let (mut pages, mut offers) = (Vec::new(), Vec::new());
-    for (kind, page_table, offer_table, optional) in [("NORMAL", "catalog_pages", "catalog_items", false), ("BUILDER", "catalog_pages_bc", "catalog_items_bc", true)] {
-        let Some(page_rows) = read_windowed(select, &format!("{db}.`{page_table}`"), "id, parent_id, caption, order_num", optional).await? else { continue };
+    // The 5th column is what a separate branch's root is found by: caption_save, which the Builders Club warehouse does
+    // not have (Polaris), so there page_text_details; a hotel whose catalog_pages lacks caption_save reads ''.
+    for (kind, page_table, offer_table, optional, marker) in
+        [("NORMAL", "catalog_pages", "catalog_items", false, "caption_save"), ("BUILDER", "catalog_pages_bc", "catalog_items_bc", true, "page_text_details")]
+    {
+        let table = format!("{db}.`{page_table}`");
+        let page_rows = match read_windowed(select, &table, &format!("id, parent_id, caption, order_num, {marker}"), optional).await {
+            Err(error) if unknown_column(&error) => read_windowed(select, &table, "id, parent_id, caption, order_num, '' AS caption_save", optional).await?,
+            other => other?,
+        };
+        let Some(page_rows) = page_rows else { continue };
         let offer_rows = read_windowed(select, &format!("{db}.`{offer_table}`"), "id, page_id, item_ids, extradata, order_number", optional).await?.unwrap_or_default();
         for row in page_rows {
             let Some(id) = row.first().and_then(sql_int) else { continue };
@@ -860,6 +878,7 @@ async fn load_existing(select: &Select, database: &str) -> anyhow::Result<rip::E
                 id,
                 parent_id: row.get(1).and_then(sql_int).unwrap_or(-1),
                 caption: row.get(2).map(sql_text).unwrap_or_default(),
+                marker: row.get(4).map(sql_text).unwrap_or_default(),
                 catalog_type: kind.into(),
                 order_num: row.get(3).and_then(sql_int).unwrap_or(0),
             });
@@ -948,6 +967,41 @@ mod tests {
         (seen, Box::new(select))
     }
 
+    /// Polaris: catalog_pages_bc has neither caption_save nor min_rank; this hotel's catalog_pages has no caption_save
+    /// either. Reading a column that is not there fails as MariaDB does (1054).
+    #[tokio::test]
+    async fn pages_without_caption_save_are_read_with_their_markers() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let select = move |sql: String| -> futures::future::BoxFuture<'static, anyhow::Result<Vec<Vec<SqlValue>>>> {
+            log.lock().push(sql.clone());
+            let result = (|| {
+                let plain = sql.replace("'' AS caption_save", "");
+                if plain.contains("caption_save") || plain.contains("min_rank") {
+                    anyhow::bail!("ERROR 42S22 (1054): Unknown column 'caption_save' in 'field list'");
+                }
+                if sql.contains("catalog_id_sequences") || !sql.contains("WHERE id > -9223372036854775808 ") {
+                    return Ok(Vec::new());
+                }
+                Ok(if sql.contains("`catalog_pages_bc`") {
+                    vec![vec![SqlValue::Int(1), SqlValue::Int(-1), SqlValue::Text("LEET".into()), SqlValue::Int(1), SqlValue::Text("aio_leet_12345678".into())]]
+                } else if sql.contains("`catalog_pages`") {
+                    vec![vec![SqlValue::Int(1), SqlValue::Int(-1), SqlValue::Text("Shop".into()), SqlValue::Int(1), SqlValue::Text(String::new())]]
+                } else {
+                    Vec::new()
+                })
+            })();
+            Box::pin(async move { result })
+        };
+        let select: Box<Select> = Box::new(select);
+        let existing = load_existing(&*select, "habbo").await.unwrap();
+        let marker = |kind: &str| existing.page_tree.iter().find(|p| p.catalog_type == kind).map(|p| p.marker.clone());
+        assert_eq!(marker("NORMAL"), Some(String::new()));
+        assert_eq!(marker("BUILDER"), Some("aio_leet_12345678".into()), "the warehouse's marker is its page_text_details");
+        let seen = seen.lock().clone();
+        assert!(seen.iter().any(|s| s.contains("page_text_details FROM `habbo`.`catalog_pages_bc`")), "{seen:#?}");
+    }
+
     #[tokio::test]
     async fn loader_windows_and_missing_bc_table() {
         let (seen, select) = fake_database(25_000, "ERROR 42S02 (1146): Table 'habbo.catalog_pages_bc' doesn't exist");
@@ -964,7 +1018,7 @@ mod tests {
         // 3 windows per table (10,000 + 10,000 + 5,000), then the one missing BC table (its offers are not read),
         // then the id sequences.
         assert_eq!(seen.len(), 8, "{seen:#?}");
-        assert_eq!(seen[0], format!("SELECT id, parent_id, caption, order_num FROM `habbo`.`catalog_pages` WHERE id > {} ORDER BY id LIMIT 10000", i64::MIN));
+        assert_eq!(seen[0], format!("SELECT id, parent_id, caption, order_num, caption_save FROM `habbo`.`catalog_pages` WHERE id > {} ORDER BY id LIMIT 10000", i64::MIN));
         assert!(seen[1].contains("WHERE id > 10000 ORDER BY id LIMIT 10000"), "{}", seen[1]);
         assert!(seen[3].starts_with("SELECT id, page_id, item_ids, extradata, order_number FROM `habbo`.`catalog_items` WHERE"), "{}", seen[3]);
         assert!(seen[7].contains("catalog_id_sequences"));

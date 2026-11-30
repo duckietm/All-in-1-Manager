@@ -59,14 +59,14 @@ use std::path::PathBuf;
 use futures::future::BoxFuture;
 
 pub use export::ItemsBase;
-pub use manager::{ExistingCatalogue, ExistingOffer, ExistingPage, ManagerMode};
+pub use manager::{Exclusion, ExistingCatalogue, ExistingOffer, ExistingPage, ManagerMode, MergeTarget, SeparateBranch};
 pub use packets::Headers;
 pub use profiles::{
     load_profiles, profiles, save_profile, DetectedBy, HeaderMap, HotelKind, HotelProfile,
 };
 pub use diff::CatalogDiff;
 pub use missing::MissingFurni;
-pub use rip::{merge_plan, reexport, rip, rip_every, rip_with, MergePlan, ProfileChoice, RipOptions, RipResult};
+pub use rip::{merge_plan, merge_plan_with, reexport, rip, rip_every, rip_with, MergePlan, ProfileChoice, RipOptions, RipResult};
 
 /// A log line (the same shape as `aio_remote::server::Log`).
 pub type Log<'a> = &'a (dyn Fn(&str) + Send + Sync);

@@ -153,6 +153,16 @@ fn main() {
                 }
             }
         }
+        Some("fd") => {
+            // fd <furnidata URL or file> <type id>...: the class names it gives.
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let data = runtime.block_on(aio_catalog_rip::furnidata::load(&args[1])).unwrap();
+            println!("{} floor, {} wall", data.floor.len(), data.wall.len());
+            for id in &args[2..] {
+                let id: i32 = id.parse().unwrap();
+                println!("{id} = {:?}", data.floor.get(&id));
+            }
+        }
         Some("sql") => {
             let target = target(Path::new(&args[1]));
             let capture = RoomCapture::load(Path::new(&args[2])).unwrap();

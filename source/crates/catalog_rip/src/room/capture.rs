@@ -346,14 +346,10 @@ pub fn rebuild(recording: &Path, folder: &Path, furnidata: Option<Furnidata>, ho
         let to_server = packet["dir"] == "out";
         let header = packet["header"].as_u64().and_then(|h| u16::try_from(h).ok()).unwrap_or(0);
         let name = packet["name"].as_str();
+        // A new login may be to another hotel (habbo.it, then habbo.nl), whose furni have other ids: its rooms read
+        // with this hotel's furnidata would get other furni. The recording does not say which hotel, so it ends here.
         if is_login_start(to_server, header, name) {
-            // The same client version logs in again: its packet ids are the ones recorded, so reading goes on.
-            let version = packet["hex"].as_str().and_then(unhex).and_then(|body| crate::wire::Reader::new(&body).string("client version").ok()).unwrap_or_default();
-            if same_client_version(&info.client, &version) {
-                log(&format!("The client logged in again ({version}), the same version: reading goes on."));
-                continue;
-            }
-            log("The client logged in again here: the rest of the recording is not read (its packet ids may be another client's).");
+            log("The client logged in again here, maybe to another hotel: the rest of the recording is not read (its furni ids may be another hotel's).");
             break;
         }
         let Some(key) = name.filter(|_| !to_server).and_then(incoming_key) else { continue };
@@ -433,12 +429,6 @@ pub fn list_recordings(folder: &Path) -> Vec<(PathBuf, RecordingInfo)> {
 
 fn recording_stamp(name: &std::ffi::OsStr) -> String {
     name.to_string_lossy().rsplit_once('_').map(|(_, s)| s.to_string()).unwrap_or_default()
-}
-
-/// Whether the version a ClientHello names is the client of the recording (`FLASH WIN63-...` in its README).
-fn same_client_version(recorded: &str, hello: &str) -> bool {
-    let hello = hello.trim();
-    !hello.is_empty() && recorded.split_whitespace().any(|part| part.eq_ignore_ascii_case(hello))
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
@@ -1299,13 +1289,6 @@ mod tests {
         assert_eq!(capture_hotel_name("", Some("  ")), "hotel");
         assert_eq!(capture_hotel_name("game-it.habbo.com", Some("mine")), "habbo.it");
         assert_ne!(capture_hotel_name("", Some("Leet")), "hotel");
-    }
-
-    #[test]
-    fn a_new_login_of_the_same_client_version_does_not_stop_the_rebuild() {
-        assert!(same_client_version("FLASH WIN63-202611041140-327405090", "WIN63-202611041140-327405090"));
-        assert!(!same_client_version("NITRO PRODUCTION-201611291003-338511768", "WIN63-202611041140-327405090"));
-        assert!(!same_client_version("NITRO PRODUCTION-1", ""));
     }
 
     #[test]

@@ -4303,7 +4303,6 @@
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "Huonekalujen luokkanimet: yhdistämiseen items_baseen, tarkistamiseen gamedataasi vasten ja wired-laatikoiden tunnistamiseen.",
   "{count} known only by sprite id (not checked)": "{count} vain sprite id:n mukaan tunnettua (tarkistamatta)",
   "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "Lisää hotelliisi {kinds} puuttuvaa huonekalua ({count} huoneessa) ...",
-  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Tuo myös wiredit, joiden asetuksia ei luettu ({count} laatikkoa): ne tulevat tyhjinä ja toimivat Polariksen oletuksilla (jäädytys tai teleportti voi osua jokaiseen sisään tulevaan)",
   "Every furniture instead": "Kaikki huonekalut",
   "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Poistu huoneen listasta: tarkista uudelleen nähdäksesi kaikki tietokannasta puuttuvat Habbo-huonekalut.",
   "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Vain huoneesta {room} puuttuvat huonekalut ({asked}): {new} voidaan tuoda nyt.",
@@ -4311,5 +4310,6 @@
   "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Avaa Import Assetsin vain näille huonekaluille (Get Assetsin Habbo-latauksestasi): näyttää ne, lisää ne items_baseen ja luetteloon ja vie niiden tiedostot palvelimelle. Palaa sitten ja tee esikatselu uudelleen.",
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wiredit jätetty pois ruutu kerrallaan (asetukseton laatikko toimisi oletuksilla)",
   "{count} outside the floor plan": "{count} pohjapiirroksen ulkopuolella",
-  "{count} wired boxes of tiles whose settings were not all read": "{count} wired-laatikkoa ruuduissa, joiden kaikkia asetuksia ei luettu"
+  "{count} wired boxes of tiles whose settings were not all read": "{count} wired-laatikkoa ruuduissa, joiden kaikkia asetuksia ei luettu",
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired-laatikkoa jätetään pois: niiden ruuduissa jonkin laatikon asetuksia ei luettu (vain omistaja tai oikeudet omaava voi lukea ne). Tyhjinä ne toimisivat Polariksen oletuksilla ja voisivat jäädyttää tai siirtää jokaisen sisään tulevan."
 }

@@ -117,8 +117,6 @@ struct State {
 struct Form {
     /// Import the furni known only by sprite id too (off: left out, see the preview).
     sprite_matches: bool,
-    /// Import wired tiles with a box whose settings were not read (off: left out, see the preview).
-    empty_wired: bool,
     path: PathBuf,
     capture: RoomCapture,
     owner: String,
@@ -547,7 +545,7 @@ impl RoomRipView {
         if let Some(index) = open {
             let (path, capture) = self.captures[index].clone();
             let door = capture.door_or_guess().unwrap_or(Door { x: 0, y: 0, dir: 2 });
-            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false, empty_wired: false });
+            self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None, bots: true, sprite_matches: false });
             self.state.lock().plan = None;
             self.state.lock().banner = None;
         }
@@ -771,14 +769,17 @@ impl RoomRipView {
                         add_missing = Some((form.capture.name(), names));
                     }
                 }
-                if !plan.report.wired_left_out.is_empty() || (form.empty_wired && !plan.report.wired_empty.is_empty()) {
-                    let label = tf(
-                        "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)",
-                        &[("count", &plan.report.wired_boxes_left_out.max(plan.report.wired_empty.len()).to_string())],
+                // No way to import them all the same: an empty box runs with Polaris' defaults (an empty "enter room ->
+                // freeze" stack froze everyone who entered a ripped room).
+                if plan.report.wired_boxes_left_out > 0 {
+                    ui.label(
+                        RichText::new(tf(
+                            "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.",
+                            &[("count", &plan.report.wired_boxes_left_out.to_string())],
+                        ))
+                        .size(12.0)
+                        .color(palette.warning_text),
                     );
-                    if ui.add_enabled(!working, egui::Checkbox::new(&mut form.empty_wired, RichText::new(label).color(palette.warning_text))).changed() {
-                        preview = true;
-                    }
                 }
                 if !plan.report.sprite_matches.is_empty() {
                     let count: usize = plan.report.sprite_matches.iter().map(|m| m.3).sum();
@@ -820,7 +821,7 @@ impl RoomRipView {
 
     fn run_import(&mut self, shared: &Shared, server: Arc<dyn Server>, write: bool) {
         let Some(form) = &self.form else { return };
-        let (capture, path, owner, name, door, include, category, bots, sprite_matches, empty_wired) = (
+        let (capture, path, owner, name, door, include, category, bots, sprite_matches) = (
             form.capture.clone(),
             form.path.clone(),
             form.owner.trim().to_string(),
@@ -830,7 +831,6 @@ impl RoomRipView {
             form.category,
             form.bots,
             form.sprite_matches,
-            form.empty_wired,
         );
         let state = self.state.clone();
         let shared_task = shared.clone();
@@ -840,7 +840,7 @@ impl RoomRipView {
             s.banner = None;
         }
         shared.spawn(async move {
-            let result = import_task(&*server, &capture, &owner, &name, door, include, category, (bots, sprite_matches, empty_wired), write).await;
+            let result = import_task(&*server, &capture, &owner, &name, door, include, category, (bots, sprite_matches), write).await;
             let mut s = state.lock();
             s.working = false;
             match result {
@@ -1242,7 +1242,7 @@ async fn import_task(
     door: Door,
     include: BTreeSet<(char, i32)>,
     category: Option<i64>,
-    (bots, sprite_matches, empty_wired): (bool, bool, bool),
+    (bots, sprite_matches): (bool, bool),
     write: bool,
 ) -> anyhow::Result<(ImportPlan, Option<ImportRecord>)> {
     let (session, database) = open_hotel(server).await?;
@@ -1352,7 +1352,7 @@ async fn import_task(
             }
             Err(e) => target.categories_error = Some(format!("{e:#}")),
         }
-        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category, bots, sprite_matches, empty_wired };
+        let choice = ImportChoice { owner_id, owner_name: owner_name.clone(), room_name: name.to_string(), door, now: chrono::Utc::now().timestamp(), include, category, bots, sprite_matches, empty_wired: false };
         let plan = room::plan(capture, &target, &choice)?;
         if !write {
             return Ok((plan, None));

@@ -4303,7 +4303,6 @@
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "Mobilyaların sınıf adları: items_base ile eşleştirmek, gamedata'nla kontrol etmek ve hangilerinin wired kutusu olduğunu bilmek için.",
   "{count} known only by sprite id (not checked)": "Yalnızca sprite id ile bilinen {count} tane (kontrol edilmedi)",
   "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "Eksik {kinds} mobilyayı (odada {count} tane) oteline ekle ...",
-  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Ayarları okunamayan wired'ları da içe aktar ({count} kutu): boş gelirler ve Polaris'in varsayılanlarıyla çalışırlar (bir dondurma veya ışınlama giren herkesi etkileyebilir)",
   "Every furniture instead": "Tüm mobilyalar",
   "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Odanın listesinden çık: veritabanında eksik olan tüm Habbo mobilyalarını görmek için yeniden kontrol et.",
   "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Yalnızca {room} odasında eksik mobilyalar ({asked}): {new} tanesi şimdi içe aktarılabilir.",
@@ -4311,5 +4310,6 @@
   "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Import Assets'i yalnızca bu mobilyalarla açar (Get Assets'teki Habbo indirmenden): onları gösterir, items_base'e ve kataloğa ekler ve dosyalarını sunucuya koyar. Sonra geri gel ve önizlemeyi yenile.",
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired dışarıda bırakıldı, her seferinde bir kare (ayarsız bir kutu varsayılanlarla çalışırdı)",
   "{count} outside the floor plan": "{count} tanesi kat planının dışında",
-  "{count} wired boxes of tiles whose settings were not all read": "Ayarları tamamen okunmamış karelerdeki {count} wired kutusu"
+  "{count} wired boxes of tiles whose settings were not all read": "Ayarları tamamen okunmamış karelerdeki {count} wired kutusu",
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired kutusu dışarıda bırakıldı: karelerinde bir kutunun ayarları okunamadı (yalnızca sahibi veya hakları olan biri okuyabilir). Boş olsalar Polaris'in varsayılanlarıyla çalışır ve giren herkesi dondurabilir veya hareket ettirebilirler."
 }

@@ -4303,7 +4303,6 @@
   "The class names of the furni: to match them with your items_base, to check them against your gamedata and to know which furni are wired boxes.": "Os nomes de classe dos mobis: para associá-los ao seu items_base, verificá-los com os seus gamedata e saber quais mobis são caixas wired.",
   "{count} known only by sprite id (not checked)": "{count} conhecidos só pelo sprite id (não verificados)",
   "Add the {kinds} missing furni ({count} in the room) to your hotel ...": "Adicionar ao seu hotel os {kinds} mobis em falta ({count} no quarto) ...",
-  "Also import the wired whose settings were not read ({count} boxes): they come empty and run with Polaris' defaults (a freeze or a teleport may then hit everyone who enters)": "Importar também os wired cujas configurações não foram lidas ({count} caixas): chegam vazios e funcionam com os valores padrão do Polaris (um congelamento ou teleporte pode atingir todos que entrarem)",
   "Every furniture instead": "Todos os mobis",
   "Leave the room's list: check again to see every Habbo furniture the database lacks.": "Sair da lista do quarto: verifique de novo para ver todos os mobis do Habbo que faltam no banco de dados.",
   "Only the furni the room {room} misses ({asked}): {new} can be imported now.": "Só os mobis que faltam no quarto {room} ({asked}): {new} podem ser importados agora.",
@@ -4311,5 +4310,6 @@
   "Opens Import Assets on just these furni (from your Habbo download in Get Assets): it shows them, adds them to items_base and the catalogue, and puts their files on the server. Then come back and preview again.": "Abre o Import Assets só com estes mobis (do seu download do Habbo em Get Assets): mostra-os, adiciona-os ao items_base e ao catálogo, e coloca os arquivos deles no servidor. Depois volte e refaça a pré-visualização.",
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired deixados de fora, uma casa de cada vez (uma caixa sem configurações funcionaria com os valores padrão)",
   "{count} outside the floor plan": "{count} fora da planta",
-  "{count} wired boxes of tiles whose settings were not all read": "{count} caixas wired de casas cujas configurações não foram todas lidas"
+  "{count} wired boxes of tiles whose settings were not all read": "{count} caixas wired de casas cujas configurações não foram todas lidas",
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} caixas wired ficam de fora: nas casas delas as configurações de uma caixa não foram lidas (só o dono ou alguém com direitos pode lê-las). Vazias, funcionariam com os valores padrão do Polaris e poderiam congelar ou mover todos que entrarem."
 }

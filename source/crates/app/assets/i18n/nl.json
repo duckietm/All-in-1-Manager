@@ -4311,5 +4311,17 @@
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired weggelaten, één vakje tegelijk (een box zonder instellingen zou met de standaardwaarden draaien)",
   "{count} outside the floor plan": "{count} buiten de plattegrond",
   "{count} wired boxes of tiles whose settings were not all read": "{count} wired-boxen op vakjes waarvan niet alle instellingen gelezen zijn",
-  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired-boxen worden weggelaten: op hun vakjes zijn de instellingen van een box niet gelezen (alleen de eigenaar of iemand met rechten kan ze lezen). Leeg zouden ze met de standaardwaarden van Polaris draaien en iedereen die binnenkomt kunnen bevriezen of verplaatsen."
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired-boxen worden weggelaten: op hun vakjes zijn de instellingen van een box niet gelezen (alleen de eigenaar of iemand met rechten kan ze lezen). Leeg zouden ze met de standaardwaarden van Polaris draaien en iedereen die binnenkomt kunnen bevriezen of verplaatsen.",
+  "All {total} wired boxes of the room are read and saved with the capture.": "Alle {total} wired-boxen van de kamer zijn gelezen en opgeslagen met de opname.",
+  "No wired box to read": "Geen wired-box om te lezen",
+  "Part of the wired is read": "Wired gedeeltelijk gelezen",
+  "Reading the wired ended: every box read.": "Lezen van de wired klaar: alle boxen gelezen.",
+  "Reading the wired ended: no rights in this room.": "Lezen van de wired klaar: geen rechten in deze kamer.",
+  "Reading the wired ended: nothing to read.": "Lezen van de wired klaar: niets te lezen.",
+  "Reading the wired ended: some boxes did not answer.": "Lezen van de wired klaar: sommige boxen gaven geen antwoord.",
+  "The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.": "Het hotel laat je de wired in deze kamer niet lezen: alleen de eigenaar, iemand met rechten, of iedereen als de eigenaar het toestaat. De kamer is toch opgenomen; haar wired blijft buiten de import.",
+  "The wired could not be read here": "De wired kan hier niet gelezen worden",
+  "The wired is read": "Wired gelezen",
+  "This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).": "Deze kamer heeft geen wired-box die de opname kent (of het Open-pakket van het hotel is niet bekend: zie het logboek).",
+  "{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.": "{read} van {total} wired-boxen zijn gelezen; de andere gaven geen antwoord (zie het logboek). Lees de wired opnieuw om ze nog eens te proberen."
 }

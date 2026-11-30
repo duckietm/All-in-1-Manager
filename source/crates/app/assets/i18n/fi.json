@@ -4311,5 +4311,17 @@
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wiredit jätetty pois ruutu kerrallaan (asetukseton laatikko toimisi oletuksilla)",
   "{count} outside the floor plan": "{count} pohjapiirroksen ulkopuolella",
   "{count} wired boxes of tiles whose settings were not all read": "{count} wired-laatikkoa ruuduissa, joiden kaikkia asetuksia ei luettu",
-  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired-laatikkoa jätetään pois: niiden ruuduissa jonkin laatikon asetuksia ei luettu (vain omistaja tai oikeudet omaava voi lukea ne). Tyhjinä ne toimisivat Polariksen oletuksilla ja voisivat jäädyttää tai siirtää jokaisen sisään tulevan."
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired-laatikkoa jätetään pois: niiden ruuduissa jonkin laatikon asetuksia ei luettu (vain omistaja tai oikeudet omaava voi lukea ne). Tyhjinä ne toimisivat Polariksen oletuksilla ja voisivat jäädyttää tai siirtää jokaisen sisään tulevan.",
+  "All {total} wired boxes of the room are read and saved with the capture.": "Huoneen kaikki {total} wired-laatikkoa on luettu ja tallennettu tallennuksen mukana.",
+  "No wired box to read": "Ei luettavia wired-laatikoita",
+  "Part of the wired is read": "Wiredit luettu osittain",
+  "Reading the wired ended: every box read.": "Wiredien lukeminen päättyi: kaikki laatikot luettu.",
+  "Reading the wired ended: no rights in this room.": "Wiredien lukeminen päättyi: ei oikeuksia tässä huoneessa.",
+  "Reading the wired ended: nothing to read.": "Wiredien lukeminen päättyi: ei mitään luettavaa.",
+  "Reading the wired ended: some boxes did not answer.": "Wiredien lukeminen päättyi: jotkin laatikot eivät vastanneet.",
+  "The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.": "Hotelli ei anna sinun lukea tämän huoneen wiredejä: vain omistaja, oikeudet omaava tai kaikki, kun omistaja sallii. Huone tallennetaan silti; sen wiredit jäävät tuonnin ulkopuolelle.",
+  "The wired could not be read here": "Wiredejä ei voi lukea täällä",
+  "The wired is read": "Wiredit luettu",
+  "This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).": "Tässä huoneessa ei ole wired-laatikoita, jotka tallennus tuntee (tai hotellin Open-pakettia ei tunneta: katso loki).",
+  "{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.": "{read}/{total} wired-laatikkoa luettu; muut eivät vastanneet (katso loki). Lue wiredit uudelleen yrittääksesi niitä vielä."
 }

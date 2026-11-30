@@ -4311,5 +4311,17 @@
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired ausgelassen, ein Feld nach dem anderen (eine Box ohne Einstellungen liefe mit den Standardwerten)",
   "{count} outside the floor plan": "{count} außerhalb des Grundrisses",
   "{count} wired boxes of tiles whose settings were not all read": "{count} Wired-Boxen auf Feldern, deren Einstellungen nicht alle gelesen wurden",
-  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} Wired-Boxen werden ausgelassen: auf ihren Feldern wurden die Einstellungen einer Box nicht gelesen (nur der Besitzer oder jemand mit Rechten kann sie lesen). Leer liefen sie mit Polaris' Standardwerten und könnten jeden, der eintritt, einfrieren oder bewegen."
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} Wired-Boxen werden ausgelassen: auf ihren Feldern wurden die Einstellungen einer Box nicht gelesen (nur der Besitzer oder jemand mit Rechten kann sie lesen). Leer liefen sie mit Polaris' Standardwerten und könnten jeden, der eintritt, einfrieren oder bewegen.",
+  "All {total} wired boxes of the room are read and saved with the capture.": "Alle {total} Wired-Boxen des Raums sind gelesen und mit der Aufnahme gespeichert.",
+  "No wired box to read": "Keine Wired-Box zu lesen",
+  "Part of the wired is read": "Wired teilweise gelesen",
+  "Reading the wired ended: every box read.": "Lesen der Wired beendet: alle Boxen gelesen.",
+  "Reading the wired ended: no rights in this room.": "Lesen der Wired beendet: keine Rechte in diesem Raum.",
+  "Reading the wired ended: nothing to read.": "Lesen der Wired beendet: nichts zu lesen.",
+  "Reading the wired ended: some boxes did not answer.": "Lesen der Wired beendet: einige Boxen haben nicht geantwortet.",
+  "The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.": "Das Hotel lässt dich die Wired in diesem Raum nicht lesen: nur der Besitzer, jemand mit Rechten oder alle, wenn der Besitzer es erlaubt. Der Raum ist trotzdem aufgenommen; seine Wired bleiben beim Import außen vor.",
+  "The wired could not be read here": "Die Wired können hier nicht gelesen werden",
+  "The wired is read": "Wired gelesen",
+  "This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).": "Dieser Raum hat keine Wired-Box, die die Aufnahme kennt (oder das Open-Paket des Hotels ist nicht bekannt: siehe Log).",
+  "{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.": "{read} von {total} Wired-Boxen sind gelesen; die anderen haben nicht geantwortet (siehe Log). Lies die Wired erneut, um sie noch einmal zu versuchen."
 }

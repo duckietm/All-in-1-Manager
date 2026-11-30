@@ -4311,5 +4311,17 @@
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired deixados de fora, uma casa de cada vez (uma caixa sem configurações funcionaria com os valores padrão)",
   "{count} outside the floor plan": "{count} fora da planta",
   "{count} wired boxes of tiles whose settings were not all read": "{count} caixas wired de casas cujas configurações não foram todas lidas",
-  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} caixas wired ficam de fora: nas casas delas as configurações de uma caixa não foram lidas (só o dono ou alguém com direitos pode lê-las). Vazias, funcionariam com os valores padrão do Polaris e poderiam congelar ou mover todos que entrarem."
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} caixas wired ficam de fora: nas casas delas as configurações de uma caixa não foram lidas (só o dono ou alguém com direitos pode lê-las). Vazias, funcionariam com os valores padrão do Polaris e poderiam congelar ou mover todos que entrarem.",
+  "All {total} wired boxes of the room are read and saved with the capture.": "Todas as {total} caixas wired do quarto foram lidas e salvas com a captura.",
+  "No wired box to read": "Nenhuma caixa wired para ler",
+  "Part of the wired is read": "Wired lidos em parte",
+  "Reading the wired ended: every box read.": "Leitura dos wired terminada: todas as caixas lidas.",
+  "Reading the wired ended: no rights in this room.": "Leitura dos wired terminada: sem permissões neste quarto.",
+  "Reading the wired ended: nothing to read.": "Leitura dos wired terminada: nada para ler.",
+  "Reading the wired ended: some boxes did not answer.": "Leitura dos wired terminada: algumas caixas não responderam.",
+  "The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.": "O hotel não deixa você ler os wired neste quarto: só o dono, alguém com direitos, ou todos quando o dono permite. O quarto é capturado mesmo assim; os wired dele ficarão fora da importação.",
+  "The wired could not be read here": "Aqui não é possível ler os wired",
+  "The wired is read": "Wired lidos",
+  "This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).": "Este quarto não tem caixas wired que a captura conheça (ou o pacote Open do hotel não é conhecido: veja o log).",
+  "{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.": "{read} de {total} caixas wired foram lidas; as outras não responderam (veja o log). Leia os wired de novo para tentá-las outra vez."
 }

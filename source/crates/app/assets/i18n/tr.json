@@ -4311,5 +4311,17 @@
   "Wired left out, a tile at a time (a box without its settings would run with the defaults)": "Wired dışarıda bırakıldı, her seferinde bir kare (ayarsız bir kutu varsayılanlarla çalışırdı)",
   "{count} outside the floor plan": "{count} tanesi kat planının dışında",
   "{count} wired boxes of tiles whose settings were not all read": "Ayarları tamamen okunmamış karelerdeki {count} wired kutusu",
-  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired kutusu dışarıda bırakıldı: karelerinde bir kutunun ayarları okunamadı (yalnızca sahibi veya hakları olan biri okuyabilir). Boş olsalar Polaris'in varsayılanlarıyla çalışır ve giren herkesi dondurabilir veya hareket ettirebilirler."
+  "{count} wired boxes are left out: on their tiles a box's settings were not read (only its owner, or someone with rights, can read them). Empty, they would run with Polaris' defaults and could freeze or move everyone who enters.": "{count} wired kutusu dışarıda bırakıldı: karelerinde bir kutunun ayarları okunamadı (yalnızca sahibi veya hakları olan biri okuyabilir). Boş olsalar Polaris'in varsayılanlarıyla çalışır ve giren herkesi dondurabilir veya hareket ettirebilirler.",
+  "All {total} wired boxes of the room are read and saved with the capture.": "Odanın {total} wired kutusunun hepsi okundu ve yakalamayla kaydedildi.",
+  "No wired box to read": "Okunacak wired kutusu yok",
+  "Part of the wired is read": "Wired kısmen okundu",
+  "Reading the wired ended: every box read.": "Wired okuma bitti: tüm kutular okundu.",
+  "Reading the wired ended: no rights in this room.": "Wired okuma bitti: bu odada yetkin yok.",
+  "Reading the wired ended: nothing to read.": "Wired okuma bitti: okunacak bir şey yok.",
+  "Reading the wired ended: some boxes did not answer.": "Wired okuma bitti: bazı kutular yanıt vermedi.",
+  "The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.": "Otel bu odada wired'ları okumana izin vermiyor: yalnızca sahibi, hakları olan biri veya sahibi izin verdiğinde herkes okuyabilir. Oda yine de yakalandı; wired'ları içe aktarmanın dışında kalacak.",
+  "The wired could not be read here": "Wired burada okunamıyor",
+  "The wired is read": "Wired okundu",
+  "This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).": "Bu odada yakalamanın bildiği bir wired kutusu yok (ya da otelin Open paketi bilinmiyor: günlüğe bak).",
+  "{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.": "{total} wired kutusundan {read} tanesi okundu; diğerleri yanıt vermedi (günlüğe bak). Yeniden denemek için wired'ları tekrar oku."
 }

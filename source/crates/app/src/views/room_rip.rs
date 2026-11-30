@@ -107,6 +107,8 @@ struct State {
     plan: Option<(PathBuf, ImportPlan)>,
     working: bool,
     banner: Banner,
+    /// How the last reading of the wired ended.
+    wired_result: Banner,
     /// Rooms are being read again from a recording.
     rebuilding: bool,
     /// What the last rebuild did.
@@ -330,7 +332,10 @@ impl RoomRipView {
                         }
                     } else {
                         if ui.add_enabled(connected.is_some(), widgets::primary_button(t("Read the wired"))).clicked() {
-                            self.state.lock().reading = true;
+                            let mut state = self.state.lock();
+                            state.reading = true;
+                            state.wired_result = None;
+                            drop(state);
                             self.command(Command::ReadWired { double_click: self.double_click });
                         }
                         ui.checkbox(&mut self.double_click, t("Double click where Open does not work"))
@@ -358,6 +363,11 @@ impl RoomRipView {
             if let Some((done, total)) = wired.filter(|_| reading) {
                 ui.add_space(6.0);
                 ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(tf("Wired: {done} of {total} boxes", &[("done", &done.to_string()), ("total", &total.to_string())])));
+            }
+            let wired_result = self.state.lock().wired_result.clone();
+            if let Some((kind, heading, message)) = &wired_result {
+                ui.add_space(6.0);
+                widgets::result_banner(ui, palette, *kind, heading, message);
             }
             if let Some(error) = self.state.lock().error.clone() {
                 ui.add_space(6.0);
@@ -458,15 +468,50 @@ impl RoomRipView {
                 })
             };
             let event_state = state.clone();
+            let sink_shared = shared.clone();
             let sink = move |event: CaptureEvent| {
                 let mut s = event_state.lock();
                 match event {
                     CaptureEvent::Connected { host, client_type, profile } => s.connected = Some(tf("Connected: {host} ({client}, {profile})", &[("host", &host), ("client", &client_type), ("profile", &profile)])),
                     CaptureEvent::Room { .. } => s.refresh = true,
                     CaptureEvent::WiredProgress { done, total } => s.wired = Some((done, total)),
-                    CaptureEvent::WiredDone { .. } => {
+                    CaptureEvent::WiredDone { read, total, no_rights } => {
                         s.reading = false;
                         s.refresh = true;
+                        let (r, n) = (read.to_string(), total.to_string());
+                        let (kind, heading, message, status) = if no_rights {
+                            (
+                                ResultKind::Warning,
+                                t("The wired could not be read here"),
+                                t("The hotel does not let you read the wired in this room: only its owner, someone with rights, or everyone when the owner allows it can. The room itself is captured; its wired will be left out of the import.").to_string(),
+                                t("Reading the wired ended: no rights in this room."),
+                            )
+                        } else if total == 0 {
+                            (
+                                ResultKind::Info,
+                                t("No wired box to read"),
+                                t("This room has no wired box the capture knows of (or the hotel's Open packet is not known: see the log).").to_string(),
+                                t("Reading the wired ended: nothing to read."),
+                            )
+                        } else if read >= total {
+                            (
+                                ResultKind::Success,
+                                t("The wired is read"),
+                                tf("All {total} wired boxes of the room are read and saved with the capture.", &[("total", &n)]),
+                                t("Reading the wired ended: every box read."),
+                            )
+                        } else {
+                            (
+                                ResultKind::Warning,
+                                t("Part of the wired is read"),
+                                tf("{read} of {total} wired boxes are read; the others did not answer (see the log). Read the wired again to try them once more.", &[("read", &r), ("total", &n)]),
+                                t("Reading the wired ended: some boxes did not answer."),
+                            )
+                        };
+                        s.wired_result = banner(kind, heading, &message);
+                        sink_shared.set_status(status);
+                        // Shows the user, who may be in the hotel's window, that it ended: the taskbar button flashes.
+                        sink_shared.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
                     }
                     CaptureEvent::Recording(recording) => match recording {
                         Recording::Waiting => s.recording = Some((true, 0, 0)),

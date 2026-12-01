@@ -2048,7 +2048,7 @@ afterwards so the row shows the new version.
   |---|---|
   | FurnitureData.json, ProductData.json, FigureData.json, FigureMap.json, EffectMap.json, ExternalTexts.json, HabboAvatarActions.json | `config/<name>` |
   | UITexts.jsonc | `config/UITexts.jsonc` |
-  | Furniture, furniture icons, clothes, pets, effects, sounds | `furniture`, `icons`, `clothes`, `pets`, `effects`, `sounds` |
+  | Furniture, furniture icons, clothes, pets, effects, sounds | `furniture`, `icons`, `clothes`, `pets`, `effect`, `sounds` |
   | Images, badges | `c_images`, `c_images/album1584` |
 
   The editors (gamedata, catalogue images), the imports (custom furniture, default catalogue), the language switches,

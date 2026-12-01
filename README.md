@@ -787,8 +787,8 @@ returns to the dashboard and keeps the login (and the SQL Editor's database conn
 
 ### CMS
 
-**Addons → CMS** first asks **Would you like another CMS?**: **AtomCMS** (set up completely, below), **Octane
-CMS** (our own CMS, set up completely, see [Octane CMS](#octane-cms)), **My own CMS** (from a GitHub link or a ZIP file, see
+**Addons → CMS** first asks **Would you like another CMS?**: **Octane CMS** (our own CMS, set up completely and
+recommended, see [Octane CMS](#octane-cms)), **AtomCMS** (set up completely, below), **My own CMS** (from a GitHub link or a ZIP file, see
 [Your own CMS](#your-own-cms)) or **Remove the CMS** (see [Removing the CMS](#removing-the-cms)). They work the same
 way for the hotel: the CMS is the website and Octane moves to **/client**, and all need a finished server installation. One CMS is the
 website at a time; switching keeps the other one's files.

@@ -454,8 +454,8 @@ impl App {
                 t("Would you like another CMS?"),
                 t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and Octane CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
                 vec![
-                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely (recommended)."), Some(Page::AtomCms)).primary(),
-                    Choice::new("Octane CMS", t("Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service (no PHP, no Docker)."), Some(Page::OctaneCms)),
+                    Choice::new("Octane CMS", t("Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended)."), Some(Page::OctaneCms)).primary(),
+                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely."), Some(Page::AtomCms)),
                     Choice::new(t("My own CMS"), t("Another CMS or website: from a GitHub link or a ZIP file."), Some(Page::CustomCms)),
                     Choice::new(t("Remove the CMS"), t("Octane is the website again, with its own login; NGINX and Traefik as after the server installation."), Some(Page::RemoveCms)),
                     Choice::new(t("Cancel"), t("Stay on this page."), None),

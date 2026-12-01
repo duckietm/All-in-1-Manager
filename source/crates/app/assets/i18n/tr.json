@@ -4310,5 +4310,7 @@
   "github.com/{repository}: main is the stable version, dev the newest changes. The dashboard and Tools → Update Octane CMS follow this choice.": "github.com/{repository}: main kararlı sürüm, dev en yeni değişiklikler. Kontrol paneli ve Araçlar → Octane CMS'i güncelle bu seçimi izler.",
   "not the website": "web sitesi değil",
   "npm ci and build": "npm ci ve derleme",
-  "{cms} is the website now: Octane CMS takes its place (its files stay).": "{cms} şu anda web sitesi: yerini Octane CMS alır (dosyaları kalır)."
+  "{cms} is the website now: Octane CMS takes its place (its files stay).": "{cms} şu anda web sitesi: yerini Octane CMS alır (dosyaları kalır).",
+  "Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended).": "github.com/duckietm/Octane-CMS adresindeki kendi CMS'imiz (SvelteKit), sunucuda derlenir ve servis olarak çalışır, PHP yok, Docker yok (önerilen).",
+  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "github.com/ObjectRetros/atomcms adresindeki CMS, tamamen kurulur."
 }

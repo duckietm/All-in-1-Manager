@@ -134,18 +134,8 @@ else
   : > .env
   echo "> {{Directory}}/.env (new: the clone has no .env.example)"
 fi
-# A value as Node's --env-file reads it: single quotes keep it as it is.
-q() { case "$1" in *"'"*) printf '"%s"' "$1" ;; *) printf "'%s'" "$1" ;; esac; }
-env_get() { grep -sE "^$1=" .env | head -1 | cut -d= -f2- | sed -E "s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/"; }
-env_set() {
-  if grep -q "^$1=" .env; then
-    KEY="$1" VALUE="$2" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' .env > .env.new
-    cat .env.new > .env && rm -f .env.new
-  else
-    printf '%s=%s\n' "$1" "$2" >> .env
-  fi
-  case "$1" in *PASSWORD*|*SECRET*|APP_KEY) echo "  $1=***" ;; *) echo "  $1=$2" ;; esac
-}
+{{helpers}}
+{{merge}}
 {{sets}}
 ini={{EmulatorDirectory}}/config.ini
 secret=$(grep -sE '^rcon.secret=' "$ini" | cut -d= -f2- | tr -d '\r')
@@ -193,9 +183,190 @@ elif [ -n "$(value APP_KEY)" ]; then
 else
   env_set APP_KEY "base64:$(openssl rand -base64 32)"
 fi
+{{checks}}
 install -d -o www-data -g www-data -m 755 storage
 chmod 640 .env
 chown www-data:www-data .env"#;
+
+/// The .env helpers both scripts use.
+const ENV_HELPERS: &str = r#"# A value as Node's --env-file reads it: single quotes keep it as it is.
+q() { case "$1" in *"'"*) printf '"%s"' "$1" ;; *) printf "'%s'" "$1" ;; esac; }
+env_get() { grep -sE "^$1=" .env | head -1 | cut -d= -f2- | sed -E "s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/"; }
+env_set() {
+  if grep -q "^$1=" .env; then
+    KEY="$1" VALUE="$2" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' .env > .env.new
+    cat .env.new > .env && rm -f .env.new
+  else
+    printf '%s=%s\n' "$1" "$2" >> .env
+  fi
+  case "$1" in *PASSWORD*|*SECRET*|APP_KEY) echo "  $1=***" ;; *) echo "  $1=$2" ;; esac
+}
+# Only when empty or missing: what the owner filled in stays.
+env_default() { [ -n "$(env_get "$1")" ] || env_set "$1" "$2"; }
+in_example() { grep -qsE "^$1=" .env.example; }"#;
+
+/// Settings a newer Octane CMS brings in .env.example that this .env lacks: added with the example's value and the
+/// comment above it, so `node --env-file` and the owner see them.
+const MERGE_EXAMPLE: &str = r#"if [ -f .env.example ]; then
+  new=$(awk 'NR == FNR { if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) have[substr($0, 1, RLENGTH - 1)] = 1; next }
+    /^[ \t]*$/ { block = ""; next }
+    /^[ \t]*#/ { block = block $0 "\n"; next }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) { k = substr($0, 1, RLENGTH - 1); if (!(k in have)) { if (block != "" && shown) printf "\n"; printf "%s%s\n", block, $0; shown = 1 } block = ""; next }' .env .env.example)
+  if [ -n "$new" ]; then
+    printf '\n# Added from .env.example (%s)\n%s\n' "$(date +%Y-%m-%d)" "$new" >> .env
+    echo "> New settings from .env.example:"
+    printf '%s\n' "$new" | grep -E '^[A-Za-z_]' | cut -d= -f1 | sed 's/^/  + /'
+  else
+    echo "> .env has every setting of .env.example"
+  fi
+fi"#;
+
+/// The check after every change: the settings the site cannot run without, and the files and folders of this server.
+const CHECK_ENV: &str = r#"echo "> Checking .env"
+empty=
+for k in {{Required}}; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done
+[ -z "$empty" ] || fail "These settings in {{Directory}}/.env are empty:$empty. Fill them in, or run Addons → CMS → Octane CMS again."
+dupes=$(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env | sort | uniq -d | tr -d '=' | tr '\n' ' ')
+[ -z "$dupes" ] || echo "  WARNING: set more than once in .env (the first one counts): $dupes"
+warnings=0
+check_path() {
+  v=$(env_get "$1"); [ -n "$v" ] || return 0
+  case "$2" in
+    file) [ -f "$v" ] || { echo "  WARNING: $1=$v: there is no such file"; warnings=$((warnings + 1)); } ;;
+    folder) [ -d "$v" ] || { echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1)); } ;;
+    writable)
+      if [ ! -d "$v" ]; then echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1))
+      elif ! runuser -u www-data -- test -w "$v" 2>/dev/null; then echo "  WARNING: $1=$v: www-data (Octane CMS) cannot write there"; warnings=$((warnings + 1)); fi ;;
+  esac
+}
+{{paths}}
+if [ "$warnings" -eq 0 ]; then echo "  OK: the required settings are set and every path exists"; else echo "  $warnings path(s) to look at (above): the site runs, but those features may not work"; fi"#;
+
+/// What a setting of [`standard_env`] is: a plain value, or a path the check looks for on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvKind {
+    Value,
+    File,
+    Folder,
+    /// A folder Octane CMS writes to (as www-data).
+    Writable,
+}
+
+/// A setting this server decides. `with_example`: only once Octane CMS' .env.example has it (a feature of a newer
+/// version), so an older checkout's .env stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvValue {
+    pub key: &'static str,
+    pub value: String,
+    pub kind: EnvKind,
+    pub with_example: bool,
+}
+
+fn env_value(key: &'static str, value: String, kind: EnvKind, with_example: bool) -> EnvValue {
+    EnvValue { key, value, kind, with_example }
+}
+
+/// The settings that are the same on every server of this layout: where it listens behind NGINX and Traefik, and the
+/// gamedata files and folders (Settings → Server layout), including those of features a newer Octane CMS brings (the
+/// avatar generation). ORIGIN comes with the site, when it is known.
+pub fn standard_env(site: Option<&WebAccessSettings>) -> Vec<EnvValue> {
+    use EnvKind::*;
+    let mut list = Vec::new();
+    if let Some(site) = site {
+        list.push(env_value("ORIGIN", site.url(), Value, false));
+    }
+    list.extend([
+        env_value("HOST", "127.0.0.1".into(), Value, false),
+        env_value("PORT", PORT.to_string(), Value, false),
+        // One proxy in front (NGINX, which puts the visitor's address as Traefik and Cloudflare gave it).
+        env_value("ADDRESS_HEADER", "X-Forwarded-For".into(), Value, false),
+        env_value("XFF_DEPTH", "1".into(), Value, false),
+        env_value("BODY_SIZE_LIMIT", "6M".into(), Value, false),
+        // A stop waits this long for open requests: systemd's stop (TimeoutStopSec) is longer, so it never hangs.
+        env_value("SHUTDOWN_TIMEOUT", "5".into(), Value, false),
+        env_value("DRAWN_BADGES_DIR", octane::gamedata_path("badges"), Writable, false),
+        env_value("NITRO_EXTERNAL_TEXTS_FILE", octane::gamedata_path("external_texts"), File, false),
+        env_value("ROOM_ADS_DIR", format!("{}/custom", octane::gamedata()), Writable, false),
+        // The avatar generation (figure images on the site itself).
+        env_value("AVATAR_FIGUREDATA", octane::gamedata_path("figuredata"), File, true),
+        env_value("AVATAR_FIGUREMAP", octane::gamedata_path("figuremap"), File, true),
+        env_value("AVATAR_ACTIONS", octane::gamedata_path("avatar_actions"), File, true),
+        env_value("AVATAR_CLOTHES", octane::gamedata_path("clothes"), Folder, true),
+    ]);
+    list
+}
+
+/// What the site cannot start without.
+const REQUIRED: &str = "ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY";
+
+/// Shell lines that write the standard settings: `always` on install (this server decides them), else only where they
+/// are empty or missing (an update keeps what the owner changed).
+fn env_sets(values: &[EnvValue], always: bool) -> String {
+    values
+        .iter()
+        .map(|v| {
+            let set = format!("{} {} \"$(q {})\"", if always { "env_set" } else { "env_default" }, v.key, shell_quote(&v.value));
+            if v.with_example { format!("in_example {} && {set}", v.key) } else { set }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn env_checks(values: &[EnvValue]) -> String {
+    let paths = values
+        .iter()
+        .filter_map(|v| {
+            let kind = match v.kind {
+                EnvKind::Value => return None,
+                EnvKind::File => "file",
+                EnvKind::Folder => "folder",
+                EnvKind::Writable => "writable",
+            };
+            Some(format!("check_path {} {kind}", v.key))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fill(CHECK_ENV, &[("Required", REQUIRED), ("Directory", directory()), ("paths", &paths)])
+}
+
+const SYNC_ENV: &str = r#"{{Environment}}
+cd {{Directory}}
+[ -f .env ] || fail "{{Directory}}/.env is missing: run Addons → CMS → Octane CMS."
+# A copy first: it stays when the check below stops the update.
+bak=".env.bak-$(date +%Y%m%d-%H%M%S)"
+cp -p .env "$bak"
+{{helpers}}
+{{merge}}
+echo "> This server's settings where they are empty"
+{{sets}}
+{{checks}}
+if cmp -s .env "$bak"; then
+  rm -f "$bak"
+  echo "  .env unchanged"
+else
+  echo "  .env updated (the old one is kept as $bak)"
+fi
+chmod 640 .env
+chown www-data:www-data .env"#;
+
+/// After an update (a new push): the settings the new .env.example has and .env lacks are added, this server's
+/// standard settings filled in where they are empty (the owner's own values stay), and the result checked: the
+/// required settings set, the gamedata files and folders there. Stops before the build when a required one is empty.
+pub async fn sync_env(server: &dyn Server, site: Option<&WebAccessSettings>, log: Log<'_>) -> Result<()> {
+    let values = standard_env(site);
+    let body = fill(
+        SYNC_ENV,
+        &[
+            ("Environment", ENVIRONMENT),
+            ("Directory", directory()),
+            ("helpers", ENV_HELPERS),
+            ("merge", MERGE_EXAMPLE),
+            ("sets", &env_sets(&values, false)),
+            ("checks", &env_checks(&values)),
+        ],
+    );
+    script::run(server, &script::with_prelude(&body), log, "Updating Octane CMS' .env failed", None).await
+}
 
 /// .env from .env.example when it is missing, with what this server decides: the site's address (ORIGIN), where it
 /// listens (127.0.0.1:3003 behind NGINX and Traefik, the visitor's address from X-Forwarded-For), the hotel database,
@@ -204,27 +375,17 @@ chown www-data:www-data .env"#;
 /// .env, AtomCMS' cms login, or else a MariaDB account of its own (octanecms, only on the hotel database) made with
 /// root.
 pub async fn configure_env(server: &dyn Server, site: &WebAccessSettings, credentials: Option<&DatabaseCredentials>, log: Log<'_>) -> Result<()> {
-    let values: [(&str, String); 10] = [
-        ("ORIGIN", site.url()),
-        ("HOST", "127.0.0.1".into()),
-        ("PORT", PORT.to_string()),
-        // One proxy in front (NGINX, which puts the visitor's address as Traefik and Cloudflare gave it).
-        ("ADDRESS_HEADER", "X-Forwarded-For".into()),
-        ("XFF_DEPTH", "1".into()),
-        ("BODY_SIZE_LIMIT", "6M".into()),
-        // A stop waits this long for open requests: systemd's stop (TimeoutStopSec) is longer, so it never hangs.
-        ("SHUTDOWN_TIMEOUT", "5".into()),
-        ("DRAWN_BADGES_DIR", octane::gamedata_path("badges")),
-        ("NITRO_EXTERNAL_TEXTS_FILE", octane::gamedata_path("external_texts")),
-        ("ROOM_ADS_DIR", format!("{}/custom", octane::gamedata())),
-    ];
-    let sets = values.iter().map(|(k, v)| format!("env_set {k} \"$(q {})\"", shell_quote(v))).collect::<Vec<_>>().join("\n");
+    let values = standard_env(Some(site));
+    let sets = env_sets(&values, true);
     let body = fill(
         CONFIGURE_ENV,
         &[
             ("Environment", ENVIRONMENT),
             ("Directory", directory()),
+            ("helpers", ENV_HELPERS),
+            ("merge", MERGE_EXAMPLE),
             ("sets", &sets),
+            ("checks", &env_checks(&values)),
             ("EmulatorDirectory", &emulator::directory()),
             ("CmsUser", &shell_quote(credentials.map(|c| c.cms_user.as_str()).unwrap_or(""))),
             ("CmsPassword", &shell_quote(credentials.map(|c| c.cms_password.as_str()).unwrap_or(""))),
@@ -454,6 +615,22 @@ mod tests {
         assert!(settings.iter().any(|(k, v)| k == "nitro_path" && v == "/client"));
         assert!(settings.iter().any(|(k, v)| k == "hotel_name" && v == "Habbo"));
         assert!(!settings.iter().any(|(k, _)| k == "theme"));
+    }
+
+    #[test]
+    fn avatar_paths_follow_the_layout_and_wait_for_the_example() {
+        let values = standard_env(None);
+        let get = |key: &str| values.iter().find(|v| v.key == key).cloned().unwrap();
+        assert_eq!(get("AVATAR_FIGUREDATA").value, octane::gamedata_path("figuredata"));
+        assert_eq!(get("AVATAR_FIGUREMAP").value, octane::gamedata_path("figuremap"));
+        assert_eq!(get("AVATAR_ACTIONS").value, octane::gamedata_path("avatar_actions"));
+        assert_eq!(get("AVATAR_CLOTHES").value, octane::gamedata_path("clothes"));
+        assert!(get("AVATAR_CLOTHES").with_example);
+        assert!(!values.iter().any(|v| v.key == "ORIGIN"));
+        let sets = env_sets(&values, false);
+        assert!(sets.contains("in_example AVATAR_FIGUREDATA && env_default AVATAR_FIGUREDATA"));
+        assert!(sets.contains("env_default PORT \"$(q '3003')\""));
+        assert!(env_checks(&values).contains("check_path AVATAR_CLOTHES folder"));
     }
 
     #[test]

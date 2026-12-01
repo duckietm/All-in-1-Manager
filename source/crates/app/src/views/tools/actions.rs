@@ -1284,15 +1284,19 @@ async fn update_octane_cms(job: &Job) -> Result<()> {
             .as_ref()
             .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
             .unwrap_or_default(),
-        t(", then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
     );
     if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
         return Ok(());
     }
-    let run = job.start_run(&[n("git pull"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
+    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
     let log = run.logger();
     let commit = git_clone::update(server, directory, branch.as_deref(), &log).await?;
     run.done(&commit);
+    // A new push can bring settings (such as the avatar generation's paths): added and checked before the build,
+    // which reads them.
+    octane_cms::sync_env(server, state.server.site.as_ref().filter(|s| s.octane_cms), &log).await?;
+    run.done(t("checked"));
     octane_cms::build(server, &log).await?;
     run.done(t("built"));
     octane_cms::restart(server, &log).await?;

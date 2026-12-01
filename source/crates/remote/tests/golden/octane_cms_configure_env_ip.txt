@@ -122,6 +122,22 @@ env_set() {
   fi
   case "$1" in *PASSWORD*|*SECRET*|APP_KEY) echo "  $1=***" ;; *) echo "  $1=$2" ;; esac
 }
+# Only when empty or missing: what the owner filled in stays.
+env_default() { [ -n "$(env_get "$1")" ] || env_set "$1" "$2"; }
+in_example() { grep -qsE "^$1=" .env.example; }
+if [ -f .env.example ]; then
+  new=$(awk 'NR == FNR { if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) have[substr($0, 1, RLENGTH - 1)] = 1; next }
+    /^[ \t]*$/ { block = ""; next }
+    /^[ \t]*#/ { block = block $0 "\n"; next }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) { k = substr($0, 1, RLENGTH - 1); if (!(k in have)) { if (block != "" && shown) printf "\n"; printf "%s%s\n", block, $0; shown = 1 } block = ""; next }' .env .env.example)
+  if [ -n "$new" ]; then
+    printf '\n# Added from .env.example (%s)\n%s\n' "$(date +%Y-%m-%d)" "$new" >> .env
+    echo "> New settings from .env.example:"
+    printf '%s\n' "$new" | grep -E '^[A-Za-z_]' | cut -d= -f1 | sed 's/^/  + /'
+  else
+    echo "> .env has every setting of .env.example"
+  fi
+fi
 env_set ORIGIN "$(q 'http://192.0.2.10')"
 env_set HOST "$(q '127.0.0.1')"
 env_set PORT "$(q '3003')"
@@ -132,6 +148,10 @@ env_set SHUTDOWN_TIMEOUT "$(q '5')"
 env_set DRAWN_BADGES_DIR "$(q '/var/www/gamedata/c_images/album1584')"
 env_set NITRO_EXTERNAL_TEXTS_FILE "$(q '/var/www/gamedata/config/ExternalTexts.json')"
 env_set ROOM_ADS_DIR "$(q '/var/www/gamedata/custom')"
+in_example AVATAR_FIGUREDATA && env_set AVATAR_FIGUREDATA "$(q '/var/www/gamedata/config/FigureData.json')"
+in_example AVATAR_FIGUREMAP && env_set AVATAR_FIGUREMAP "$(q '/var/www/gamedata/config/FigureMap.json')"
+in_example AVATAR_ACTIONS && env_set AVATAR_ACTIONS "$(q '/var/www/gamedata/config/HabboAvatarActions.json')"
+in_example AVATAR_CLOTHES && env_set AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
 ini=/var/www/emulator/Emulator/config.ini
 secret=$(grep -sE '^rcon.secret=' "$ini" | cut -d= -f2- | tr -d '\r')
 if [ -n "$secret" ]; then env_set RCON_SECRET "$(q "$secret")"; else echo "  RCON_SECRET left empty (the emulator's rcon.secret is not set)"; fi
@@ -178,6 +198,31 @@ elif [ -n "$(value APP_KEY)" ]; then
 else
   env_set APP_KEY "base64:$(openssl rand -base64 32)"
 fi
+echo "> Checking .env"
+empty=
+for k in ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done
+[ -z "$empty" ] || fail "These settings in /var/www/octane-cms/.env are empty:$empty. Fill them in, or run Addons → CMS → Octane CMS again."
+dupes=$(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env | sort | uniq -d | tr -d '=' | tr '\n' ' ')
+[ -z "$dupes" ] || echo "  WARNING: set more than once in .env (the first one counts): $dupes"
+warnings=0
+check_path() {
+  v=$(env_get "$1"); [ -n "$v" ] || return 0
+  case "$2" in
+    file) [ -f "$v" ] || { echo "  WARNING: $1=$v: there is no such file"; warnings=$((warnings + 1)); } ;;
+    folder) [ -d "$v" ] || { echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1)); } ;;
+    writable)
+      if [ ! -d "$v" ]; then echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1))
+      elif ! runuser -u www-data -- test -w "$v" 2>/dev/null; then echo "  WARNING: $1=$v: www-data (Octane CMS) cannot write there"; warnings=$((warnings + 1)); fi ;;
+  esac
+}
+check_path DRAWN_BADGES_DIR writable
+check_path NITRO_EXTERNAL_TEXTS_FILE file
+check_path ROOM_ADS_DIR writable
+check_path AVATAR_FIGUREDATA file
+check_path AVATAR_FIGUREMAP file
+check_path AVATAR_ACTIONS file
+check_path AVATAR_CLOTHES folder
+if [ "$warnings" -eq 0 ]; then echo "  OK: the required settings are set and every path exists"; else echo "  $warnings path(s) to look at (above): the site runs, but those features may not work"; fi
 install -d -o www-data -g www-data -m 755 storage
 chmod 640 .env
 chown www-data:www-data .env

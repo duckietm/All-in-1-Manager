@@ -4312,5 +4312,8 @@
   "npm ci and build": "npm ci ja käännös",
   "{cms} is the website now: Octane CMS takes its place (its files stay).": "{cms} on nyt verkkosivusto: Octane CMS tulee sen tilalle (sen tiedostot jäävät).",
   "Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended).": "Oma CMS:mme osoitteesta github.com/duckietm/Octane-CMS (SvelteKit), käännetty ja ajettu palvelimella palveluna, ei PHP:tä, ei Dockeria (suositeltu).",
-  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "CMS osoitteesta github.com/ObjectRetros/atomcms, asennettu kokonaan."
+  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "CMS osoitteesta github.com/ObjectRetros/atomcms, asennettu kokonaan.",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", sitten .env.examplen uudet asetukset lisätään .env-tiedostoon ja tämän palvelimen polut täytetään (omat arvosi säilyvät) ja tarkistetaan, sitten npm ci ja käännös, ja octane-cms-palvelu käynnistetään uudelleen: sivusto on poissa muutaman sekunnin. Octane ja emulaattori eivät muutu.",
+  ".env: new settings and check": ".env: uudet asetukset ja tarkistus",
+  "checked": "tarkistettu"
 }

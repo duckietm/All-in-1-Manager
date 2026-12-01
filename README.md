@@ -886,7 +886,12 @@ Octane CMS** follow it. Then:
    `octanecms` (made with root, with rights on the hotel database only); `APP_KEY` (kept when set, else AtomCMS', else
    a new random one, so logins stay valid), `RCON_SECRET` from the emulator's `config.ini`, and the gamedata paths:
    `DRAWN_BADGES_DIR` (the badges folder), `NITRO_EXTERNAL_TEXTS_FILE` (`ExternalTexts.json`) and `ROOM_ADS_DIR`
-   (`<gamedata>/custom`).
+   (`<gamedata>/custom`). Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
+   them, such as the avatar generation's `AVATAR_FIGUREDATA` (`FigureData.json`), `AVATAR_FIGUREMAP`
+   (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`) and `AVATAR_CLOTHES` (the clothes folder), all
+   from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
+   value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
+   step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).
 5. **Build**: `npm ci` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
 6. **Octane on /client**, as for AtomCMS.
 7. **Service, NGINX and Traefik**: the systemd service `octane-cms` runs `node --env-file=.env build` as `www-data`
@@ -903,7 +908,11 @@ Then register on `/register` (or log in with an account the hotel already has), 
 More settings (mail, PayPal, Turnstile) go in `/var/www/octane-cms/.env`, followed by `systemctl restart octane-cms`;
 its log is `journalctl -u octane-cms`. Once installed it has a row on the dashboard with its branch, commit and
 version, and **N NEW COMMITS** with an **Update** button when its branch has something new; **Tools → Update Octane
-CMS** does `git pull`, `npm ci`, the build and a restart (the website is away for a few seconds). Choosing another CMS
+CMS** does `git pull`, then brings `.env` in line with the new push: settings the new `.env.example` has and `.env`
+lacks are added, this server's settings (the paths above, `AVATAR_*` included) are filled in where they are empty
+(values you changed stay), and `.env` is checked as in step 4; a required setting that is empty stops the update
+before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm ci`, the
+build and a restart (the website is away for a few seconds). Choosing another CMS
 later stops and disables `octane-cms`; its files stay.
 
 ### Your own CMS
@@ -2138,7 +2147,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
-| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
+| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
 | **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:1`); the repositories and accounts stay |

@@ -4312,5 +4312,8 @@
   "npm ci and build": "npm ci ve derleme",
   "{cms} is the website now: Octane CMS takes its place (its files stay).": "{cms} şu anda web sitesi: yerini Octane CMS alır (dosyaları kalır).",
   "Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended).": "github.com/duckietm/Octane-CMS adresindeki kendi CMS'imiz (SvelteKit), sunucuda derlenir ve servis olarak çalışır, PHP yok, Docker yok (önerilen).",
-  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "github.com/ObjectRetros/atomcms adresindeki CMS, tamamen kurulur."
+  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "github.com/ObjectRetros/atomcms adresindeki CMS, tamamen kurulur.",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", ardından .env.example'daki yeni ayarlar .env'e eklenir ve bu sunucunun yolları doldurulup (kendi değerlerin kalır) kontrol edilir, sonra npm ci ve derleme yapılır ve octane-cms servisi yeniden başlatılır: web sitesi birkaç saniye kapalı olur. Octane ve emülatör değişmez.",
+  ".env: new settings and check": ".env: yeni ayarlar ve kontrol",
+  "checked": "kontrol edildi"
 }

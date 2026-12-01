@@ -4312,5 +4312,8 @@
   "npm ci and build": "npm ci en build",
   "{cms} is the website now: Octane CMS takes its place (its files stay).": "{cms} is nu de website: Octane CMS neemt de plaats in (de bestanden blijven).",
   "Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended).": "Ons eigen CMS van github.com/duckietm/Octane-CMS (SvelteKit), gebouwd en als service op de server gedraaid, geen PHP, geen Docker (aanbevolen).",
-  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "Het CMS van github.com/ObjectRetros/atomcms, volledig ingesteld."
+  "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "Het CMS van github.com/ObjectRetros/atomcms, volledig ingesteld.",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", daarna nieuwe instellingen uit .env.example toegevoegd aan .env en de paden van deze server ingevuld (je eigen waarden blijven) en gecontroleerd, daarna npm ci en de build, en de octane-cms-service wordt herstart: de website is een paar seconden weg. Octane en de emulator veranderen niet.",
+  ".env: new settings and check": ".env: nieuwe instellingen en controle",
+  "checked": "gecontroleerd"
 }

@@ -4268,6 +4268,10 @@
   "your catalogue does not sell it": "kataloğun onu satmıyor",
   "Include every one: {reason}": "Hepsini dahil et: {reason}",
   "LTD in the other hotel": "diğer otelde LTD",
+<<<<<<< HEAD
+  "can be redeemed for currency": "para birimine çevrilebilir"
+=======
   "can be redeemed for currency": "para birimine çevrilebilir",
   "{server} uses the paths of {profile}, from now on.": "{server} artık {profile} yollarını kullanıyor."
+>>>>>>> origin/main
 }

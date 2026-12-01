@@ -63,6 +63,7 @@ pub struct GamedataLayout {
     pub icons: String,
     pub clothes: String,
     pub pets: String,
+    #[serde(deserialize_with = "effect_folder")]
     pub effects: String,
     pub sounds: String,
     pub images: String,
@@ -84,12 +85,19 @@ impl Default for GamedataLayout {
             icons: "icons".into(),
             clothes: "clothes".into(),
             pets: "pets".into(),
-            effects: "effects".into(),
+            effects: "effect".into(),
             sounds: "sounds".into(),
             images: "c_images".into(),
             badges: "c_images/album1584".into(),
         }
     }
+}
+
+/// Earlier versions had "effects" as the standard effects folder, but Octane (avatar.asset.effect.url) and the asset
+/// downloads use gamedata/effect: settings and profiles saved with that old standard get the real folder when read.
+fn effect_folder<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(if value.trim().trim_matches('/') == "effects" { "effect".into() } else { value })
 }
 
 /// One entry of the gamedata layout: its key, its name in Settings, whether it is a file, and its standard value.
@@ -478,6 +486,17 @@ mod tests {
         for entry in GAMEDATA_ENTRIES {
             assert!(!ServerLayout::default().gamedata_layout.get(entry.key).is_empty(), "{}", entry.key);
         }
+    }
+
+    #[test]
+    fn the_effects_folder_is_effect() {
+        assert_eq!(ServerLayout::default().gamedata_path("effects"), "/var/www/gamedata/effect");
+        // The old standard, saved by an earlier version, is read as the real folder; another choice stays.
+        let old: GamedataLayout = serde_json::from_str(r#"{"Effects": "effects"}"#).unwrap();
+        assert_eq!(old.effects, "effect");
+        assert!(old.is_standard());
+        let own: GamedataLayout = serde_json::from_str(r#"{"Effects": "/srv/fx"}"#).unwrap();
+        assert_eq!(own.effects, "/srv/fx");
     }
 
     #[test]

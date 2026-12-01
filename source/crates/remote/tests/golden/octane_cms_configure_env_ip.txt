@@ -152,6 +152,8 @@ in_example AVATAR_FIGUREDATA && env_set AVATAR_FIGUREDATA "$(q '/var/www/gamedat
 in_example AVATAR_FIGUREMAP && env_set AVATAR_FIGUREMAP "$(q '/var/www/gamedata/config/FigureMap.json')"
 in_example AVATAR_ACTIONS && env_set AVATAR_ACTIONS "$(q '/var/www/gamedata/config/HabboAvatarActions.json')"
 in_example AVATAR_CLOTHES && env_set AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
+in_example AVATAR_EFFECTMAP && env_set AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
+in_example AVATAR_EFFECTS && env_set AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
 ini=/var/www/emulator/Emulator/config.ini
 secret=$(grep -sE '^rcon.secret=' "$ini" | cut -d= -f2- | tr -d '\r')
 if [ -n "$secret" ]; then env_set RCON_SECRET "$(q "$secret")"; else echo "  RCON_SECRET left empty (the emulator's rcon.secret is not set)"; fi
@@ -222,6 +224,8 @@ check_path AVATAR_FIGUREDATA file
 check_path AVATAR_FIGUREMAP file
 check_path AVATAR_ACTIONS file
 check_path AVATAR_CLOTHES folder
+check_path AVATAR_EFFECTMAP file
+check_path AVATAR_EFFECTS folder
 if [ "$warnings" -eq 0 ]; then echo "  OK: the required settings are set and every path exists"; else echo "  $warnings path(s) to look at (above): the site runs, but those features may not work"; fi
 install -d -o www-data -g www-data -m 755 storage
 chmod 640 .env

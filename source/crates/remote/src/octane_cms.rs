@@ -292,6 +292,8 @@ pub fn standard_env(site: Option<&WebAccessSettings>) -> Vec<EnvValue> {
         env_value("AVATAR_FIGUREMAP", octane::gamedata_path("figuremap"), File, true),
         env_value("AVATAR_ACTIONS", octane::gamedata_path("avatar_actions"), File, true),
         env_value("AVATAR_CLOTHES", octane::gamedata_path("clothes"), Folder, true),
+        env_value("AVATAR_EFFECTMAP", octane::gamedata_path("effectmap"), File, true),
+        env_value("AVATAR_EFFECTS", octane::gamedata_path("effects"), Folder, true),
     ]);
     list
 }
@@ -625,6 +627,9 @@ mod tests {
         assert_eq!(get("AVATAR_FIGUREMAP").value, octane::gamedata_path("figuremap"));
         assert_eq!(get("AVATAR_ACTIONS").value, octane::gamedata_path("avatar_actions"));
         assert_eq!(get("AVATAR_CLOTHES").value, octane::gamedata_path("clothes"));
+        assert_eq!(get("AVATAR_EFFECTMAP").value, octane::gamedata_path("effectmap"));
+        assert_eq!(get("AVATAR_EFFECTS").value, octane::gamedata_path("effects"));
+        assert!(get("AVATAR_EFFECTS").with_example);
         assert!(get("AVATAR_CLOTHES").with_example);
         assert!(!values.iter().any(|v| v.key == "ORIGIN"));
         let sets = env_sets(&values, false);

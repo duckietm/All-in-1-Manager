@@ -146,6 +146,8 @@ in_example AVATAR_FIGUREDATA && env_default AVATAR_FIGUREDATA "$(q '/var/www/gam
 in_example AVATAR_FIGUREMAP && env_default AVATAR_FIGUREMAP "$(q '/var/www/gamedata/config/FigureMap.json')"
 in_example AVATAR_ACTIONS && env_default AVATAR_ACTIONS "$(q '/var/www/gamedata/config/HabboAvatarActions.json')"
 in_example AVATAR_CLOTHES && env_default AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
+in_example AVATAR_EFFECTMAP && env_default AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
+in_example AVATAR_EFFECTS && env_default AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
 echo "> Checking .env"
 empty=
 for k in ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done
@@ -170,6 +172,8 @@ check_path AVATAR_FIGUREDATA file
 check_path AVATAR_FIGUREMAP file
 check_path AVATAR_ACTIONS file
 check_path AVATAR_CLOTHES folder
+check_path AVATAR_EFFECTMAP file
+check_path AVATAR_EFFECTS folder
 if [ "$warnings" -eq 0 ]; then echo "  OK: the required settings are set and every path exists"; else echo "  $warnings path(s) to look at (above): the site runs, but those features may not work"; fi
 if cmp -s .env "$bak"; then
   rm -f "$bak"

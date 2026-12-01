@@ -888,7 +888,8 @@ Octane CMS** follow it. Then:
    `DRAWN_BADGES_DIR` (the badges folder), `NITRO_EXTERNAL_TEXTS_FILE` (`ExternalTexts.json`) and `ROOM_ADS_DIR`
    (`<gamedata>/custom`). Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
    them, such as the avatar generation's `AVATAR_FIGUREDATA` (`FigureData.json`), `AVATAR_FIGUREMAP`
-   (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`) and `AVATAR_CLOTHES` (the clothes folder), all
+   (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`), `AVATAR_CLOTHES` (the clothes folder), `AVATAR_EFFECTMAP`
+   (`EffectMap.json`) and `AVATAR_EFFECTS` (the effects folder, `/var/www/gamedata/effect`), all
    from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
    value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
    step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).

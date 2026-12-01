@@ -1,0 +1,186 @@
+=== stream
+set -e
+export DEBIAN_FRONTEND=noninteractive
+. /etc/os-release
+codename="${VERSION_CODENAME:-$(lsb_release -cs 2>/dev/null)}"
+fail() { echo "ERROR: $*"; exit 1; }
+# docker compose in a folder, with the owner's own compose.override.yaml when there is one (it survives reruns).
+compose_in() {
+  if [ -f "$1/compose.override.yaml" ]; then docker compose -f "$1/compose.yaml" -f "$1/compose.override.yaml" "${@:2}"
+  else docker compose -f "$1/compose.yaml" "${@:2}"; fi
+}
+
+# apt refuses repository files dated in the future ("Release file ... is not valid yet"), so a server
+# clock that runs behind breaks every apt-get update. Compare it with the Date header of a trusted
+# HTTPS server and correct it once, before the first update.
+clock_checked=
+fix_clock() {
+  [ -n "$clock_checked" ] && return 0
+  clock_checked=1
+  remote=""
+  for url in https://deb.debian.org/ https://archive.ubuntu.com/; do
+    if command -v curl >/dev/null 2>&1; then
+      remote=$(curl -fsSI --max-time 10 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    elif command -v wget >/dev/null 2>&1; then
+      remote=$(wget -qS --spider -T 10 "$url" 2>&1 | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    fi
+    [ -n "$remote" ] && break
+  done
+  [ -n "$remote" ] || { echo "  (could not check the server clock: no curl/wget or no internet)"; return 0; }
+  real=$(date -d "$remote" +%s 2>/dev/null) || return 0
+  skew=$((real - $(date +%s)))
+  if [ "${skew#-}" -gt 120 ]; then
+    echo "  The server clock is off by $skew seconds: setting it to $remote"
+    date -u -s "@$real" >/dev/null || fail "The server clock is off by $skew seconds and could not be corrected. Set the right time, then try again."
+    hwclock --systohc >/dev/null 2>&1 || true
+    if command -v timedatectl >/dev/null 2>&1 && [ -d /run/systemd/system ] && timedatectl set-ntp true >/dev/null 2>&1; then
+      echo "  Automatic time sync (NTP) is on"
+    else
+      echo "  Automatic time sync could not be switched on: install systemd-timesyncd or chrony to keep the time right"
+    fi
+  fi
+}
+apt_update() { fix_clock; apt-get update; }
+
+# Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
+# without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
+# /proc/locks (by inode), not guessed from process names. DPkg::Lock::Timeout covers one starting just after the check.
+apt_locked() {
+  for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
+    [ -e "$lock" ] || continue
+    awk -v inode="$(stat -c %i "$lock")" '{ split($6, id, ":"); if (id[3] == inode) found = 1 } END { exit !found }' /proc/locks 2>/dev/null && return 0
+  done
+  return 1
+}
+wait_for_apt() {
+  apt_locked || return 0
+  echo "  Another apt is busy (often Ubuntu's automatic updates after a boot): waiting until it is done ..."
+  waited=0
+  while apt_locked; do
+    [ "$waited" -ge 1800 ] && fail "apt is still busy after 30 minutes (another process holds its lock). Wait until it is done, or reboot the server, then try again."
+    sleep 5
+    waited=$((waited + 5))
+    [ $((waited % 60)) -eq 0 ] && echo "  still waiting ($((waited / 60)) min)"
+  done
+  echo "  apt is free again"
+}
+apt-get() { wait_for_apt; command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
+dpkg() {
+  case "$1" in -i|--install|--configure|-r|--remove|-P|--purge|--unpack) wait_for_apt ;; esac
+  command dpkg "$@"
+}
+
+# download URL FILE, with timeouts and retries and a last attempt over IPv4. Tools that download by
+# themselves (composer-setup.php, mvnw) have no timeout and hang forever on a broken IPv6 route.
+download() {
+  curl -fsSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1" && return 0
+  echo "  Trying again over IPv4 ..."
+  curl -fsSL -4 --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1"
+}
+
+# Opens ports when ufw is active, unless the harden step manages the firewall.
+ufw_allow() {
+  if [ -f /etc/ufw/all-in-1-hardened ]; then
+    echo "  The firewall is managed by the Harden step: no port opened (run that step again to change it)"
+    return 0
+  fi
+  command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active' || return 0
+  echo "> ufw is active: allowing $*"
+  for port in "$@"; do ufw allow "$port"; done
+}
+
+# Sets $ranges to Cloudflare's published IP ranges, one per line. $1 is added to the error message.
+load_cloudflare_ranges() {
+  fix_clock
+  echo "> Downloading Cloudflare's IP ranges (www.cloudflare.com/ips-v4, ips-v6)"
+  ranges=$( (curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6) \
+    | grep -E '^[0-9a-f.:]+/[0-9]+$' ) || true
+  [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
+  echo "  $(echo "$ranges" | grep -c .) ranges"
+}
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
+cd /var/www/octane-cms
+[ -f .env ] || fail "/var/www/octane-cms/.env is missing: run Addons → CMS → Octane CMS."
+# A copy first: it stays when the check below stops the update.
+bak=".env.bak-$(date +%Y%m%d-%H%M%S)"
+cp -p .env "$bak"
+# A value as Node's --env-file reads it: single quotes keep it as it is.
+q() { case "$1" in *"'"*) printf '"%s"' "$1" ;; *) printf "'%s'" "$1" ;; esac; }
+env_get() { grep -sE "^$1=" .env | head -1 | cut -d= -f2- | sed -E "s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/"; }
+env_set() {
+  if grep -q "^$1=" .env; then
+    KEY="$1" VALUE="$2" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' .env > .env.new
+    cat .env.new > .env && rm -f .env.new
+  else
+    printf '%s=%s\n' "$1" "$2" >> .env
+  fi
+  case "$1" in *PASSWORD*|*SECRET*|APP_KEY) echo "  $1=***" ;; *) echo "  $1=$2" ;; esac
+}
+# Only when empty or missing: what the owner filled in stays.
+env_default() { [ -n "$(env_get "$1")" ] || env_set "$1" "$2"; }
+in_example() { grep -qsE "^$1=" .env.example; }
+if [ -f .env.example ]; then
+  new=$(awk 'NR == FNR { if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) have[substr($0, 1, RLENGTH - 1)] = 1; next }
+    /^[ \t]*$/ { block = ""; next }
+    /^[ \t]*#/ { block = block $0 "\n"; next }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) { k = substr($0, 1, RLENGTH - 1); if (!(k in have)) { if (block != "" && shown) printf "\n"; printf "%s%s\n", block, $0; shown = 1 } block = ""; next }' .env .env.example)
+  if [ -n "$new" ]; then
+    printf '\n# Added from .env.example (%s)\n%s\n' "$(date +%Y-%m-%d)" "$new" >> .env
+    echo "> New settings from .env.example:"
+    printf '%s\n' "$new" | grep -E '^[A-Za-z_]' | cut -d= -f1 | sed 's/^/  + /'
+  else
+    echo "> .env has every setting of .env.example"
+  fi
+fi
+echo "> This server's settings where they are empty"
+env_default ORIGIN "$(q 'https://www.example.com')"
+env_default HOST "$(q '127.0.0.1')"
+env_default PORT "$(q '3003')"
+env_default ADDRESS_HEADER "$(q 'X-Forwarded-For')"
+env_default XFF_DEPTH "$(q '1')"
+env_default BODY_SIZE_LIMIT "$(q '6M')"
+env_default SHUTDOWN_TIMEOUT "$(q '5')"
+env_default DRAWN_BADGES_DIR "$(q '/var/www/gamedata/c_images/album1584')"
+env_default NITRO_EXTERNAL_TEXTS_FILE "$(q '/var/www/gamedata/config/ExternalTexts.json')"
+env_default ROOM_ADS_DIR "$(q '/var/www/gamedata/custom')"
+in_example AVATAR_FIGUREDATA && env_default AVATAR_FIGUREDATA "$(q '/var/www/gamedata/config/FigureData.json')"
+in_example AVATAR_FIGUREMAP && env_default AVATAR_FIGUREMAP "$(q '/var/www/gamedata/config/FigureMap.json')"
+in_example AVATAR_ACTIONS && env_default AVATAR_ACTIONS "$(q '/var/www/gamedata/config/HabboAvatarActions.json')"
+in_example AVATAR_CLOTHES && env_default AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
+in_example AVATAR_EFFECTMAP && env_default AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
+in_example AVATAR_EFFECTS && env_default AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
+echo "> Checking .env"
+empty=
+for k in ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done
+[ -z "$empty" ] || fail "These settings in /var/www/octane-cms/.env are empty:$empty. Fill them in, or run Addons → CMS → Octane CMS again."
+dupes=$(grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env | sort | uniq -d | tr -d '=' | tr '\n' ' ')
+[ -z "$dupes" ] || echo "  WARNING: set more than once in .env (the first one counts): $dupes"
+warnings=0
+check_path() {
+  v=$(env_get "$1"); [ -n "$v" ] || return 0
+  case "$2" in
+    file) [ -f "$v" ] || { echo "  WARNING: $1=$v: there is no such file"; warnings=$((warnings + 1)); } ;;
+    folder) [ -d "$v" ] || { echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1)); } ;;
+    writable)
+      if [ ! -d "$v" ]; then echo "  WARNING: $1=$v: there is no such folder"; warnings=$((warnings + 1))
+      elif ! runuser -u www-data -- test -w "$v" 2>/dev/null; then echo "  WARNING: $1=$v: www-data (Octane CMS) cannot write there"; warnings=$((warnings + 1)); fi ;;
+  esac
+}
+check_path DRAWN_BADGES_DIR writable
+check_path NITRO_EXTERNAL_TEXTS_FILE file
+check_path ROOM_ADS_DIR writable
+check_path AVATAR_FIGUREDATA file
+check_path AVATAR_FIGUREMAP file
+check_path AVATAR_ACTIONS file
+check_path AVATAR_CLOTHES folder
+check_path AVATAR_EFFECTMAP file
+check_path AVATAR_EFFECTS folder
+if [ "$warnings" -eq 0 ]; then echo "  OK: the required settings are set and every path exists"; else echo "  $warnings path(s) to look at (above): the site runs, but those features may not work"; fi
+if cmp -s .env "$bak"; then
+  rm -f "$bak"
+  echo "  .env unchanged"
+else
+  echo "  .env updated (the old one is kept as $bak)"
+fi
+chmod 640 .env
+chown www-data:www-data .env

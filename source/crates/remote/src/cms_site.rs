@@ -8,7 +8,7 @@ pub fn file(name: &str) -> String {
 
 // ---------------------------------------------------------------------------------------------------------------
 //
-// A CMS' own NGINX site (AtomCMS, EpicNext or your own CMS) on 127.0.0.1, on the first free port from 85 to 95. Traefik
+// A CMS' own NGINX site (AtomCMS, Octane CMS or your own CMS) on 127.0.0.1, on the first free port from 85 to 95. Traefik
 // sends it the hotel's address except /client, /gamedata and /custom (the hotel site on port 85) and Polaris' paths.
 
 use crate::hotel_site;
@@ -28,7 +28,7 @@ const STATIC_LOCATIONS: &str = r#"    location / {
         deny all;
     }"#;
 
-// A CMS with a server of its own (EpicNext's Next.js): its build's static files and its public assets come straight
+// A CMS with a server of its own (Octane CMS' SvelteKit Node server): its build's static files come straight
 // from disk (no trip through Node, cached by browsers), everything else goes to it over kept-alive connections,
 // websockets and Server-Sent Events included.
 const PROXY_DIRECTIVES: &str = r#"        proxy_pass http://{{upstream}};
@@ -52,7 +52,8 @@ const PROXY_DIRECTIVES: &str = r#"        proxy_pass http://{{upstream}};
         # "X-Accel-Buffering: no" and are passed on as they come.
         proxy_read_timeout 3600s;"#;
 
-// Next.js' build output: file names carry a content hash, so browsers keep them for a year.
+// SvelteKit's build output (adapter-node, build/client): _app/immutable carries a content hash in its file names, so
+// browsers keep it for a year; the bundled images a week. Anything not on disk goes to the CMS (uploads, /storage).
 const PROXY_LOCATIONS: &str = r#"    client_max_body_size 20m;
 
     gzip            on;
@@ -65,23 +66,15 @@ const PROXY_LOCATIONS: &str = r#"    client_max_body_size 20m;
     open_file_cache_valid    30s;
     open_file_cache_errors   on;
 
-    location ^~ /_next/static/ {
-        alias {{root}}/.next/static/;
+    location ^~ /_app/immutable/ {
+        alias {{root}}/build/client/_app/immutable/;
         access_log off;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
         add_header X-Content-Type-Options "nosniff" always;
     }
 
-    # Its public assets, with the cache times of its next.config.ts; anything not on disk goes to the CMS.
-    location ^~ /assets/ {
-        root {{root}}/public;
-        access_log off;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        try_files $uri @cms;
-    }
-    location ~ ^/(swf|nitro-assets)/ {
-        root {{root}}/public;
+    location ~ ^/(assets|images|themes|octane)/ {
+        root {{root}}/build/client;
         access_log off;
         add_header Cache-Control "public, max-age=604800, stale-while-revalidate=2592000" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -206,11 +199,14 @@ for other in /etc/nginx/sites-enabled/cms-*; do
   rm -f "$other"
   echo "  $(basename "$other") is no longer the website (disabled; its files and sites-available/$(basename "$other") stay)"
 done
-# EpicNext runs a server of its own: off with its site.
-if [ {{name}} != {{EpicNextSite}} ] && [ -d /run/systemd/system ] && systemctl is-enabled --quiet {{EpicNextService}} 2>/dev/null; then
-  systemctl disable --now {{EpicNextService}} >/dev/null 2>&1 || true
-  echo "  {{EpicNextService}} stopped and off at boot (its files stay)"
-fi
+# Octane CMS (and EpicNext CMS of an earlier version) run a server of their own: off with their site.
+for service in {{OctaneCmsService}} epicnext-cms; do
+  [ {{name}} = {{OctaneCmsSite}} ] && [ $service = {{OctaneCmsService}} ] && continue
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet $service 2>/dev/null; then
+    systemctl disable --now $service >/dev/null 2>&1 || true
+    echo "  $service stopped and off at boot (its files stay)"
+  fi
+done
 if [ -d /run/systemd/system ]; then systemctl reload nginx || systemctl restart nginx; else nginx -s reload 2>/dev/null || service nginx restart; fi
 sleep 1
 code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)
@@ -232,8 +228,8 @@ pub fn write_script(site: &WebAccessSettings, name: &str, root: &str, php: bool,
             ("LogDirectory", hotel_site::log_directory()),
             ("what", &what),
             ("name", name),
-            ("EpicNextSite", crate::epicnext::SITE_NAME),
-            ("EpicNextService", crate::epicnext::SERVICE),
+            ("OctaneCmsSite", crate::octane_cms::SITE_NAME),
+            ("OctaneCmsService", crate::octane_cms::SERVICE),
         ],
     );
     fill(

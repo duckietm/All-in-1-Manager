@@ -372,7 +372,7 @@ impl InstallStep for CustomCmsStep {
         if let Some(missing) = missing(&state.server, php) {
             fail!("{missing}");
         }
-        let mut site = WebAccessSettings { atom_cms: false, custom_cms: Some(name.clone()), epic_next: false, ..state.site().cloned().unwrap_or_default() };
+        let mut site = WebAccessSettings { atom_cms: false, custom_cms: Some(name.clone()), octane_cms: false, ..state.site().cloned().unwrap_or_default() };
         let kind = if php { format!("PHP {}", state.server.php_version.as_deref().unwrap_or("")) } else { "static website".to_string() };
         log(&format!("  {}: {kind}, Octane built", site.url()));
         ui.done(&site.url());

@@ -1,5 +1,5 @@
 [ -d /etc/nginx/sites-available ] || fail "NGINX is not installed with sites-available. Run the NGINX step first."
-f=/etc/nginx/sites-available/cms-epicnext
+f=/etc/nginx/sites-available/cms-octanecms
 port_container() {
   command -v docker >/dev/null 2>&1 || return 0
   docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Name}} {{range $p, $c := .HostConfig.PortBindings}}{{range $c}}{{.HostPort}} {{end}}{{end}}' 2>/dev/null | grep -E " $1( |$)" | head -1 | awk '{print $1}' | tr -d /
@@ -62,19 +62,19 @@ if [ -f /etc/nginx/sites-available/hotel ] && ! grep -q 'include /etc/nginx/hote
   sed -i -E 's#^([[:space:]]*)set_real_ip_from[[:space:]]+127\.0\.0\.1;#\1include /etc/nginx/hotel-real-ip.conf;#' /etc/nginx/sites-available/hotel
   echo "  /etc/nginx/sites-available/hotel now takes its proxies from $realip"
 fi
-echo "> $f: listen 127.0.0.1:$port, passed to http://127.0.0.1:3000"
+echo "> $f: listen 127.0.0.1:$port, passed to http://127.0.0.1:3003"
 cat > "$f" <<'SITE'
-# epicnext: the hotel's website (written by All-in-1 Manager, Addons → CMS). Passed to http://127.0.0.1:3000.
+# octanecms: the hotel's website (written by All-in-1 Manager, Addons → CMS). Passed to http://127.0.0.1:3003.
 # Traefik (/opt/traefik) passes https://www.hotel.example.com here, except /client, /gamedata and /custom (the hotel site on
 # 127.0.0.1:85) and Polaris' /ws and /api paths.
 
-upstream cms_epicnext_app {
-    server 127.0.0.1:3000;
+upstream cms_octanecms_app {
+    server 127.0.0.1:3003;
     keepalive 16;
 }
 
 # Keep-alive to the CMS, except for a websocket upgrade.
-map $http_upgrade $cms_epicnext_connection {
+map $http_upgrade $cms_octanecms_connection {
     default upgrade;
     ""      "";
 }
@@ -110,23 +110,15 @@ server {
     open_file_cache_valid    30s;
     open_file_cache_errors   on;
 
-    location ^~ /_next/static/ {
-        alias /var/www/epicnext/.next/static/;
+    location ^~ /_app/immutable/ {
+        alias /var/www/octane-cms/build/client/_app/immutable/;
         access_log off;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
         add_header X-Content-Type-Options "nosniff" always;
     }
 
-    # Its public assets, with the cache times of its next.config.ts; anything not on disk goes to the CMS.
-    location ^~ /assets/ {
-        root /var/www/epicnext/public;
-        access_log off;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        try_files $uri @cms;
-    }
-    location ~ ^/(swf|nitro-assets)/ {
-        root /var/www/epicnext/public;
+    location ~ ^/(assets|images|themes|octane)/ {
+        root /var/www/octane-cms/build/client;
         access_log off;
         add_header Cache-Control "public, max-age=604800, stale-while-revalidate=2592000" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -134,7 +126,7 @@ server {
     }
 
     location / {
-        proxy_pass http://cms_epicnext_app;
+        proxy_pass http://cms_octanecms_app;
         proxy_http_version 1.1;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
@@ -150,14 +142,14 @@ server {
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-Host  $host;
         proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        $cms_epicnext_connection;
+        proxy_set_header Connection        $cms_octanecms_connection;
         # Buffered, so a slow visitor does not hold a Node connection; live streams send
         # "X-Accel-Buffering: no" and are passed on as they come.
         proxy_read_timeout 3600s;
     }
 
     location @cms {
-        proxy_pass http://cms_epicnext_app;
+        proxy_pass http://cms_octanecms_app;
         proxy_http_version 1.1;
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
@@ -173,7 +165,7 @@ server {
         proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
         proxy_set_header X-Forwarded-Host  $host;
         proxy_set_header Upgrade           $http_upgrade;
-        proxy_set_header Connection        $cms_epicnext_connection;
+        proxy_set_header Connection        $cms_octanecms_connection;
         # Buffered, so a slow visitor does not hold a Node connection; live streams send
         # "X-Accel-Buffering: no" and are passed on as they come.
         proxy_read_timeout 3600s;
@@ -181,13 +173,13 @@ server {
 }
 SITE
 sed -i "s#@PORT@#$port#" "$f"
-enabled=/etc/nginx/sites-enabled/cms-epicnext
+enabled=/etc/nginx/sites-enabled/cms-octanecms
 ln -sfn "$f" "$enabled"
 nginx -t 2>&1 | sed 's/^/  /'
 if ! nginx -t >/dev/null 2>&1; then
   # Never leave NGINX with a configuration it refuses: its next restart, or a reboot, would fail.
   rm -f "$enabled"
-  echo "  cms-epicnext is disabled again, so NGINX keeps a configuration it accepts"
+  echo "  cms-octanecms is disabled again, so NGINX keeps a configuration it accepts"
   fail "nginx -t refuses the configuration (see above). NGINX was not reloaded: the hotel keeps running as it was."
 fi
 # One CMS is the website at a time: the others go off once this one is accepted.
@@ -197,11 +189,14 @@ for other in /etc/nginx/sites-enabled/cms-*; do
   rm -f "$other"
   echo "  $(basename "$other") is no longer the website (disabled; its files and sites-available/$(basename "$other") stay)"
 done
-# EpicNext runs a server of its own: off with its site.
-if [ epicnext != epicnext ] && [ -d /run/systemd/system ] && systemctl is-enabled --quiet epicnext-cms 2>/dev/null; then
-  systemctl disable --now epicnext-cms >/dev/null 2>&1 || true
-  echo "  epicnext-cms stopped and off at boot (its files stay)"
-fi
+# Octane CMS (and EpicNext CMS of an earlier version) run a server of their own: off with their site.
+for service in octane-cms epicnext-cms; do
+  [ octanecms = octanecms ] && [ $service = octane-cms ] && continue
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet $service 2>/dev/null; then
+    systemctl disable --now $service >/dev/null 2>&1 || true
+    echo "  $service stopped and off at boot (its files stay)"
+  fi
+done
 if [ -d /run/systemd/system ]; then systemctl reload nginx || systemctl restart nginx; else nginx -s reload 2>/dev/null || service nginx restart; fi
 sleep 1
 code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)

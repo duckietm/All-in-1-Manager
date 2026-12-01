@@ -12,7 +12,7 @@ use aio_core::{backup, DatabaseCredentials, ServerLayout};
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
-    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, plus_import,
+    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
     server_status, server_tools, web_access, Server, ServerError,
 };
 
@@ -141,6 +141,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::UpdateOctane => update_octane(job).await,
         Tool::SyncOctaneConfig => sync_octane_config(job).await,
         Tool::UpdateAtomCms => update_atom_cms(job).await,
+        Tool::UpdateOctaneCms => update_octane_cms(job).await,
         Tool::UpdateTraefik => update_traefik(job).await,
         Tool::UpdateGitea => update_gitea(job).await,
         Tool::UpdateCrowdSec => update_crowdsec(job).await,
@@ -1263,6 +1264,55 @@ async fn update_atom_cms(job: &Job) -> Result<()> {
         None => tf("{commit} is live.", &[("commit", &commit)]),
     };
     run.result(ResultKind::Success, t("AtomCMS is updated"), &message);
+    job.check_quietly().await;
+    Ok(())
+}
+
+async fn update_octane_cms(job: &Job) -> Result<()> {
+    let server = job.server();
+    let directory = octane_cms::directory();
+    let state = octane_cms::inspect(server).await?;
+    if state.origin.is_none() || !state.service_installed {
+        fail!("Octane CMS is not installed on this server ({directory}): install it with Addons → CMS → Octane CMS.");
+    }
+    // The branch from the Settings page (main or dev), the same choice as the CMS step.
+    let branch = server_status::chosen_branch(directory);
+    let message = format!(
+        "{}{}{}",
+        tf("git pull in {directory}", &[("directory", directory)]),
+        branch
+            .as_ref()
+            .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
+            .unwrap_or_default(),
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+    );
+    if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
+        return Ok(());
+    }
+    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
+    let log = run.logger();
+    let commit = git_clone::update(server, directory, branch.as_deref(), &log).await?;
+    run.done(&commit);
+    // A new push can bring settings (such as the avatar generation's paths): added and checked before the build,
+    // which reads them.
+    octane_cms::sync_env(server, state.server.site.as_ref().filter(|s| s.octane_cms), &log).await?;
+    run.done(t("checked"));
+    octane_cms::build(server, &log).await?;
+    run.done(t("built"));
+    octane_cms::restart(server, &log).await?;
+    run.done(octane_cms::SERVICE);
+    match &state.server.site {
+        Some(site) if site.octane_cms => {
+            octane_cms::test(server, site, &log).await?;
+            run.done("OK");
+        }
+        _ => run.done(t("not the website")),
+    }
+    let message = match &state.server.site {
+        Some(site) if site.octane_cms => tf("{commit} is live on {url}.", &[("commit", &commit), ("url", &site.url())]),
+        _ => tf("{commit} is live.", &[("commit", &commit)]),
+    };
+    run.result(ResultKind::Success, t("Octane CMS is updated"), &message);
     job.check_quietly().await;
     Ok(())
 }

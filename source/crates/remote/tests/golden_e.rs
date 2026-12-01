@@ -1,4 +1,4 @@
-//! Group E parity: AtomCMS, your own CMS, EpicNext and Gitea (tools/parity/Scenarios_E.cs).
+//! Group E parity: AtomCMS, your own CMS, Octane CMS and Gitea (tools/parity/Scenarios_E.cs).
 
 mod common;
 
@@ -8,7 +8,7 @@ use aio_remote::custom_cms::{self, CustomCmsState};
 use aio_remote::gitea::{self, GiteaSettings, GiteaState};
 use aio_remote::recorder::Recorder;
 use aio_remote::web_access::WebAccessSettings;
-use aio_remote::{epicnext, CommandResult};
+use aio_remote::{octane_cms, CommandResult};
 use common::{answer, check, compare, log};
 
 fn yes(value: bool) -> &'static str {
@@ -226,67 +226,48 @@ async fn custom_cms_scripts() {
 }
 
 #[tokio::test]
-async fn epicnext_scripts() {
+async fn octane_cms_scripts() {
     check(
-        "epicnext_inspect",
+        "octane_cms_inspect",
         answer(&[
-            ("php8.5", "conf_ADDRESS=hotel.example.com\nconf_SCHEME=https\nconf_CMS=epicnext\nconf_CMS_PORT=88\n"),
-            ("HOTEL_NAME", "name=Epic\norigin=https://example.com/repo.git\nbranch=main\nfolder=NextCMS/epicnext-cms\nbuilt=yes\nservice=yes\nrunning=yes\natom=\n"),
+            ("php8.5", "conf_ADDRESS=hotel.example.com\nconf_SCHEME=https\nconf_CMS=octanecms\nconf_CMS_PORT=88\n"),
+            ("epicnext-cms.service", "name=Octane\norigin=https://github.com/duckietm/Octane-CMS.git\nbranch=dev\nbuilt=yes\nservice=yes\nrunning=yes\nepicnext=yes\n"),
         ]),
         |s| async move {
-            let st = epicnext::inspect(&*s).await?;
+            let st = octane_cms::inspect(&*s).await?;
             s.note(&format!(
-                "site={} epicnext={} name={} origin={} built={} service={} running={} atom={} branch={} folder={} installed={}",
+                "site={} octanecms={} name={} origin={} branch={} built={} service={} running={} old_epicnext={} installed={}",
                 opt(st.site().map(|s| s.url()).as_deref()),
-                yes(st.site().is_some_and(|s| s.epic_next)),
+                yes(st.site().is_some_and(|s| s.octane_cms)),
                 opt(st.hotel_name.as_deref()),
                 opt(st.origin.as_deref()),
+                opt(st.branch.as_deref()),
                 yes(st.built),
                 yes(st.service_installed),
                 yes(st.service_running),
-                yes(st.atom_tables),
-                opt(st.source_branch.as_deref()),
-                opt(st.source_folder.as_deref()),
+                yes(st.old_epicnext),
                 yes(st.installed())
             ));
             Ok(())
         },
     )
     .await;
-    check("epicnext_get_from_folder", answer(&[("COMMIT=", "COMMIT=main abc1234 2026-01-01 First\n")]), |s| async move {
-        let commit = epicnext::get_from_folder(&*s, "https://github.com/owner/it's.git", "main", "NextCMS/epicnext-cms", &log).await?;
-        s.note(&format!("commit={commit}"));
-        Ok(())
+    check("octane_cms_remove_old_epicnext", None, |s| async move { octane_cms::remove_old_epicnext(&*s, &log).await }).await;
+    check("octane_cms_prepare_tools", None, |s| async move { octane_cms::prepare_tools(&*s, &log).await }).await;
+    check("octane_cms_configure_env_credentials", None, |s| async move {
+        octane_cms::configure_env(&*s, &https(), Some(&credentials()), &log).await
     })
     .await;
-    check("epicnext_get_from_folder_default_branch", None, |s| async move {
-        let commit = epicnext::get_from_folder(&*s, epicnext::REPOSITORY, "", "", &log).await?;
-        s.note(&format!("commit={commit}"));
-        Ok(())
-    })
-    .await;
-    check("epicnext_prepare_tools", None, |s| async move { epicnext::prepare_tools(&*s, &log).await }).await;
-    check("epicnext_configure_env_credentials", None, |s| async move {
-        epicnext::configure_env(&*s, &https(), "My \"Hotel\" $1 it's", Some(&credentials()), &log).await
-    })
-    .await;
-    check("epicnext_configure_env_ip", None, |s| async move { epicnext::configure_env(&*s, &ip(), "Hotel", None, &log).await }).await;
-    check("epicnext_build", None, |s| async move { epicnext::build(&*s, &log).await }).await;
-    check("epicnext_start_service", None, |s| async move { epicnext::start_service(&*s, &log).await }).await;
-    check("epicnext_remove_service_keep", None, |s| async move { epicnext::remove_service(&*s, false, &log).await }).await;
-    check("epicnext_remove_service_delete", None, |s| async move { epicnext::remove_service(&*s, true, &log).await }).await;
-    check("epicnext_test_https", None, |s| async move { epicnext::test(&*s, &https(), &log).await }).await;
-    check("epicnext_test_ip", None, |s| async move { epicnext::test(&*s, &ip(), &log).await }).await;
-
-    let mut results: Vec<(String, Option<String>)> = Vec::new();
-    for f in ["", "NextCMS/epicnext-cms", "/NextCMS", "a/../b", "a/", "a b"] {
-        results.push((format!("folder {f}"), epicnext::folder_problem(f)));
-    }
-    let long = "b".repeat(101);
-    for b in ["", "main", "feature/x", "-x", "a..b", "x/", "/x", "a b", long.as_str()] {
-        results.push((format!("branch {b}"), epicnext::branch_problem(b)));
-    }
-    compare("epicnext_problems", &problems(results));
+    check("octane_cms_configure_env_ip", None, |s| async move { octane_cms::configure_env(&*s, &ip(), None, &log).await }).await;
+    check("octane_cms_sync_env", None, |s| async move { octane_cms::sync_env(&*s, Some(&https()), &log).await }).await;
+    check("octane_cms_sync_env_no_site", None, |s| async move { octane_cms::sync_env(&*s, None, &log).await }).await;
+    check("octane_cms_build", None, |s| async move { octane_cms::build(&*s, &log).await }).await;
+    check("octane_cms_start_service", None, |s| async move { octane_cms::start_service(&*s, "My \"Hotel\" $1 it's", &log).await }).await;
+    check("octane_cms_restart", None, |s| async move { octane_cms::restart(&*s, &log).await }).await;
+    check("octane_cms_remove_service_keep", None, |s| async move { octane_cms::remove_service(&*s, false, &log).await }).await;
+    check("octane_cms_remove_service_delete", None, |s| async move { octane_cms::remove_service(&*s, true, &log).await }).await;
+    check("octane_cms_test_https", None, |s| async move { octane_cms::test(&*s, &https(), &log).await }).await;
+    check("octane_cms_test_ip", None, |s| async move { octane_cms::test(&*s, &ip(), &log).await }).await;
 }
 
 fn gitea_https() -> GiteaSettings {

@@ -272,7 +272,7 @@ impl InstallStep for WebAccessStep {
             settings.atom_cms = configured.atom_cms;
             settings.custom_cms = configured.custom_cms.clone();
             settings.cms_port = configured.cms_port;
-            settings.epic_next = configured.epic_next;
+            settings.octane_cms = configured.octane_cms;
         }
         log(&format!("  {}, Cloudflare: {}", settings.url(), if settings.cloudflare { "yes" } else { "no" }));
         match &state.docker_version {

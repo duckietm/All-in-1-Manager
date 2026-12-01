@@ -75,8 +75,7 @@ struct LayoutFields {
     atom_installed: usize,
     backups: String,
     database: String,
-    epicnext: String,
-    epicnext_source: String,
+    octane_cms: String,
     gitea: String,
     traefik: String,
     traefik_logs: String,
@@ -253,8 +252,7 @@ impl SettingsView {
             },
             backups: layout.backups.clone(),
             database: layout.database.clone(),
-            epicnext: layout.epicnext.clone(),
-            epicnext_source: layout.epicnext_source.clone(),
+            octane_cms: layout.octane_cms.clone(),
             gitea: layout.gitea.clone(),
             traefik: layout.traefik.clone(),
             traefik_logs: layout.traefik_logs.clone(),
@@ -661,8 +659,7 @@ impl SettingsView {
             row(ui, t("NGINX hotel logs"), &mut layout.nginx_logs, "/var/log/nginx/hotel");
             row(ui, "Traefik", &mut layout.traefik, "/opt/traefik");
             row(ui, t("Traefik logs"), &mut layout.traefik_logs, "/var/log/traefik");
-            row(ui, "EpicNext CMS", &mut layout.epicnext, "/var/www/epicnext");
-            row(ui, t("EpicNext source"), &mut layout.epicnext_source, "/var/www/epicnext-src");
+            row(ui, "Octane CMS", &mut layout.octane_cms, "/var/www/octane-cms");
             row(ui, "Gitea", &mut layout.gitea, "/opt/gitea");
             row(ui, "CrowdSec", &mut layout.crowdsec, "/opt/crowdsec");
         });
@@ -811,8 +808,7 @@ impl SettingsView {
             },
             backups: fields.backups.clone(),
             database: fields.database.clone(),
-            epicnext: fields.epicnext.clone(),
-            epicnext_source: fields.epicnext_source.clone(),
+            octane_cms: fields.octane_cms.clone(),
             gitea: fields.gitea.clone(),
             traefik: fields.traefik.clone(),
             traefik_logs: fields.traefik_logs.clone(),

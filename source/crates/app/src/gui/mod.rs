@@ -40,7 +40,7 @@ pub enum Page {
     Addons,
     AtomCms,
     CustomCms,
-    EpicNext,
+    OctaneCms,
     RemoveCms,
     Gitea,
     RemoveGitea,
@@ -156,7 +156,7 @@ pub(crate) struct Wizards {
     pub(crate) install: Wizard,
     pub(crate) atom: Wizard,
     pub(crate) custom_cms: Wizard,
-    pub(crate) epicnext: Wizard,
+    pub(crate) octane_cms: Wizard,
     pub(crate) remove_cms: Wizard,
     pub(crate) gitea: Wizard,
     pub(crate) remove_gitea: Wizard,
@@ -178,7 +178,7 @@ impl Wizards {
             Page::Install => &mut self.install,
             Page::AtomCms => &mut self.atom,
             Page::CustomCms => &mut self.custom_cms,
-            Page::EpicNext => &mut self.epicnext,
+            Page::OctaneCms => &mut self.octane_cms,
             Page::RemoveCms => &mut self.remove_cms,
             Page::Gitea => &mut self.gitea,
             Page::RemoveGitea => &mut self.remove_gitea,
@@ -201,7 +201,7 @@ impl Wizards {
             &self.install,
             &self.atom,
             &self.custom_cms,
-            &self.epicnext,
+            &self.octane_cms,
             &self.remove_cms,
             &self.gitea,
             &self.remove_gitea,
@@ -436,7 +436,7 @@ impl App {
     /// Addons → CMS, Gitea, Fail2Ban and CrowdSec ask first what to do, unless one of their wizards runs.
     fn ask_addon(&mut self, addon: Page) {
         let choices: &[(Page, bool)] = match addon {
-            Page::AtomCms => &[(Page::AtomCms, true), (Page::EpicNext, true), (Page::CustomCms, true), (Page::RemoveCms, true)],
+            Page::AtomCms => &[(Page::AtomCms, true), (Page::OctaneCms, true), (Page::CustomCms, true), (Page::RemoveCms, true)],
             Page::Gitea => &[(Page::Gitea, true), (Page::RemoveGitea, true)],
             Page::Fail2Ban => &[(Page::Fail2Ban, true), (Page::RemoveFail2Ban, true)],
             _ => &[(Page::CrowdSec, true), (Page::RemoveCrowdSec, true)],
@@ -452,10 +452,10 @@ impl App {
             Page::AtomCms => (
                 "CMS",
                 t("Would you like another CMS?"),
-                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and EpicNext CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
+                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and Octane CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
                 vec![
-                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely (recommended)."), Some(Page::AtomCms)).primary(),
-                    Choice::new("EpicNext CMS", t("The Next.js CMS of gitea.epicnabbo.nl/Remco/EpicNext-Cms, built and run on the server (no PHP, no Docker)."), Some(Page::EpicNext)),
+                    Choice::new("Octane CMS", t("Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended)."), Some(Page::OctaneCms)).primary(),
+                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely."), Some(Page::AtomCms)),
                     Choice::new(t("My own CMS"), t("Another CMS or website: from a GitHub link or a ZIP file."), Some(Page::CustomCms)),
                     Choice::new(t("Remove the CMS"), t("Octane is the website again, with its own login; NGINX and Traefik as after the server installation."), Some(Page::RemoveCms)),
                     Choice::new(t("Cancel"), t("Stay on this page."), None),
@@ -517,7 +517,7 @@ impl App {
             ),
             Page::AtomCms => ("AtomCMS".into(), t("Addon: AtomCMS as the hotel's website, Octane on /client.").into()),
             Page::CustomCms => (t("Your own CMS").into(), t("Addon: your own CMS as the hotel's website, Octane on /client.").into()),
-            Page::EpicNext => ("EpicNext CMS".into(), t("Addon: EpicNext CMS (Next.js) as the hotel's website, Octane on /client.").into()),
+            Page::OctaneCms => ("Octane CMS".into(), t("Addon: Octane CMS as the hotel's website, Octane on /client.").into()),
             Page::Gitea => ("Gitea".into(), t("Addon: your own Git server in Docker, on a domain of its own behind Traefik.").into()),
             Page::RemoveGitea => (t("Remove Gitea").into(), t("Addon: Gitea's container and route away; its data only when you choose.").into()),
             Page::Fail2Ban => ("Fail2Ban".into(), t("Addon: bans addresses that guess SSH passwords; your whitelist is never banned.").into()),
@@ -734,7 +734,7 @@ impl App {
                         Page::Addons
                             | Page::AtomCms
                             | Page::CustomCms
-                            | Page::EpicNext
+                            | Page::OctaneCms
                             | Page::RemoveCms
                             | Page::Gitea
                             | Page::RemoveGitea
@@ -893,7 +893,7 @@ impl App {
             Page::Install => &self.wizards.install,
             Page::AtomCms => &self.wizards.atom,
             Page::CustomCms => &self.wizards.custom_cms,
-            Page::EpicNext => &self.wizards.epicnext,
+            Page::OctaneCms => &self.wizards.octane_cms,
             Page::RemoveCms => &self.wizards.remove_cms,
             Page::Gitea => &self.wizards.gitea,
             Page::RemoveGitea => &self.wizards.remove_gitea,

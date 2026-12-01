@@ -75,7 +75,7 @@ impl Screenshot {
                 "install" => Page::Install,
                 "cms" | "atomcms" => Page::AtomCms,
                 "customcms" => Page::CustomCms,
-                "epicnext" => Page::EpicNext,
+                "octanecms" => Page::OctaneCms,
                 "gitea" => Page::Gitea,
                 "fail2ban" => Page::Fail2Ban,
                 "crowdsec" => Page::CrowdSec,

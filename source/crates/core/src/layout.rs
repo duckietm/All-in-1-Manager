@@ -29,9 +29,8 @@ pub struct ServerLayout {
     pub atom_cms_installed: AtomCmsPresence,
     pub backups: String,
     pub database: String,
-    /// The EpicNext CMS (its build) and the folder its source is cloned to.
-    pub epicnext: String,
-    pub epicnext_source: String,
+    /// Octane CMS: its git clone, built and run there.
+    pub octane_cms: String,
     /// Gitea's docker compose folder.
     pub gitea: String,
     /// Traefik's folder (compose, `dynamic/` routes, certificates) and its access log folder.
@@ -64,6 +63,7 @@ pub struct GamedataLayout {
     pub icons: String,
     pub clothes: String,
     pub pets: String,
+    #[serde(deserialize_with = "effect_folder")]
     pub effects: String,
     pub sounds: String,
     pub images: String,
@@ -85,12 +85,19 @@ impl Default for GamedataLayout {
             icons: "icons".into(),
             clothes: "clothes".into(),
             pets: "pets".into(),
-            effects: "effects".into(),
+            effects: "effect".into(),
             sounds: "sounds".into(),
             images: "c_images".into(),
             badges: "c_images/album1584".into(),
         }
     }
+}
+
+/// Earlier versions had "effects" as the standard effects folder, but Octane (avatar.asset.effect.url) and the asset
+/// downloads use gamedata/effect: settings and profiles saved with that old standard get the real folder when read.
+fn effect_folder<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    Ok(if value.trim().trim_matches('/') == "effects" { "effect".into() } else { value })
 }
 
 /// One entry of the gamedata layout: its key, its name in Settings, whether it is a file, and its standard value.
@@ -238,8 +245,7 @@ impl Default for ServerLayout {
             atom_cms_installed: AtomCmsPresence::Detect,
             backups: "/var/backups/all-in-1".into(),
             database: "habbo".into(),
-            epicnext: "/var/www/epicnext".into(),
-            epicnext_source: "/var/www/epicnext-src".into(),
+            octane_cms: "/var/www/octane-cms".into(),
             gitea: "/opt/gitea".into(),
             traefik: "/opt/traefik".into(),
             traefik_logs: "/var/log/traefik".into(),
@@ -354,8 +360,7 @@ impl ServerLayout {
             ("Gamedata", &self.gamedata),
             ("AtomCMS", &self.atom_cms),
             ("Database backups", &self.backups),
-            ("EpicNext CMS", &self.epicnext),
-            ("EpicNext source", &self.epicnext_source),
+            ("Octane CMS", &self.octane_cms),
             ("Gitea", &self.gitea),
             ("Traefik", &self.traefik),
             ("Traefik logs", &self.traefik_logs),
@@ -414,8 +419,7 @@ impl ServerLayout {
         self.atom_cms = clean(&self.atom_cms);
         self.backups = clean(&self.backups);
         for path in [
-            &mut self.epicnext,
-            &mut self.epicnext_source,
+            &mut self.octane_cms,
             &mut self.gitea,
             &mut self.traefik,
             &mut self.traefik_logs,
@@ -482,6 +486,17 @@ mod tests {
         for entry in GAMEDATA_ENTRIES {
             assert!(!ServerLayout::default().gamedata_layout.get(entry.key).is_empty(), "{}", entry.key);
         }
+    }
+
+    #[test]
+    fn the_effects_folder_is_effect() {
+        assert_eq!(ServerLayout::default().gamedata_path("effects"), "/var/www/gamedata/effect");
+        // The old standard, saved by an earlier version, is read as the real folder; another choice stays.
+        let old: GamedataLayout = serde_json::from_str(r#"{"Effects": "effects"}"#).unwrap();
+        assert_eq!(old.effects, "effect");
+        assert!(old.is_standard());
+        let own: GamedataLayout = serde_json::from_str(r#"{"Effects": "/srv/fx"}"#).unwrap();
+        assert_eq!(own.effects, "/srv/fx");
     }
 
     #[test]

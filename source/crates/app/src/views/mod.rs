@@ -32,7 +32,6 @@ pub mod dev_tools;
 pub mod doctor;
 pub mod emulator_monitor;
 pub mod emulator;
-pub mod epicnext;
 pub mod fail2ban;
 pub mod finished;
 pub mod gitea;
@@ -43,6 +42,7 @@ pub mod login;
 pub mod mariadb;
 pub mod nginx;
 pub mod octane;
+pub mod octane_cms;
 pub mod php;
 pub mod remove_cms;
 pub mod remove_crowdsec;
@@ -87,7 +87,7 @@ pub(crate) fn wizards(shared: &Shared) -> crate::gui::Wizards {
         ),
         atom: atom_cms::wizard(shared),
         custom_cms: custom_cms::wizard(shared),
-        epicnext: epicnext::wizard(shared),
+        octane_cms: octane_cms::wizard(shared),
         remove_cms: remove_cms::wizard(shared),
         gitea: gitea::wizard(shared),
         remove_gitea: remove_gitea::wizard(shared),

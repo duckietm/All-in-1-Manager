@@ -42,7 +42,7 @@ pub(super) fn text_box(ui: &mut egui::Ui, value: &mut String, placeholder: &str,
     ui.add(egui::TextEdit::singleline(value).hint_text(placeholder).desired_width(width).char_limit(max))
 }
 
-/// The hotel's name checked as AtomCMS and EpicNext want it (trimmed in place).
+/// The hotel's name checked as AtomCMS and Octane CMS want it (trimmed in place).
 pub(super) fn hotel_name_problem(name: &mut String) -> Option<String> {
     *name = name.trim().to_string();
     if name.is_empty() {
@@ -259,7 +259,7 @@ impl InstallStep for AtomCmsStep {
         if let Some(missing) = missing(&state) {
             fail!("{missing}");
         }
-        let mut site = WebAccessSettings { atom_cms: true, custom_cms: None, epic_next: false, ..state.site.clone().unwrap_or_default() };
+        let mut site = WebAccessSettings { atom_cms: true, custom_cms: None, octane_cms: false, ..state.site.clone().unwrap_or_default() };
         log(&format!(
             "  {}: PHP {}, Node.js {}, Octane built",
             site.url(),

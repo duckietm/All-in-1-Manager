@@ -23,10 +23,11 @@ pub enum Click {
 }
 
 /// What a full server installation puts on the server.
-pub const COMPONENTS: [(&str, &str, &str, Icon, &str); 3] = [
+pub const COMPONENTS: [(&str, &str, &str, Icon, &str); 4] = [
     ("Polaris Emulator", n("Java 25 game server with a MariaDB database"),"duckietm/Polaris-Emulator", Icon::Server, "#4F5FE6"),
     ("Octane", "React browser client (navigator, catalog, chat ...)", "duckietm/Octane", Icon::Cube, "#8B5CF6"),
     ("Octane Renderer", "Draws rooms, avatars and furniture for Octane", "duckietm/Octane-Renderer", Icon::Star, "#0E9F9E"),
+    ("Octane CMS", n("The hotel's website (addon), Octane on /client"), "duckietm/Octane-CMS", Icon::Puzzle, "#DB2777"),
 ];
 
 #[derive(Default)]
@@ -155,14 +156,14 @@ impl Dashboard {
         click
     }
 
-    // The rows of the card: the full installation, plus AtomCMS once it is installed. Octane and its renderer depend
+    // The rows of the card: the full installation, plus AtomCMS and Octane CMS once they are installed. Octane and its renderer depend
     // on each other: one row, updated together (the renderer first). Traefik, Gitea and CrowdSec follow from their images.
     fn components_card(&self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared, tools: &ToolsView) {
         let session = shared.session();
         let versions = self.versions.lock().list.clone();
         let updates = session.as_ref().and_then(|_| tools.last_updates());
         let images = session.as_ref().and_then(|_| tools.last_images()).unwrap_or_default();
-        let rows: [(String, String, String, Icon, &str, String, Option<String>, Component); 3] = [
+        let rows: [(String, String, String, Icon, &str, String, Option<String>, Component); 4] = [
             (
                 COMPONENTS[0].0.into(),
                 t(COMPONENTS[0].1).into(),
@@ -192,6 +193,16 @@ impl Dashboard {
                 aio_remote::atom_cms::directory(),
                 None,
                 Component::AtomCms,
+            ),
+            (
+                COMPONENTS[3].0.into(),
+                t(COMPONENTS[3].1).into(),
+                COMPONENTS[3].2.into(),
+                COMPONENTS[3].3,
+                COMPONENTS[3].4,
+                aio_remote::octane_cms::directory().into(),
+                None,
+                Component::OctaneCms,
             ),
         ];
         widgets::card(ui, palette, egui::Margin::same(12), |ui| {
@@ -228,6 +239,10 @@ impl Dashboard {
                 if component == Component::AtomCms
                     && (presence == AtomCmsPresence::NotInstalled || (presence == AtomCmsPresence::Detect && version.is_none()))
                 {
+                    continue;
+                }
+                // Octane CMS is an addon too: listed once its clone is on the server.
+                if component == Component::OctaneCms && version.is_none() {
                     continue;
                 }
                 let mut update = updates.as_ref().and_then(|u| u.iter().find(|u| u.directory == directory)).cloned();

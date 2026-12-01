@@ -6,7 +6,7 @@ use aio_remote::crowdsec::{self, CrowdSecResult};
 use aio_remote::fail2ban::{self, Fail2BanSettings};
 use aio_remote::gitea::{self, GiteaResult, GiteaSettings};
 use aio_remote::web_access::WebAccessSettings;
-use aio_remote::{atom_cms, custom_cms, emulator, epicnext, octane};
+use aio_remote::{atom_cms, custom_cms, emulator, octane, octane_cms};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::gui::icons::{self, Icon};
@@ -396,8 +396,8 @@ pub fn custom_cms(
     })
 }
 
-/// The CMS addon with EpicNext: the first admin, the client URL and where its settings are. (BuildEpicNext)
-pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps) -> Box<dyn FinishPage> {
+/// The CMS addon with Octane CMS: the first admin, the housekeeping and where its settings are.
+pub fn octane_cms(site: Option<WebAccessSettings>, steps: Steps) -> Box<dyn FinishPage> {
     Page::boxed(move |ui, palette| {
         let ok = clean(&steps);
         let url = site.as_ref().map(|s| s.url()).unwrap_or_else(|| t("your hotel").into());
@@ -405,24 +405,13 @@ pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps
         let message = if !ok {
             t("Run the step again when the server is ready (see the step for what went wrong).").to_string()
         } else {
-            let mut text = tf("Octane is on {client}. Make yourself admin and set the client URL below.", &[("client", &client)]);
-            if atom_tables {
-                text.push(' ');
-                text.push_str(t("The hotel database has AtomCMS' website_* tables: tables with the same name keep AtomCMS' layout, so some EpicNext pages may fail."));
-            }
-            text
+            tf("Octane is on {client}; the CMS' Play button opens it with the player's SSO ticket. Make yourself admin below.", &[("client", &client)])
         };
         widgets::result_banner(
             ui,
             palette,
-            if !ok {
-                ResultKind::Error
-            } else if atom_tables {
-                ResultKind::Warning
-            } else {
-                ResultKind::Success
-            },
-            &if ok { tf("EpicNext is the website of {url}", &[("url", &url)]) } else { t("EpicNext was not installed").into() },
+            if ok { ResultKind::Success } else { ResultKind::Error },
+            &if ok { tf("Octane CMS is the website of {url}", &[("url", &url)]) } else { t("Octane CMS was not installed").into() },
             &message,
         );
         step_list(ui, palette, &steps);
@@ -437,28 +426,22 @@ pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps
             );
             code(ui, palette, "UPDATE users SET rank = 7 WHERE username = 'yourname';");
         });
-        section(ui, t("2. Client URL"), |ui| {
-            widgets::text(
-                ui,
-                t("EpicNext's /client page opens Octane with the player's SSO ticket. The step set nitro_client_url (Admin → CMS Settings) to Octane on this site:"),
-                13.0,
-            );
-            code(ui, palette, "/client/index.html");
-            colored(ui, t("Change it only for a client somewhere else."), 12.0, palette.subtle);
+        section(ui, t("2. Housekeeping"), |ui| {
+            widgets::text(ui, &tf("Log in again and open {url}/housekeeping (rank 7 or higher). Its Website settings hold the hotel name, the client path (/client) and the gamedata paths the step filled in.", &[("url", &url)]), 13.0);
         });
         section(ui, t("3. Later"), |ui| {
-            widgets::text(ui, t("Updating: run this addon again (git pull, pnpm install, migrate and build; the site is down during the build)."), 13.0);
+            widgets::text(ui, t("Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm ci, build and restart."), 13.0);
             widgets::text(
                 ui,
                 &tf(
-                    "More settings (mail, Valkey, Turnstile, OAuth ...) are in {directory}/.env; afterwards: systemctl restart {service}.",
-                    &[("directory", epicnext::directory()), ("service", epicnext::SERVICE)],
+                    "More settings (mail, PayPal, Turnstile ...) are in {directory}/.env; afterwards: systemctl restart {service}.",
+                    &[("directory", octane_cms::directory()), ("service", octane_cms::SERVICE)],
                 ),
                 13.0,
             );
             colored(
                 ui,
-                &tf("Its log: journalctl -u {service}. Back to AtomCMS: choose AtomCMS in Addons → CMS.", &[("service", epicnext::SERVICE)]),
+                &tf("Its log: journalctl -u {service}. Back to AtomCMS: choose AtomCMS in Addons → CMS.", &[("service", octane_cms::SERVICE)]),
                 12.0,
                 palette.subtle,
             );

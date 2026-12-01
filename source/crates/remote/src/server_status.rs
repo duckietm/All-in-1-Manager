@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 use crate::script::fill;
 use crate::server::{shell_quote, Result, Server};
-use crate::{atom_cms, crowdsec, emulator, gitea, octane};
+use crate::{atom_cms, crowdsec, emulator, gitea, octane, octane_cms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskUsage {
@@ -261,6 +261,8 @@ fn repositories() -> Vec<(&'static str, String, Option<&'static str>)> {
         ("Emulator (Polaris)", emulator::repository(), Some("duckietm/Polaris-Emulator")),
         ("Octane", octane::octane(), Some("duckietm/Octane")),
         ("Octane-Renderer", octane::renderer(), Some("duckietm/Octane-Renderer")),
+        // An addon: without its clone the scripts print nothing for it, and the dashboard leaves its row out.
+        (octane_cms::NAME, octane_cms::directory().to_string(), Some(octane_cms::GITHUB)),
     ];
     // Last, so the indexes of the others stay the same without it. Left out when Settings say it is not installed.
     if ServerLayout::current().atom_cms_installed != AtomCmsPresence::NotInstalled {
@@ -290,6 +292,7 @@ jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory
 [ -n "$jar" ] && echo "jar $(basename "$jar" -jar-with-dependencies.jar)"
 [ -f {{Octane}}/package.json ] && echo "octane $(grep -m1 '"version"' {{Octane}}/package.json | cut -d'"' -f4)"
 [ -f {{Renderer}}/package.json ] && echo "renderer $(grep -m1 '"version"' {{Renderer}}/package.json | cut -d'"' -f4)"
+[ -f {{OctaneCms}}/package.json ] && echo "octanecms $(grep -m1 '"version"' {{OctaneCms}}/package.json | cut -d'"' -f4)"
 true"#;
 
 /// The command [`versions`] runs.
@@ -302,7 +305,7 @@ pub fn versions_script() -> String {
     blocks.join("\n")
         + &fill(
             VERSION_BUILDS,
-            &[("Directory", &emulator::directory()), ("Octane", &octane::octane()), ("Renderer", &octane::renderer())],
+            &[("Directory", &emulator::directory()), ("Octane", &octane::octane()), ("Renderer", &octane::renderer()), ("OctaneCms", octane_cms::directory())],
         )
 }
 
@@ -315,7 +318,7 @@ pub async fn versions(server: &dyn Server) -> Result<Vec<RepositoryVersion>> {
 pub fn parse_versions(output: &str) -> Vec<RepositoryVersion> {
     let lines = key_values(output);
     let value = |key: &str| lines.get(key).cloned();
-    let builds = [value("jar"), value("octane").map(|o| format!("v{o}")), value("renderer").map(|r| format!("v{r}")), None];
+    let builds = [value("jar"), value("octane").map(|o| format!("v{o}")), value("renderer").map(|r| format!("v{r}")), value("octanecms").map(|c| format!("v{c}")), None];
     let mut versions = Vec::new();
     for (i, (name, directory, _)) in repositories().into_iter().enumerate() {
         let Some(info) = value(&format!("repo{i}")) else { continue };
@@ -618,11 +621,16 @@ emulator yes\n";
     fn parses_versions() {
         let output = "repo0 main|a1b2c3d|2026-10-30 21:15|Fix wired|with a pipe\n\
 repo1 dev|e4f5a6b|2026-10-29 10:00|Octane update\n\
-repo3 \n\
+repo3 dev|c0ffee1|2026-11-30 12:00|Housekeeping\n\
+repo4 \n\
 jar Polaris-4.2.0\n\
-octane 1.6.3\n";
+octane 1.6.3\n\
+octanecms 0.9.1\n";
         let versions = parse_versions(output);
-        assert_eq!(versions.len(), 2);
+        assert_eq!(versions.len(), 3);
+        assert_eq!(versions[2].name, "Octane CMS");
+        assert_eq!(versions[2].directory, "/var/www/octane-cms");
+        assert_eq!(versions[2].build.as_deref(), Some("v0.9.1"));
         assert_eq!(versions[0].name, "Emulator (Polaris)");
         assert_eq!(versions[0].branch.as_deref(), Some("main"));
         assert_eq!(versions[0].commit.as_deref(), Some("a1b2c3d"));
@@ -631,6 +639,14 @@ octane 1.6.3\n";
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
         assert_eq!(versions[1].name, "Octane");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
+    }
+
+    #[test]
+    fn octane_cms_follows_its_branch_choice() {
+        let mut settings = InstallerSettings::default();
+        assert_eq!(chosen_branch_with(&settings, "/var/www/octane-cms").as_deref(), Some("main"));
+        settings.set_branch(octane_cms::GITHUB, "dev");
+        assert_eq!(chosen_branch_with(&settings, "/var/www/octane-cms").as_deref(), Some("dev"));
     }
 
     #[test]

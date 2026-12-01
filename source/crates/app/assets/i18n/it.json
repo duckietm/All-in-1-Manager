@@ -4268,6 +4268,10 @@
   "your catalogue does not sell it": "il tuo catalogo non lo vende",
   "Include every one: {reason}": "Includi tutti: {reason}",
   "LTD in the other hotel": "LTD nell'altro hotel",
+<<<<<<< HEAD
+  "can be redeemed for currency": "si può convertire in valuta"
+=======
   "can be redeemed for currency": "si può convertire in valuta",
   "{server} uses the paths of {profile}, from now on.": "{server} usa da ora i percorsi di {profile}."
+>>>>>>> origin/main
 }

@@ -142,7 +142,10 @@ const INSTALL: &str = r#"set -o pipefail
 sql={{SqlFile}}
 json={{JsonFile}}
 out=$(mktemp)
-cleanup() { rm -f "$sql" "$json" "$out"; }
+copy=$(mktemp)
+# The catalogue goes into this staging database first; the hotel's own tables keep the emulator's layout.
+stage="${db}_aio_catalog"
+cleanup() { rm -f "$sql" "$json" "$out" "$copy"; mariadb -e "DROP DATABASE IF EXISTS \`$stage\`" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 [ -s "$sql" ] && [ -s "$json" ] || fail "The uploaded catalogue files are missing or empty."
 chmod 600 "$sql" "$json"
@@ -182,13 +185,47 @@ restore_database() {
 
 echo "> Importing the catalogue ({{VersionText}}, $(du -h "$sql" | cut -f1)) into $db"
 start=$(date +%s)
-if ! mariadb "$db" < "$sql" > "$out" 2>&1; then
+# Catalog_Export.sql drops and recreates its tables with the layout of the hotel it came from. Straight into $db
+# that would take away columns the emulator's migrations added since (Polaris then refuses to start: "missing
+# column ..."). So it is loaded into a staging database, and only its rows go into $db's own tables: the columns
+# both have; a column only $db has keeps its default; a table $db lacks is made as in the catalogue.
+mariadb -e "DROP DATABASE IF EXISTS \`$stage\`; CREATE DATABASE \`$stage\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" ||
+  fail "The staging database $stage could not be made."
+if ! mariadb "$stage" < "$sql" > "$out" 2>&1; then
   # MariaDB's own error lines, not the statement it quotes (an INSERT line can be megabytes).
+  { grep -E '^ERROR' "$out" || tail -n 3 "$out"; } | head -n 5 | cut -c1-300 | sed 's/^/  /'
+  restart
+  fail "Reading the catalogue failed (see above). The hotel database was not changed."
+fi
+columns() { mariadb -N -e "SELECT column_name FROM information_schema.columns WHERE table_schema = '$1' AND table_name = '$2' ORDER BY ordinal_position"; }
+{
+  echo "SET FOREIGN_KEY_CHECKS = 0; SET UNIQUE_CHECKS = 0; SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';"
+  for t in $(mariadb -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$stage' ORDER BY table_name"); do
+    if [ "$(mariadb -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$db' AND table_name = '$t'")" = 1 ]; then
+      mine=$(columns "$db" "$t")
+      theirs=$(columns "$stage" "$t")
+      both=$(printf '%s\n' "$theirs" | grep -Fxf <(printf '%s\n' "$mine") | sed 's/.*/`&`/' | paste -sd, - || true)
+      kept=$(printf '%s\n' "$mine" | grep -vFxf <(printf '%s\n' "$theirs") | paste -sd' ' - || true)
+      dropped=$(printf '%s\n' "$theirs" | grep -vFxf <(printf '%s\n' "$mine") | paste -sd' ' - || true)
+      [ -n "$kept" ] && echo "  $t: the hotel's own columns stay with their defaults: $kept" >&2
+      [ -n "$dropped" ] && echo "  $t: columns of the catalogue this emulator does not have are left out: $dropped" >&2
+      echo "DELETE FROM \`$db\`.\`$t\`;"
+      echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\`;"
+    else
+      echo "  $t: new in $db, made as in the catalogue" >&2
+      echo "CREATE TABLE \`$db\`.\`$t\` LIKE \`$stage\`.\`$t\`;"
+      echo "INSERT INTO \`$db\`.\`$t\` SELECT * FROM \`$stage\`.\`$t\`;"
+    fi
+  done
+} > "$copy" 2> "$out"
+cat "$out"
+if ! mariadb "$db" < "$copy" > "$out" 2>&1; then
   { grep -E '^ERROR' "$out" || tail -n 3 "$out"; } | head -n 5 | cut -c1-300 | sed 's/^/  /'
   restore_database
   restart
   fail "Importing the catalogue failed (see above). The hotel database is as it was before."
 fi
+mariadb -e "DROP DATABASE IF EXISTS \`$stage\`" >/dev/null 2>&1 || true
 echo "  done in $(( $(date +%s) - start )) seconds"
 
 echo "> $furnidata"

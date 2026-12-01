@@ -35,6 +35,7 @@ pub enum Component {
     Emulator,
     Octane,
     AtomCms,
+    OctaneCms,
     Traefik,
     Gitea,
     CrowdSec,
@@ -69,6 +70,7 @@ enum Tool {
     UpdateOctane,
     SyncOctaneConfig,
     UpdateAtomCms,
+    UpdateOctaneCms,
     UpdateTraefik,
     UpdateGitea,
     UpdateCrowdSec,
@@ -98,12 +100,13 @@ impl Tool {
             Tool::FurnitureLanguage => (n("Furniture language"), n("The furniture names in another hotel's language; the database follows"), Icon::Globe),
             Tool::CheckMultiheight => (n("Check multiheight"), n("Every multiheight against the states of the furni's .hab; too many heights fixed"), Icon::Wrench),
             Tool::RecoverSqlPassword => (n("Recover SQL password"), n("New MariaDB root password, saved in configuration"), Icon::Key),
-            Tool::CheckUpdates => (n("Check for updates"), n("git fetch: what is new for the emulator, Octane and AtomCMS"), Icon::Download),
+            Tool::CheckUpdates => (n("Check for updates"), n("git fetch: what is new for the emulator, Octane and the CMS"), Icon::Download),
             Tool::UpdateSystem => (n("Update system"), n("apt update, upgrade and dist-upgrade"), Icon::Cog),
             Tool::UpdateEmulator => (n("Update emulator"), n("git pull, build.sh, start the new version"), Icon::Server),
             Tool::UpdateOctane => (n("Update Octane"), n("Octane-Renderer first, then Octane: git pull, fresh yarn install, build"), Icon::Cube),
             Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
             Tool::UpdateAtomCms => (n("Update AtomCMS"), n("git pull, composer install, migrations, theme build"), Icon::Puzzle),
+            Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm ci, build, restart the service"), Icon::Puzzle),
             Tool::UpdateTraefik => (n("Update Traefik"), n("The newest traefik:v3 image (Docker Hub)"), Icon::Swap),
             Tool::UpdateGitea => (n("Update Gitea"), n("The newest gitea/gitea:1 image; the repositories stay"), Icon::Git),
             Tool::UpdateCrowdSec => (n("Update CrowdSec"), n("The newest image and detection rules; bans and enrollment stay"), Icon::Shield),
@@ -126,6 +129,7 @@ impl Tool {
             Component::Gitea => Tool::UpdateGitea,
             Component::CrowdSec => Tool::UpdateCrowdSec,
             Component::AtomCms => Tool::UpdateAtomCms,
+            Component::OctaneCms => Tool::UpdateOctaneCms,
         }
     }
 }
@@ -148,6 +152,7 @@ const SECTIONS: [(&str, &[Tool]); 8] = [
             Tool::UpdateOctane,
             Tool::SyncOctaneConfig,
             Tool::UpdateAtomCms,
+            Tool::UpdateOctaneCms,
             Tool::UpdateTraefik,
             Tool::UpdateGitea,
             Tool::UpdateCrowdSec,
@@ -740,6 +745,7 @@ struct UpdateDirectories {
     octane: String,
     renderer: String,
     atom_cms: String,
+    octane_cms: String,
 }
 
 impl UpdateDirectories {
@@ -749,6 +755,7 @@ impl UpdateDirectories {
             octane: aio_remote::octane::octane(),
             renderer: aio_remote::octane::renderer(),
             atom_cms: aio_remote::atom_cms::directory(),
+            octane_cms: aio_remote::octane_cms::directory().to_string(),
         }
     }
 }
@@ -760,6 +767,7 @@ fn update_captions(updates: &[RepositoryUpdate], images: &[ImageStatus], directo
     captions.insert(Tool::UpdateEmulator, clone_caption(t(Tool::UpdateEmulator.description()), &clones(&[&directories.emulator])));
     captions.insert(Tool::UpdateOctane, clone_caption(t(Tool::UpdateOctane.description()), &clones(&[&directories.octane, &directories.renderer])));
     captions.insert(Tool::UpdateAtomCms, clone_caption(t(Tool::UpdateAtomCms.description()), &clones(&[&directories.atom_cms])));
+    captions.insert(Tool::UpdateOctaneCms, clone_caption(t(Tool::UpdateOctaneCms.description()), &clones(&[&directories.octane_cms])));
     for (tool, name) in [(Tool::UpdateTraefik, "Traefik"), (Tool::UpdateGitea, "Gitea"), (Tool::UpdateCrowdSec, "CrowdSec")] {
         let description = t(tool.description());
         let image = images.iter().find(|i| i.name == name);
@@ -889,7 +897,7 @@ mod tests {
     }
 
     fn dirs() -> UpdateDirectories {
-        UpdateDirectories { emulator: "/e".into(), octane: "/o".into(), renderer: "/r".into(), atom_cms: "/a".into() }
+        UpdateDirectories { emulator: "/e".into(), octane: "/o".into(), renderer: "/r".into(), atom_cms: "/a".into(), octane_cms: "/c".into() }
     }
 
     #[test]

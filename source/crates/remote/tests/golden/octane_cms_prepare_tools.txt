@@ -98,45 +98,9 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
-set -o pipefail
-for tool in git rsync; do
-  if ! command -v $tool >/dev/null 2>&1; then
-    echo "> Installing $tool"
-    apt_update >/dev/null
-    apt-get install -y $tool >/dev/null
-  fi
-done
-src=/var/www/epicnext-src
-d=/var/www/epicnext
-u='https://gitea.epicnabbo.nl/Remco/EpicNext-Cms.git'
-b=''
-f=''
-g() { git -c safe.directory="$src" -C "$src" "$@"; }
-# The checkout fits when it is of the same repository, branch and folder; otherwise it is made again.
-if [ -d "$src/.git" ] && [ "$(sed -n 1p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$u" ] &&
-   [ "$(sed -n 2p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$b" ] && [ "$(sed -n 3p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$f" ]; then
-  current=$(g rev-parse --abbrev-ref HEAD)
-  echo "> git fetch origin $current  ($src)"
-  GIT_TERMINAL_PROMPT=0 g fetch --quiet --depth 1 origin "$current" || fail "git fetch failed (see above)."
-  g reset --quiet --hard FETCH_HEAD
-else
-  rm -rf "$src"
-  echo "> git clone --sparse${b:+ --branch $b} $u  (only $f, into $src)"
-  GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --filter=blob:none --sparse ${b:+--branch "$b"} "$u" "$src" 2>&1 ||
-    fail "Cloning $u${b:+ (branch $b)} failed (see above)."
-  g sparse-checkout set "$f" || fail "git sparse-checkout failed (see above)."
-  printf '%s\n%s\n%s\n' "$u" "$b" "$f" > /var/www/epicnext-src/.all-in-1-source
-fi
-if [ ! -f "$src/$f/package.json" ]; then
-  fail "$f is not in the $(g rev-parse --abbrev-ref HEAD) branch of $u (no package.json there). Enter the branch that has it, or check the folder."
-fi
-[ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ] && [ ! -f "$d/package.json" ] &&
-  echo "  WARNING: $d had other content; files the CMS does not use stay there"
-install -d -m 755 "$d"
-echo "> $f -> $d"
-# What the CMS writes while it runs stays: settings, packages, build, uploads, imported assets.
-rsync -a --delete               --exclude=/.env --exclude='/.env.bak-*' --exclude=/.env.local               --exclude=/node_modules/ --exclude=/.next/ --exclude=/storage/ --exclude=/logs/ --exclude=/backups/               --exclude=/public/nitro-assets/ --exclude=/public/swf/ --exclude=/public/cache/ --exclude=/public/assets/images/badges/               --exclude=/.git/               "$src/$f/" "$d/"
-echo "  $(find "$d" -path "$d/node_modules" -prune -o -type f -print | wc -l) files"
-echo "COMMIT=$(g rev-parse --abbrev-ref HEAD) $(g log -1 --format='%h %cd %s' --date=short)"
-commit=
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
+v=$(node -v 2>/dev/null | tr -d v)
+[ -n "$v" ] || fail "Node.js is missing: run the Dev tools step first."
+[ "${v%%.*}" -ge 22 ] || fail "Node.js $v is installed; Octane CMS needs Node.js 22 or newer. Run the Dev tools step first."
+command -v npm >/dev/null 2>&1 || fail "npm is missing (it comes with Node.js): run the Dev tools step first."
+echo "  Node.js $v, npm $(npm -v)"

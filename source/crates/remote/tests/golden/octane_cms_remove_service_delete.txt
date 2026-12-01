@@ -98,21 +98,13 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-url="http://127.0.0.1"
-c() { curl -s --noproxy '*' -k --max-time 20 --resolve "127.0.0.1:80:127.0.0.1" "$@"; }
-echo "> $url/ (EpicNext)"
-code=$(c -o /dev/null -w '%{http_code}' "$url/" || true)
-echo "  HTTP $code"
-case "$code" in
-  2*|3*) ;;
-  000|"") fail "Nothing answers on $url/." ;;
-  502|504) fail "$url/ answers HTTP $code: NGINX does not reach EpicNext on http://127.0.0.1:3002." ;;
-  *) echo "  EpicNext answers HTTP $code: see its log (journalctl -u epicnext-cms)." ;;
-esac
-echo "> $url/client (EpicNext's client page)"
-echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/client" || true)"
-echo "> $url/client/ (Octane)"
-c "$url/client/" | grep -q 'configuration/bootstrap.js' || fail "$url/client/ does not serve Octane."
-echo "  index.html OK"
-echo "> $url/api/health (Polaris)"
-echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/api/health" || true)"
+if [ -d /run/systemd/system ]; then systemctl stop octane-cms 2>/dev/null || true
+else pkill -u www-data -f '/var/www/octane-cms/build' 2>/dev/null || true; fi
+if [ -d /run/systemd/system ]; then systemctl disable octane-cms >/dev/null 2>&1 || true; fi
+echo "> octane-cms stopped and off at boot"
+if [ yes = yes ]; then
+  rm -f /etc/systemd/system/octane-cms.service
+  [ -d /run/systemd/system ] && systemctl daemon-reload
+  echo "  /etc/systemd/system/octane-cms.service deleted"
+fi
+true

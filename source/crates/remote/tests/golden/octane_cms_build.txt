@@ -98,55 +98,31 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-t=/opt/traefik
-[ -d "$t/dynamic" ] || fail "Traefik is not set up in $t. Run the Web access step first."
-echo "> $t/dynamic/hotel.yml: https://www.hotel.example.com/ws and Polaris' /api paths to Polaris, /client, /gamedata and /custom to the hotel site, the rest to EpicNext CMS on port 88"
-cat > "$t/dynamic/hotel.yml" <<'EOF'
-# The hotel's routes (written by All-in-1 Manager).
-http:
-  routers:
-    polaris:
-      rule: "Host(`www.hotel.example.com`) && (PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathRegexp(`^/api/(auth|authx|badges|cms|emustats|health|housekeeping|maintenance|public|wired)(/|$)`))"
-      entryPoints: [websecure]
-      service: polaris
-      priority: 100
-      tls:
-        certResolver: letsencrypt
-    hotel:
-      rule: "Host(`www.hotel.example.com`) && (PathPrefix(`/client/`) || Path(`/gamedata`) || PathPrefix(`/gamedata/`) || Path(`/custom`) || PathPrefix(`/custom/`))"
-      entryPoints: [websecure]
-      service: nginx
-      priority: 50
-      tls:
-        certResolver: letsencrypt
-    cms:
-      rule: "Host(`www.hotel.example.com`)"
-      entryPoints: [websecure]
-      service: cms
-      priority: 1
-      tls:
-        certResolver: letsencrypt
-  services:
-    polaris:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:2096"
-    nginx:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:85"
-    cms:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:88"
-EOF
-
-cat > "$t/hotel.env" <<'EOF'
-ADDRESS=www.hotel.example.com
-SCHEME=https
-CLOUDFLARE=yes
-CMS=epicnext
-CMS_NAME=
-CMS_PORT=88
-EOF
-rm -f "$t/dynamic/hotel-www.yml"
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
+cd /var/www/octane-cms
+# Runs a command with its output as it comes (without empty lines), and returns the command's own exit code.
+run() {
+  rc=$(mktemp)
+  ("$@" 2>&1; echo $? > "$rc") | grep --line-buffered -vE '^\s*$' || true
+  code=$(cat "$rc"); rm -f "$rc"
+  return "$code"
+}
+free_mb=$(df -Pm /var/www/octane-cms | awk 'NR == 2 {print $4}')
+[ "$free_mb" -ge 1024 ] || fail "Only $free_mb MB free on the disk of /var/www/octane-cms; npm install and the build need at least 1 GB. Make room and run this step again."
+# A build is skipped when the code, .env and Node.js are what the current build was made from (a re-run that only
+# changed settings, or an update without new commits). The theme is chosen at build time (THEME in .env).
+tree=$(git -c safe.directory="$PWD" rev-parse 'HEAD^{tree}' 2>/dev/null || true)
+stamp="$tree $(sha256sum .env | cut -c1-16) $(node -v)"
+if [ -n "$tree" ] && [ -f build/index.js ] && [ "$(cat build/.all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> npm run build skipped: code, .env and Node.js are unchanged since the last build"
+else
+  echo "> npm ci (the packages of package-lock.json)"
+  run npm ci --no-audit --no-fund || fail "npm ci stopped (see above)."
+  echo "> npm run build"
+  run npm run build || fail "npm run build stopped (see above). The site keeps running its last build."
+  [ -f build/index.js ] || fail "npm run build did not make build/index.js."
+  [ -n "$tree" ] && echo "$stamp" > build/.all-in-1-build
+fi
+install -d storage
+chown -R www-data:www-data /var/www/octane-cms
+chmod -R u+rwX,g+rX,o-w /var/www/octane-cms

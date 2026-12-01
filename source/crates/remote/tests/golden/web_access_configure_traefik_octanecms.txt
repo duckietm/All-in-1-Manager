@@ -185,7 +185,7 @@ EOF
 fi
 sed -i "s#\[TRUSTED\]#[$trusted]#" "$t/traefik.yml"
 
-echo "> $t/dynamic/hotel.yml: https://www.hotel.example.com/ws and Polaris' /api paths to Polaris, /client, /gamedata and /custom to the hotel site, the rest to EpicNext CMS on port 88"
+echo "> $t/dynamic/hotel.yml: https://www.hotel.example.com/ws and Polaris' /api paths to Polaris, /client, /gamedata and /custom to the hotel site, the rest to Octane CMS on port 88"
 cat > "$t/dynamic/hotel.yml" <<'EOF'
 # The hotel's routes (written by All-in-1 Manager).
 http:
@@ -198,7 +198,7 @@ http:
       tls:
         certResolver: letsencrypt
     hotel:
-      rule: "Host(`www.hotel.example.com`) && (PathPrefix(`/client/`) || Path(`/gamedata`) || PathPrefix(`/gamedata/`) || Path(`/custom`) || PathPrefix(`/custom/`))"
+      rule: "Host(`www.hotel.example.com`) && (Path(`/client`) || PathPrefix(`/client/`) || Path(`/gamedata`) || PathPrefix(`/gamedata/`) || Path(`/custom`) || PathPrefix(`/custom/`))"
       entryPoints: [websecure]
       service: nginx
       priority: 50
@@ -230,7 +230,7 @@ cat > "$t/hotel.env" <<'EOF'
 ADDRESS=www.hotel.example.com
 SCHEME=https
 CLOUDFLARE=yes
-CMS=epicnext
+CMS=octanecms
 CMS_NAME=
 CMS_PORT=88
 EOF

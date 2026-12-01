@@ -28,8 +28,8 @@ fn custom_own_port() -> WebAccessSettings {
 fn custom_no_port() -> WebAccessSettings {
     WebAccessSettings { custom_cms: Some("mycms".into()), ..site("hotel.example.com", true, false) }
 }
-fn epic_next() -> WebAccessSettings {
-    WebAccessSettings { epic_next: true, cms_port: 88, ..site("www.hotel.example.com", true, true) }
+fn octane_cms() -> WebAccessSettings {
+    WebAccessSettings { octane_cms: true, cms_port: 88, ..site("www.hotel.example.com", true, true) }
 }
 
 fn sites() -> Vec<(&'static str, WebAccessSettings)> {
@@ -42,7 +42,7 @@ fn sites() -> Vec<(&'static str, WebAccessSettings)> {
         ("atom_own_port", atom_own_port()),
         ("custom_own_port", custom_own_port()),
         ("custom_no_port", custom_no_port()),
-        ("epicnext", epic_next()),
+        ("octanecms", octane_cms()),
     ]
 }
 
@@ -67,7 +67,7 @@ async fn cms_site_scripts() {
     compare("cms_site_write_php", &cms_site::write_script(&http_ip(), "atomcms", "/var/www/atomcms/public", true, None));
     compare(
         "cms_site_write_proxy",
-        &cms_site::write_script(&epic_next(), "epicnext", "/var/www/epicnext", false, Some("http://127.0.0.1:3000")),
+        &cms_site::write_script(&octane_cms(), "octanecms", "/var/www/octane-cms", false, Some("http://127.0.0.1:3003")),
     );
     check("cms_site_apply", Some(Box::new(|_: &str, _: &str, _: Option<&str>| CommandResult::ok("PORT=87\n"))), |s| async move {
         let port = cms_site::apply(&*s, &custom_own_port(), "mycms", "/var/www/mycms", true, &log, None).await?;
@@ -171,7 +171,7 @@ async fn octane_scripts() {
     })
     .await;
     check("octane_build_plain", None, |s| async move { octane::build(&*s, &https_domain(), &log).await }).await;
-    check("octane_build_cms", None, |s| async move { octane::build(&*s, &epic_next(), &log).await }).await;
+    check("octane_build_cms", None, |s| async move { octane::build(&*s, &octane_cms(), &log).await }).await;
     for (name, site) in sites() {
         check(&format!("octane_publish_{name}"), None, |s| async move { octane::publish(&*s, &site, &log).await }).await;
     }

@@ -98,25 +98,19 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
-# sort -V puts the lower version first.
-older() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" != "$2" ]; }
-v=$(node -v 2>/dev/null | tr -d v)
-[ -n "$v" ] || fail "Node.js is missing: run the Dev tools step first."
-case "$v" in 26.*) ;; *) fail "Node.js $v is installed; EpicNext needs Node.js 26 (26.12.1 or newer). Run the Dev tools step first." ;; esac
-if older "$v" 26.12.1; then
-  echo "> Node.js $v is older than 26.12.1: apt-get install --only-upgrade nodejs"
-  apt_update >/dev/null
-  apt-get install -y --only-upgrade nodejs >/dev/null
-  v=$(node -v | tr -d v)
-  older "$v" 26.12.1 && fail "Node.js is still $v after the upgrade; EpicNext needs 26.12.1 or newer."
-fi
-echo "  Node.js $v"
-if ! command -v corepack >/dev/null 2>&1; then
-  echo "> npm install -g corepack"
-  npm install -g --no-fund --no-audit corepack >/dev/null
-fi
-cd /var/www/epicnext
-# The version in package.json's packageManager.
-p=$(corepack pnpm --version 2>&1) || { echo "$p" | tail -5; fail "corepack could not get pnpm (see above)."; }
-echo "  pnpm $p (corepack)"
+url="http://127.0.0.1"
+c() { curl -s --noproxy '*' -k --max-time 20 --resolve "127.0.0.1:80:127.0.0.1" "$@"; }
+echo "> $url/ (Octane CMS)"
+code=$(c -o /dev/null -w '%{http_code}' "$url/" || true)
+echo "  HTTP $code"
+case "$code" in
+  2*|3*) ;;
+  000|"") fail "Nothing answers on $url/." ;;
+  502|504) fail "$url/ answers HTTP $code: NGINX does not reach Octane CMS on http://127.0.0.1:3003." ;;
+  *) echo "  Octane CMS answers HTTP $code: see its log (journalctl -u octane-cms)." ;;
+esac
+echo "> $url/client/ (Octane)"
+c "$url/client/" | grep -q 'configuration/bootstrap.js' || fail "$url/client/ does not serve Octane."
+echo "  index.html OK"
+echo "> $url/api/health (Polaris)"
+echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/api/health" || true)"

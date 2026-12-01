@@ -6,7 +6,7 @@
 use crate::script::ScriptValues;
 use crate::server::{Result, Server};
 
-/// How the hotel is reached from the internet. With a CMS (AtomCMS, EpicNext, or your own CMS in /var/www/<custom_cms>)
+/// How the hotel is reached from the internet. With a CMS (AtomCMS, Octane CMS, or your own CMS in /var/www/<custom_cms>)
 /// the CMS is the site and Octane moves to /client. `cms_port` is the CMS' own NGINX site on 127.0.0.1 (85-95); 0 for
 /// an AtomCMS set up before that, which the hotel site on port 85 still serves itself.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -17,7 +17,7 @@ pub struct WebAccessSettings {
     pub atom_cms: bool,
     pub custom_cms: Option<String>,
     pub cms_port: i64,
-    pub epic_next: bool,
+    pub octane_cms: bool,
 }
 
 impl WebAccessSettings {
@@ -34,7 +34,7 @@ impl WebAccessSettings {
     }
 
     pub fn has_cms(&self) -> bool {
-        self.atom_cms || self.epic_next || self.custom_cms.is_some()
+        self.atom_cms || self.octane_cms || self.custom_cms.is_some()
     }
 
     /// The CMS has its own NGINX site; Traefik sends it everything except /client, /gamedata, /custom and Polaris.
@@ -42,12 +42,12 @@ impl WebAccessSettings {
         self.has_cms() && self.cms_port > 0
     }
 
-    /// "AtomCMS", "EpicNext CMS", the custom CMS' folder name, or None.
+    /// "AtomCMS", "Octane CMS", the custom CMS' folder name, or None.
     pub fn cms_name(&self) -> Option<String> {
         if self.atom_cms {
             Some("AtomCMS".into())
-        } else if self.epic_next {
-            Some("EpicNext CMS".into())
+        } else if self.octane_cms {
+            Some("Octane CMS".into())
         } else {
             self.custom_cms.clone()
         }
@@ -107,9 +107,15 @@ impl WebAccessSettings {
             https: values.get("conf_SCHEME") == Some("https"),
             cloudflare: values.yes("conf_CLOUDFLARE"),
             atom_cms: cms == Some("atom"),
-            custom_cms: if cms == Some("custom") { values.string("conf_CMS_NAME") } else { None },
+            // EpicNext CMS of an earlier version is in /var/www/epicnext with its NGINX site cms-epicnext: it counts as a
+            // CMS of your own there, so Remove CMS takes it away and Octane CMS replaces it.
+            custom_cms: match cms {
+                Some("custom") => values.string("conf_CMS_NAME"),
+                Some("epicnext") => Some("epicnext".into()),
+                _ => None,
+            },
             cms_port: values.int("conf_CMS_PORT"),
-            epic_next: cms == Some("epicnext"),
+            octane_cms: cms == Some("octanecms"),
         })
     }
 }
@@ -597,12 +603,11 @@ fn routes_script(settings: &WebAccessSettings) -> String {
     } else {
         String::new()
     };
-    // Whole folders only: a CMS page such as /customize or /clients stays the CMS'. EpicNext has a page of its own on
-    // /client (it loads Octane from /client/), so only /client/ goes to the hotel site there.
+    // Whole folders only: a CMS page such as /customize or /clients stays the CMS'.
     let hotel_rule = if own {
         let folders = ["client", "gamedata", "custom"]
             .iter()
-            .map(|f| if *f == "client" && settings.epic_next { "PathPrefix(`/client/`)".to_string() } else { format!("Path(`/{f}`) || PathPrefix(`/{f}/`)") })
+            .map(|f| format!("Path(`/{f}`) || PathPrefix(`/{f}/`)"))
             .collect::<Vec<_>>()
             .join(" || ");
         format!("{host}({folders})")
@@ -616,8 +621,8 @@ fn routes_script(settings: &WebAccessSettings) -> String {
     };
     let cms = if settings.atom_cms {
         "atom"
-    } else if settings.epic_next {
-        "epicnext"
+    } else if settings.octane_cms {
+        "octanecms"
     } else if settings.custom_cms.is_some() {
         "custom"
     } else {

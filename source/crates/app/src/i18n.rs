@@ -31,19 +31,19 @@ pub const LANGUAGES: &[Lang] = &[
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-fn tables() -> &'static Vec<HashMap<String, &'static str>> {
-    static TABLES: OnceLock<Vec<HashMap<String, &'static str>>> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        LANGUAGES
-            .iter()
-            .map(|lang| {
-                let map: HashMap<String, String> = serde_json::from_str(lang.json).unwrap_or_default();
-                // Leaked once per process: the strings live as long as the window.
-                map.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k, &*Box::leak(v.into_boxed_str()))).collect()
-            })
-            .collect()
+/// The table of one language, read from its JSON the first time it is used: only the language shown is parsed at
+/// startup, not all of them (each is about 0.5 MB).
+fn table(index: usize) -> &'static HashMap<String, &'static str> {
+    static TABLES: [OnceLock<HashMap<String, &'static str>>; LANGUAGE_COUNT] = [const { OnceLock::new() }; LANGUAGE_COUNT];
+    TABLES[index].get_or_init(|| {
+        let map: HashMap<String, String> = serde_json::from_str(LANGUAGES[index].json).unwrap_or_default();
+        // Leaked once per process: the strings live as long as the window.
+        map.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k, &*Box::leak(v.into_boxed_str()))).collect()
     })
 }
+
+const LANGUAGE_COUNT: usize = 9;
+const _: () = assert!(LANGUAGES.len() == LANGUAGE_COUNT);
 
 pub fn current() -> Lang {
     LANGUAGES[CURRENT.load(Ordering::Relaxed)]
@@ -74,7 +74,7 @@ pub fn t(english: &str) -> &str {
     if index == 0 {
         return english;
     }
-    tables()[index].get(english).copied().unwrap_or(english)
+    table(index).get(english).copied().unwrap_or(english)
 }
 
 /// `t` with `{name}` placeholders filled in.
@@ -111,8 +111,8 @@ mod tests {
         // The tables directly: set() would switch the language for the other tests running at the same time, which
         // compare English texts.
         let italian = LANGUAGES.iter().position(|l| l.code == "it").unwrap();
-        assert_eq!(tables()[italian].get(&format!("{} {}", "no table", "has this")), None);
-        assert_eq!(tables()[italian].get("Settings").copied(), Some("Impostazioni"));
+        assert_eq!(table(italian).get(&format!("{} {}", "no table", "has this")), None);
+        assert_eq!(table(italian).get("Settings").copied(), Some("Impostazioni"));
         assert_eq!(tf("{count} operations", &[("count", "5")]), "5 operations");
     }
 }

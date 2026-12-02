@@ -1112,8 +1112,9 @@ impl eframe::App for App {
         let mut screenshot = std::mem::replace(&mut self.screenshot, screenshot::Screenshot::from_env());
         screenshot.tick(self, ctx);
         self.screenshot = screenshot;
-        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going.
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going (it
+        // looks every 3 seconds), so an idle window draws once in 3 seconds instead of every second.
+        ctx.request_repaint_after(std::time::Duration::from_secs(3));
     }
 }
 

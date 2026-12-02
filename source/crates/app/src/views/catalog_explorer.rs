@@ -171,7 +171,9 @@ struct State {
     login_visible: bool,
     database: String,
     subtitle: String,
+    /// Set with [`State::set_pages`], which builds the index the tree reads every frame.
     pages: Vec<Page>,
+    page_index: PageIndex,
     /// Each page's offers, in the order the catalogue shows them; pages being read.
     offers: HashMap<i64, Vec<Offer>>,
     loading: HashSet<i64>,
@@ -184,10 +186,41 @@ struct State {
     unpublished: bool,
     undo: Option<Undo>,
     /// The furni no offer sells (None until the Without offer tab is opened), and whether they are being read.
-    unoffered: Option<Vec<Furni>>,
+    /// Shared: the tab draws from it every frame without copying it.
+    unoffered: Option<Arc<Vec<Furni>>>,
     unoffered_loading: bool,
     status: Status,
     sample: bool,
+}
+
+/// Positions in `State::pages`: by id, the children of each page and the roots, each in the catalogue's order.
+#[derive(Default)]
+struct PageIndex {
+    by_id: HashMap<i64, usize>,
+    children: HashMap<i64, Vec<usize>>,
+    roots: Vec<usize>,
+}
+
+impl PageIndex {
+    fn of(pages: &[Page]) -> Self {
+        let by_id: HashMap<i64, usize> = pages.iter().enumerate().map(|(i, p)| (p.id, i)).collect();
+        let order = |&i: &usize| (pages[i].order_num, pages[i].id);
+        let mut children: HashMap<i64, Vec<usize>> = HashMap::new();
+        let mut roots = Vec::new();
+        for (i, page) in pages.iter().enumerate() {
+            if page.parent_id <= 0 || !by_id.contains_key(&page.parent_id) {
+                roots.push(i);
+            }
+            if page.parent_id != page.id {
+                children.entry(page.parent_id).or_default().push(i);
+            }
+        }
+        roots.sort_by_key(order);
+        for list in children.values_mut() {
+            list.sort_by_key(order);
+        }
+        PageIndex { by_id, children, roots }
+    }
 }
 
 impl State {
@@ -203,22 +236,23 @@ impl State {
         *self = State { generation: self.generation, two: true, new_price: NEW_PRICE, cat: self.cat, ..State::default() };
     }
 
+    /// The pages, and the index of them: every row of the tree looks up its page and children each frame.
+    fn set_pages(&mut self, pages: Vec<Page>) {
+        self.page_index = PageIndex::of(&pages);
+        self.pages = pages;
+    }
+
     fn page(&self, id: i64) -> Option<&Page> {
-        self.pages.iter().find(|p| p.id == id)
+        self.page_index.by_id.get(&id).map(|&i| &self.pages[i])
     }
 
     /// Root pages: parent -1 (or a parent that is not there), in the catalogue's order.
     fn roots(&self) -> Vec<&Page> {
-        let ids: HashSet<i64> = self.pages.iter().map(|p| p.id).collect();
-        let mut roots: Vec<&Page> = self.pages.iter().filter(|p| p.parent_id <= 0 || !ids.contains(&p.parent_id)).collect();
-        roots.sort_by_key(|p| (p.order_num, p.id));
-        roots
+        self.page_index.roots.iter().map(|&i| &self.pages[i]).collect()
     }
 
     fn children(&self, id: i64) -> Vec<&Page> {
-        let mut children: Vec<&Page> = self.pages.iter().filter(|p| p.parent_id == id && p.id != id).collect();
-        children.sort_by_key(|p| (p.order_num, p.id));
-        children
+        self.page_index.children.get(&id).map(|list| list.iter().map(|&i| &self.pages[i]).collect()).unwrap_or_default()
     }
 
     /// The path of captions down to `id`.
@@ -640,7 +674,7 @@ impl Ctl {
             s.busy = false;
             match loaded {
                 Ok(pages) => {
-                    s.pages = pages;
+                    s.set_pages(pages);
                     s.offers.clear();
                     s.loading.clear();
                     let roots: Vec<i64> = s.roots().iter().map(|p| p.id).collect();
@@ -751,7 +785,7 @@ impl Ctl {
         let Some((generation, session, database)) = self.session() else { return };
         let (furni, caption) = {
             let s = self.lock();
-            let furni: Vec<Furni> = ids.iter().filter_map(|id| s.unoffered.iter().flatten().find(|f| f.id == *id).cloned()).collect();
+            let furni: Vec<Furni> = ids.iter().filter_map(|id| s.unoffered.iter().flat_map(|list| list.iter()).find(|f| f.id == *id).cloned()).collect();
             (furni, s.page(page).map(|p| p.caption.clone()).unwrap_or_default())
         };
         if furni.is_empty() {
@@ -771,7 +805,7 @@ impl Ctl {
                     s.undo = Some(Undo::Offers(undo));
                     s.unpublished = true;
                     if let Some(list) = s.unoffered.as_mut() {
-                        list.retain(|f| !ids.contains(&f.id));
+                        Arc::make_mut(list).retain(|f| !ids.contains(&f.id));
                     }
                     for pane in s.panes.iter_mut() {
                         pane.furni_selected.clear();
@@ -816,7 +850,7 @@ impl Ctl {
                 (Ok(furni), Ok(offers)) => {
                     let mut list = catalog_admin::unoffered_furni(&furni, &offers);
                     list.sort_by_key(|a| a.item_name.to_lowercase());
-                    s.unoffered = Some(list);
+                    s.unoffered = Some(Arc::new(list));
                 }
                 (Err(error), _) | (_, Err(error)) => s.status = Status { text: error.to_string(), error: true },
             }
@@ -950,7 +984,7 @@ impl Ctl {
                 }
                 for furni in names.into_iter().flatten() {
                     if let Some(list) = s.unoffered.as_mut() {
-                        if let Some(entry) = list.iter_mut().find(|f| f.id == furni.id) {
+                        if let Some(entry) = Arc::make_mut(list).iter_mut().find(|f| f.id == furni.id) {
                             *entry = furni.clone();
                         }
                     }
@@ -2099,7 +2133,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
     let furni_results = &s.furni_results;
     let Some(editor) = s.editor.as_mut() else { return };
     let columns = s.columns.get(editor.table).cloned().unwrap_or_default();
-    let furni = editor.furni.and_then(|id| s.furni.get(&id).cloned().or_else(|| s.unoffered.iter().flatten().find(|f| f.id == id).cloned()));
+    let furni = editor.furni.and_then(|id| s.furni.get(&id).cloned().or_else(|| s.unoffered.iter().flat_map(|list| list.iter()).find(|f| f.id == id).cloned()));
     let offer_name = columns.iter().position(|c| c.name == "catalog_name").and_then(|i| editor.values.get(i).cloned());
     let mut close = false;
     let changed = editor.changes(&columns).len();
@@ -2951,7 +2985,7 @@ fn sample(s: &mut State) {
         catalog_mode: "NORMAL".into(),
         ..Page::default()
     };
-    s.pages = vec![
+    s.set_pages(vec![
         Page { layout: "frontpage4".into(), ..page(1, -1, "Front page", 1, 1) },
         page(2, -1, "Furni", 2, 2),
         page(3, -1, "Clothes", 3, 3),
@@ -2962,7 +2996,7 @@ fn sample(s: &mut State) {
         page(13, 2, "Plastic", 24, 3),
         page(14, 2, "Mode", 25, 4),
         Page { visible: false, ..page(15, 2, "Staff only", 26, 5) },
-    ];
+    ]);
     let names = [
         ("rare_dragonlamp*4", "Blue Dragon Lamp"),
         ("throne", "Throne"),
@@ -3006,7 +3040,8 @@ fn sample(s: &mut State) {
             .iter()
             .enumerate()
             .map(|(i, (item, name))| Furni { id: 900 + i as i64, item_name: item.to_string(), public_name: name.to_string(), kind: "s".into(), sprite_id: 900 + i as i64 })
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
     );
     s.two = true;
     s.sample = true;
@@ -3218,6 +3253,36 @@ fn translator_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_index_finds_what_a_search_finds() {
+        // 500 pages: roots, children in any order, a parent that is gone, a page that is its own parent.
+        let pages: Vec<Page> = (1..=500)
+            .map(|id: i64| Page {
+                id,
+                parent_id: match id % 7 { 0 => -1, 1 => 9999, 2 => id, _ => (id * 13) % 97 + 1 },
+                caption: format!("p{id}"),
+                order_num: (id * 31) % 11,
+                ..Page::default()
+            })
+            .collect();
+        let mut s = State::default();
+        s.set_pages(pages.clone());
+        let old_children = |id: i64| {
+            let mut c: Vec<i64> = pages.iter().filter(|p| p.parent_id == id && p.id != id).map(|p| (p.order_num, p.id)).collect::<Vec<_>>().into_iter().map(|(_, id)| id).collect();
+            let key = |x: &i64| pages.iter().find(|p| p.id == *x).map(|p| (p.order_num, p.id)).unwrap();
+            c.sort_by_key(key);
+            c
+        };
+        let ids: HashSet<i64> = pages.iter().map(|p| p.id).collect();
+        let mut old_roots: Vec<&Page> = pages.iter().filter(|p| p.parent_id <= 0 || !ids.contains(&p.parent_id)).collect();
+        old_roots.sort_by_key(|p| (p.order_num, p.id));
+        assert_eq!(s.roots().iter().map(|p| p.id).collect::<Vec<_>>(), old_roots.iter().map(|p| p.id).collect::<Vec<_>>());
+        for id in -1..=510 {
+            assert_eq!(s.children(id).iter().map(|p| p.id).collect::<Vec<_>>(), old_children(id), "children of {id}");
+            assert_eq!(s.page(id).map(|p| p.id), pages.iter().find(|p| p.id == id).map(|p| p.id));
+        }
+    }
 
     /// A frame with the pointer at `pos`, pressed or released, and a drop target over the whole screen that asks for
     /// offers first and then for a page, as a tree row does.

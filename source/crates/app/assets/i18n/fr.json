@@ -4323,5 +4323,8 @@
   "kept: {sites} still uses it": "gardé : {sites} l'utilise encore",
   "Skip what is installed": "Passer ce qui est installé",
   "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Passe chaque étape déjà installée et s'arrête à chacune qui manque (comme un dossier supprimé), pour n'installer que ce qui n'est pas là. Après une étape réussie, la suivante s'ouvre.",
-  "{title} is installed: skipped.": "{title} est installé : passé."
+  "{title} is installed: skipped.": "{title} est installé : passé.",
+  "... {n} earlier line (Copy log copies it too)": "... {n} ligne précédente (Copier le journal la copie aussi)",
+  "... {n} earlier lines (Copy log copies them too)": "... {n} lignes précédentes (Copier le journal les copie aussi)",
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Octane CMS, AtomCMS ou ton propre CMS comme site web de l'hôtel ; Octane passe sur /client."
 }

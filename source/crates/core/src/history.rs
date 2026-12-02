@@ -150,6 +150,25 @@ fn log_files(folder: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// What changes when a run is saved or removed: the time of the history folder and of each server's folder (a new
+/// or pruned log changes its folder's time). A page compares it instead of reading every log again.
+pub fn signature() -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+    signature_in(&root())
+}
+
+pub fn signature_in(root: &Path) -> Vec<(PathBuf, Option<std::time::SystemTime>)> {
+    let time = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut list = vec![(root.to_path_buf(), time(root))];
+    if let Ok(entries) = std::fs::read_dir(root) {
+        list.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).map(|p| {
+            let t = time(&p);
+            (p, t)
+        }));
+    }
+    list.sort();
+    list
+}
+
 /// Reads the header of a run's file.
 pub fn read_entry(path: &Path) -> Option<Entry> {
     use std::io::BufRead;
@@ -223,6 +242,29 @@ pub fn folder() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_signature_changes_with_a_new_or_pruned_run() {
+        let root = std::env::temp_dir().join(format!("aio-history-signature-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let before = signature_in(&root);
+        assert_eq!(signature_in(&root), before, "nothing changed");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let now = chrono::Local::now();
+        let record = Record { server: "hotel.example.com", title: "Octane", kind: "step", outcome: Outcome::Done, started: now, finished: now, result: "ok", lines: &[] };
+        let path = save_in(&root, &record).unwrap();
+        let saved = signature_in(&root);
+        assert_ne!(saved, before, "a new server folder");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        save_in(&root, &record).unwrap();
+        assert_ne!(signature_in(&root), saved, "a second run in the same folder");
+        let again = signature_in(&root);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::remove_file(path).unwrap();
+        assert_ne!(signature_in(&root), again, "a removed run");
+        let _ = std::fs::remove_dir_all(&root);
+    }
     use chrono::TimeZone;
 
     fn record<'a>(server: &'a str, title: &'a str, minute: u32, lines: &'a [String]) -> Record<'a> {

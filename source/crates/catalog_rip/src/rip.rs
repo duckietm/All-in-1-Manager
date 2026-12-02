@@ -1750,9 +1750,9 @@ impl Output<'_> {
             Ok(())
         };
 
-        let (items, database_note) = self.items_base().await;
-        let furnidata = self.furnidata(&catalog.host).await;
-        let products = self.productdata(&catalog.host).await;
+        // The database and the two downloads do not wait for each other: the slowest one is the wait, not the sum.
+        let ((items, database_note), furnidata, products, existing) =
+            tokio::join!(self.items_base(), self.furnidata(&catalog.host), self.productdata(&catalog.host), self.existing());
         let mut json = export::catalog_json(catalog);
         if let Some(products) = &products {
             json["product_names"] = product_names(catalog, furnidata.as_ref(), products);
@@ -1765,7 +1765,6 @@ impl Output<'_> {
             write("catalog_pages_bc.sql", &sql.pages_bc)?;
             write("catalog_items_bc.sql", &sql.items_bc)?;
         }
-        let existing = self.existing().await;
         let manager = manager::manager_sql_with(
             catalog,
             &ManagerExport {

@@ -4323,5 +4323,8 @@
   "kept: {sites} still uses it": "behouden: {sites} gebruikt het nog",
   "Skip what is installed": "Overslaan wat al geïnstalleerd is",
   "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Slaat elke stap over die al geïnstalleerd is en stopt bij elke stap die ontbreekt (zoals een verwijderde map), zodat je alleen installeert wat er niet is. Na een geslaagde stap opent de volgende vanzelf.",
-  "{title} is installed: skipped.": "{title} is geïnstalleerd: overgeslagen."
+  "{title} is installed: skipped.": "{title} is geïnstalleerd: overgeslagen.",
+  "... {n} earlier line (Copy log copies it too)": "... {n} eerdere regel (Log kopiëren kopieert die ook)",
+  "... {n} earlier lines (Copy log copies them too)": "... {n} eerdere regels (Log kopiëren kopieert die ook)",
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Octane CMS, AtomCMS of je eigen CMS als website van het hotel; Octane verhuist naar /client."
 }

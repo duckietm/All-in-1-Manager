@@ -4323,5 +4323,8 @@
   "kept: {sites} still uses it": "jäi: {sites} käyttää sitä yhä",
   "Skip what is installed": "Ohita se, mikä on asennettu",
   "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Ohittaa jokaisen jo asennetun vaiheen ja pysähtyy jokaiseen puuttuvaan (kuten poistettuun kansioon), joten asennat vain sen, mitä ei ole. Onnistuneen vaiheen jälkeen seuraava avautuu.",
-  "{title} is installed: skipped.": "{title} on asennettu: ohitettu."
+  "{title} is installed: skipped.": "{title} on asennettu: ohitettu.",
+  "... {n} earlier line (Copy log copies it too)": "... {n} aiempi rivi (Kopioi loki kopioi senkin)",
+  "... {n} earlier lines (Copy log copies them too)": "... {n} aiempaa riviä (Kopioi loki kopioi nekin)",
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Octane CMS, AtomCMS tai oma CMS:si hotellin verkkosivustona; Octane siirtyy osoitteeseen /client."
 }

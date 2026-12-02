@@ -223,13 +223,28 @@ pub fn default_assets_folder() -> PathBuf {
     configuration.parent().map(|p| p.join("Habbo_Assets")).unwrap_or_else(|| configuration.join("Habbo_Assets"))
 }
 
+/// The settings file last read: its path, time and size, and what it held.
+type SettingsStamp = (Option<std::time::SystemTime>, u64);
+static SETTINGS_CACHE: std::sync::Mutex<Option<(PathBuf, SettingsStamp, InstallerSettings)>> = std::sync::Mutex::new(None);
+
 impl InstallerSettings {
     pub fn load() -> Self {
         Self::load_from(&file())
     }
 
+    /// Read again only when the file changed (its time or size): pages ask for the settings while they draw, and
+    /// a read plus a JSON parse per frame is a disk read per frame.
     pub fn load_from(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+        let stamp = std::fs::metadata(path).ok().map(|m| (m.modified().ok(), m.len()));
+        let mut cache = SETTINGS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(stamp), Some((cached_path, cached_stamp, settings))) = (stamp, cache.as_ref()) {
+            if cached_path == path && *cached_stamp == stamp {
+                return settings.clone();
+            }
+        }
+        let settings: Self = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *cache = stamp.map(|stamp| (path.to_path_buf(), stamp, settings.clone()));
+        settings
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -237,7 +252,10 @@ impl InstallerSettings {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+        let written = std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default());
+        // The next load reads the file again (a save within the same clock tick keeps its time).
+        *SETTINGS_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        written
     }
 
     /// The layout of a profile: `None` (or "Default", or a profile that is gone) is the Default profile.
@@ -438,6 +456,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_change_to_the_file_is_read_and_a_save_is_seen_at_once() {
+        let path = std::env::temp_dir().join(format!("aio-settings-cache-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"Branches": {"duckietm/Octane": "dev"}}"#).unwrap();
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev");
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev", "from the cache");
+        // Changed by someone else (another size): read again.
+        std::fs::write(&path, r#"{"Branches": {"duckietm/Octane": "main", "x/y": "dev"}}"#).unwrap();
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "main");
+        // Saved here, in the same moment: the next load has it.
+        let mut settings = InstallerSettings::load_from(&path);
+        settings.set_branch("duckietm/Octane", "dev");
+        settings.save_to(&path).unwrap();
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev");
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn reads_the_csharp_file() {

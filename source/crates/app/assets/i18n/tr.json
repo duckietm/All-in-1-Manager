@@ -4323,5 +4323,8 @@
   "kept: {sites} still uses it": "kaldı: {sites} hâlâ kullanıyor",
   "Skip what is installed": "Kurulu olanı atla",
   "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Zaten kurulu olan her adımı atlar ve eksik olan her adımda durur (silinmiş bir klasör gibi), böylece yalnızca olmayanı kurarsın. Başarılı bir adımdan sonra sıradaki açılır.",
-  "{title} is installed: skipped.": "{title} kurulu: atlandı."
+  "{title} is installed: skipped.": "{title} kurulu: atlandı.",
+  "... {n} earlier line (Copy log copies it too)": "... {n} önceki satır (Log'u kopyala onu da kopyalar)",
+  "... {n} earlier lines (Copy log copies them too)": "... {n} önceki satır (Log'u kopyala onları da kopyalar)",
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Otelin web sitesi olarak Octane CMS, AtomCMS veya kendi CMS'in; Octane /client'a taşınır."
 }

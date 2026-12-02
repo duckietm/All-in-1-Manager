@@ -692,9 +692,9 @@ async fn check_quietly(shared: &Shared, state: &SharedState, server: &Arc<dyn Se
         s.checking = true;
     }
     let result = async {
-        let updates = aio_remote::server_status::updates(server.as_ref()).await?;
-        let images = load_images(server.as_ref()).await?;
-        anyhow::Ok((updates, images))
+        // Both wait on the network (git fetch, Docker Hub): at the same time.
+        let (updates, images) = tokio::join!(aio_remote::server_status::updates(server.as_ref()), load_images(server.as_ref()));
+        anyhow::Ok((updates?, images?))
     }
     .await;
     match result {

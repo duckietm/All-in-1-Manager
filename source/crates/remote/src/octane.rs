@@ -338,14 +338,33 @@ const PERMISSIONS_SCRIPT_CONTENT: &str = r#"#!/bin/sh
 # The emulator (a member of www-data) writes custom badges to c_images/album1584 and edits config/*.json;
 # NGINX reads everything. The default ACLs give files and folders created later the same rights, also when
 # they are copied in as root or another user. Run this again when an upload changed the permissions.
+# Only what is not right yet is changed: one read-only walk finds it, so after an upload of a few files this takes a
+# moment instead of rewriting every one of the (often 100 000+) files. The first run, or one without the default ACL
+# on the folder itself, sets everything.
 set -e
 d={{Gamedata}}
 [ -d "$d" ] || exit 0
-chgrp -R www-data "$d"
-find "$d" -type d -exec chmod 2775 {} +
-find "$d" -type f -exec chmod ug+rw,o+r {} +
-setfacl -R -m g:www-data:rwX -m d:g:www-data:rwX -m d:u::rwX -m d:o::rX "$d"
-echo "  $d: group www-data can read and write (also new files: default ACL), others can read""#;
+acl="-m g:www-data:rwX -m d:g:www-data:rwX -m d:u::rwX -m d:o::rX"
+if ! getfacl -p "$d" 2>/dev/null | grep -q '^default:group:www-data:rwx'; then
+  chgrp -R www-data "$d"
+  find "$d" -type d -exec chmod 2775 {} +
+  find "$d" -type f -exec chmod ug+rw,o+r {} +
+  setfacl -R $acl "$d"
+  echo "  $d: group www-data can read and write (also new files: default ACL), others can read"
+  exit 0
+fi
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+find "$d" \( ! -group www-data -o \( -type d ! -perm 2775 \) -o \( -type f ! -perm -664 \) \) -print0 > "$list"
+n=$(tr -cd '\0' < "$list" | wc -c)
+if [ "$n" -gt 0 ]; then
+  xargs -0 -r chgrp www-data < "$list"
+  # Folders: their own rights and the default ACL; files: their rights and the ACL.
+  find "$d" -type d ! -perm 2775 -exec chmod 2775 {} +
+  xargs -0 -r chmod ug+rw,o+r < "$list"
+  xargs -0 -r setfacl $acl < "$list" 2>/dev/null || true
+fi
+echo "  $d: group www-data can read and write (also new files: default ACL), others can read ($n fixed)""#;
 
 /// Restores www-data read/write access to gamedata; [`PERMISSIONS_SCRIPT`] holds it. Run it again after copying
 /// assets in.

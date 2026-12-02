@@ -105,17 +105,40 @@ impl Names {
     }
 }
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// The bytes as lowercase hex, in one string (every packet of a recording goes through this).
 fn hex(body: &[u8]) -> String {
-    body.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(body.len() * 2);
+    for b in body {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 15) as usize] as char);
+    }
+    out
 }
 
 /// A hex dump with offsets and the printable characters, 16 bytes a line.
 pub fn hex_dump(body: &[u8]) -> String {
-    let mut out = String::new();
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(body.len() / 16 * 80 + 80);
     for (row, chunk) in body.chunks(16).enumerate() {
-        let bytes: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
-        let text: String = chunk.iter().map(|b| if (0x20..0x7f).contains(b) { *b as char } else { '.' }).collect();
-        out.push_str(&format!("    {:06x}  {:<48}  {text}\n", row * 16, bytes.join(" ")));
+        let _ = write!(out, "    {:06x}  ", row * 16);
+        for i in 0..16 {
+            match chunk.get(i) {
+                Some(b) => {
+                    out.push(HEX[(b >> 4) as usize] as char);
+                    out.push(HEX[(b & 15) as usize] as char);
+                }
+                None => out.push_str("  "),
+            }
+            if i < 15 {
+                out.push(' ');
+            }
+        }
+        // The hex column is 48 wide (47 used), then two spaces.
+        out.push_str("   ");
+        out.extend(chunk.iter().map(|b| if (0x20..0x7f).contains(b) { *b as char } else { '.' }));
+        out.push('\n');
     }
     out
 }
@@ -148,8 +171,8 @@ impl PacketLog {
         let t = self.started.elapsed().as_millis();
         let name = names.name(to_server, header);
         let line = Line { t, dir: if to_server { "out" } else { "in" }, header, name, length: body.len(), hex: hex(body) };
-        if let Ok(json) = serde_json::to_string(&line) {
-            let _ = writeln!(self.all, "{json}");
+        if serde_json::to_writer(&mut self.all, &line).is_ok() {
+            let _ = self.all.write_all(b"\n");
         }
         self.packets += 1;
         if let Some(kind) = names.wired(to_server, header) {
@@ -218,6 +241,27 @@ pub fn readme(host: &str, client_type: &str, hotel_version: &str, profile: &str,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hex_is_as_before() {
+        fn old_hex(body: &[u8]) -> String {
+            body.iter().map(|b| format!("{b:02x}")).collect()
+        }
+        fn old_dump(body: &[u8]) -> String {
+            let mut out = String::new();
+            for (row, chunk) in body.chunks(16).enumerate() {
+                let bytes: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+                let text: String = chunk.iter().map(|b| if (0x20..0x7f).contains(b) { *b as char } else { '.' }).collect();
+                out.push_str(&format!("    {:06x}  {:<48}  {text}\n", row * 16, bytes.join(" ")));
+            }
+            out
+        }
+        for length in 0..100 {
+            let body: Vec<u8> = (0..length).map(|i| (i * 37 + 11) as u8).collect();
+            assert_eq!(hex(&body), old_hex(&body), "{length}");
+            assert_eq!(hex_dump(&body), old_dump(&body), "{length}");
+        }
+    }
+
     use super::*;
     use crate::wire::Writer;
 

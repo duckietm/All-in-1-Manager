@@ -198,6 +198,10 @@ if ! mariadb "$stage" < "$sql" > "$out" 2>&1; then
   fail "Reading the catalogue failed (see above). The hotel database was not changed."
 fi
 columns() { mariadb -N -e "SELECT column_name FROM information_schema.columns WHERE table_schema = '$1' AND table_name = '$2' ORDER BY ordinal_position"; }
+# Only the tables the export recreates (DROP TABLE) are the catalogue's to replace. Others it only adds rows to, such as
+# emulator_settings (its catalogue settings, "added or updated; every other setting of the target hotel stays"): those
+# rows are merged in, and the rest of the hotel's table stays as it is.
+replaced=" $(grep -oE '^DROP TABLE IF EXISTS `[A-Za-z0-9_]+`' "$sql" | cut -d'`' -f2 | paste -sd' ' -) "
 {
   echo "SET FOREIGN_KEY_CHECKS = 0; SET UNIQUE_CHECKS = 0; SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';"
   for t in $(mariadb -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$stage' ORDER BY table_name"); do
@@ -207,10 +211,19 @@ columns() { mariadb -N -e "SELECT column_name FROM information_schema.columns WH
       both=$(printf '%s\n' "$theirs" | grep -Fxf <(printf '%s\n' "$mine") | sed 's/.*/`&`/' | paste -sd, - || true)
       kept=$(printf '%s\n' "$mine" | grep -vFxf <(printf '%s\n' "$theirs") | paste -sd' ' - || true)
       dropped=$(printf '%s\n' "$theirs" | grep -vFxf <(printf '%s\n' "$mine") | paste -sd' ' - || true)
-      [ -n "$kept" ] && echo "  $t: the hotel's own columns stay with their defaults: $kept" >&2
       [ -n "$dropped" ] && echo "  $t: columns of the catalogue this emulator does not have are left out: $dropped" >&2
-      echo "DELETE FROM \`$db\`.\`$t\`;"
-      echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\`;"
+      case "$replaced" in
+        *" $t "*)
+          [ -n "$kept" ] && echo "  $t: the hotel's own columns stay with their defaults: $kept" >&2
+          echo "DELETE FROM \`$db\`.\`$t\`;"
+          echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\`;"
+          ;;
+        *)
+          echo "  $t: $(mariadb -N -e "SELECT COUNT(*) FROM \`$stage\`.\`$t\`") row(s) added or updated; the hotel's other rows stay" >&2
+          update=$(printf '%s\n' "$both" | tr ',' '\n' | sed 's/.*/& = VALUES(&)/' | paste -sd, -)
+          echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\` ON DUPLICATE KEY UPDATE $update;"
+          ;;
+      esac
     else
       echo "  $t: new in $db, made as in the catalogue" >&2
       echo "CREATE TABLE \`$db\`.\`$t\` LIKE \`$stage\`.\`$t\`;"
@@ -353,6 +366,15 @@ mod tests {
         );
         assert_eq!(version_of("SET NAMES utf8mb4;"), None);
         assert_eq!(version_of(""), None);
+    }
+
+    #[test]
+    fn only_the_tables_the_export_recreates_are_replaced() {
+        // emulator_settings is only added to by the export: merged, never emptied (the hotel's other settings stay).
+        assert!(INSTALL.contains("^DROP TABLE IF EXISTS"));
+        assert!(INSTALL.contains("ON DUPLICATE KEY UPDATE $update;"));
+        let replace = INSTALL.find("DELETE FROM").unwrap();
+        assert!(INSTALL[..replace].contains("*\" $t \"*)"), "DELETE only in the branch of the recreated tables");
     }
 
     #[test]

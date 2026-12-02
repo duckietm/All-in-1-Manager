@@ -1121,7 +1121,9 @@ emulator and Octane); the furniture files and catalogue icons come from [Deploy 
    layout stays the emulator's: a column the emulator's migrations added since (such as `recycler_prizes.chat_style_id`)
    stays with its default, a column of the catalogue the emulator lacks is left out, and a table the hotel lacks is made
    as in the catalogue; the log lists them. (Recreating the tables as the SQL has them made Polaris refuse to start:
-   "missing column ...".) A failed import puts the database back; SQL that cannot be read changes nothing.
+   "missing column ...".) Only the tables the export recreates (`DROP TABLE`) are replaced. A table it only adds rows
+   to, `emulator_settings`, is merged: its catalogue settings are added or updated, and every other setting (with its
+   comment) stays as it is. A failed import puts the database back; SQL that cannot be read changes nothing.
 5. **Furniture language** (see below).
 6. **Start the emulator**, once, and wait until it has loaded. It also starts when a step above failed. When it does
    not load with the new catalogue, the database (from the backup of step 4) and the old `FurnitureData.json` go back

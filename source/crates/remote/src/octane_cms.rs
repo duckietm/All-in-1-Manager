@@ -442,10 +442,28 @@ fn stop_service() -> String {
 }
 
 const START_SERVICE: &str = r#"{{Environment}}
-pid=$(ss -Hltnp "sport = :{{Port}}" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)
-if [ -n "$pid" ] && [ "$(readlink /proc/$pid/cwd)" != {{Directory}} ]; then
-  ps -o pid=,user=,args= -p "$pid" | sed 's/^/  /'
-  fail "Port {{Port}} is used by another program (above): Octane CMS runs on 127.0.0.1:{{Port}}. Stop that program first."
+listener() { ss -Hltnp "sport = :{{Port}}" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2; }
+# Octane CMS of an earlier run: its service, or its server started from this folder, also when the folder was deleted
+# and cloned again since (the old process keeps running from the deleted files, "(deleted)" after its folder).
+ours() {
+  grep -qs '{{Service}}\.service' "/proc/$1/cgroup" ||
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qF '{{Directory}}/build' ||
+    readlink "/proc/$1/cwd" 2>/dev/null | grep -q '^{{Directory}}\( (deleted)\)\?$'
+}
+pid=$(listener)
+if [ -n "$pid" ]; then
+  if ours "$pid"; then
+    echo "> Port {{Port}}: the Octane CMS that ran before (pid $pid) is stopped first"
+    {{StopService}}
+    for i in $(seq 1 10); do [ -z "$(listener)" ] && break; sleep 1; done
+    pid=$(listener)
+    if [ -n "$pid" ] && ours "$pid"; then kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null || true; fi
+  fi
+  pid=$(listener)
+  if [ -n "$pid" ]; then
+    ps -o pid=,user=,args= -p "$pid" | sed 's/^/  /'
+    fail "Port {{Port}} is used by another program (above): Octane CMS runs on 127.0.0.1:{{Port}}. Stop that program first."
+  fi
 fi
 echo "> {{ServiceFile}}"
 cat > {{ServiceFile}} <<'UNIT'

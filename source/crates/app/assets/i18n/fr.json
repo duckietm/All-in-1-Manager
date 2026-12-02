@@ -4315,5 +4315,13 @@
   "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "Le CMS de github.com/ObjectRetros/atomcms, entièrement configuré.",
   ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", puis les nouveaux réglages de .env.example ajoutés à .env et les chemins de ce serveur remplis (tes propres valeurs restent) et vérifiés, puis npm ci et le build, et le service octane-cms est redémarré : le site est absent quelques secondes. Octane et l'émulateur ne changent pas.",
   ".env: new settings and check": ".env : nouveaux réglages et vérification",
-  "checked": "vérifié"
+  "checked": "vérifié",
+  "No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.": "Pas de PHP : NGINX refuse toute requête vers un script PHP sur le site de l'hôtel et celui du CMS, et avec la case ci-dessous cochée, PHP-FPM et les paquets PHP sont retirés du serveur (moins de mémoire, rien qui puisse exécuter un script glissé par quelqu'un). PHP reste tant qu'un autre site actif l'utilise.",
+  "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS tourne sur Node.js. PHP-FPM est arrêté et les paquets PHP et Composer sont retirés. Choisir plus tard AtomCMS ou ton propre CMS PHP : relance d'abord l'étape PHP.",
+  "Remove PHP (not needed)": "Retirer PHP (inutile)",
+  "Remove PHP from the server (recommended)": "Retirer PHP du serveur (recommandé)",
+  "kept: {sites} still uses it": "gardé : {sites} l'utilise encore",
+  "Skip what is installed": "Passer ce qui est installé",
+  "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Passe chaque étape déjà installée et s'arrête à chacune qui manque (comme un dossier supprimé), pour n'installer que ce qui n'est pas là. Après une étape réussie, la suivante s'ouvre.",
+  "{title} is installed: skipped.": "{title} est installé : passé."
 }

@@ -84,6 +84,10 @@ server {
 
     autoindex     off;
     server_tokens off;
+    # No PHP on this site: a request for a PHP script is refused, wherever the file is.
+    if ($uri ~* "\.(php[0-9]*|phtml|phar)(/|$)") {
+        return 404;
+    }
 
     # The visitor's address from X-Forwarded-For, past Traefik (and Cloudflare), as for the hotel site.
     include /etc/nginx/hotel-real-ip.conf;

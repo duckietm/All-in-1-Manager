@@ -7,6 +7,7 @@ use aio_core::settings::{self as core_settings, InstallerSettings, BRANCH_CHOICE
 use aio_remote::atom_cms::AtomCmsState;
 use aio_remote::git_clone::{self, CloneTargetKind};
 use aio_remote::web_access::{self, WebAccessSettings};
+use aio_remote::php::{self, PhpRemoval};
 use aio_remote::{cms_site, fail, octane, octane_cms, Server};
 use async_trait::async_trait;
 use eframe::egui;
@@ -25,11 +26,13 @@ struct Form {
     hotel_name: String,
     /// main or dev, from Settings → Repository branches; a change here is saved back there.
     branch: &'static str,
+    /// Octane CMS needs no PHP: PHP-FPM and its packages go, when no other site still uses them.
+    remove_php: bool,
 }
 
 impl Default for Form {
     fn default() -> Self {
-        Self { hotel_name: String::new(), branch: core_settings::choice_for(&InstallerSettings::load().branch_for(octane_cms::GITHUB)).branch }
+        Self { hotel_name: String::new(), branch: core_settings::choice_for(&InstallerSettings::load().branch_for(octane_cms::GITHUB)).branch, remove_php: true }
     }
 }
 
@@ -94,6 +97,7 @@ impl InstallStep for OctaneCmsStep {
                     &[("first", &cms_site::FIRST_PORT.to_string()), ("last", &cms_site::LAST_PORT.to_string())],
                 ),
                 t("EpicNext CMS of an earlier version is stopped and taken away (its folder /var/www/epicnext stays).").into(),
+                t("No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.").into(),
             ],
             footnote: Some(t("Run the full server installation first (at least NGINX, MariaDB, Dev tools, the clones, Emulator, Web access and Octane). One CMS is the website at a time: this replaces AtomCMS or your own CMS as the site (their files stay).").into()),
         }
@@ -107,6 +111,7 @@ impl InstallStep for OctaneCmsStep {
             n("npm ci and build"),
             n("Octane on /client: configure and build"),
             n("Start Octane CMS, NGINX (own port) and Traefik"),
+            n("Remove PHP (not needed)"),
             n("Test the CMS, /client and /api"),
         ]
         .iter()
@@ -132,6 +137,9 @@ impl InstallStep for OctaneCmsStep {
                 }
             });
         hint(ui, palette, &tf("github.com/{repository}: main is the stable version, dev the newest changes. The dashboard and Tools → Update Octane CMS follow this choice.", &[("repository", octane_cms::GITHUB)]));
+        ui.add_space(4.0);
+        ui.checkbox(&mut form.remove_php, t("Remove PHP from the server (recommended)"));
+        hint(ui, palette, t("Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first."));
     }
 
     fn validate(&self) -> Option<String> {
@@ -185,9 +193,9 @@ impl InstallStep for OctaneCmsStep {
     }
 
     async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
-        let (hotel_name, branch) = {
+        let (hotel_name, branch, remove_php) = {
             let form = self.form.lock();
-            (form.hotel_name.trim().to_string(), form.branch)
+            (form.hotel_name.trim().to_string(), form.branch, form.remove_php)
         };
         // The choice is the same as on the Settings page: the dashboard and the update tool follow it.
         let mut settings = InstallerSettings::load();
@@ -252,6 +260,18 @@ impl InstallStep for OctaneCmsStep {
         web_access::configure_routes(server, &site, &log).await?;
         octane::publish(server, &site, &log).await?;
         ui.done(&tf("Octane CMS on / (port {port}), Octane on /client/", &[("port", &port.to_string())]));
+
+        // After the switch: the CMS that was the site before no longer has an enabled NGINX site.
+        if remove_php {
+            match php::remove(server, &log).await? {
+                PhpRemoval::Removed(_) => ui.done(t("removed")),
+                PhpRemoval::NotInstalled => ui.done(t("not installed")),
+                PhpRemoval::Kept(sites) => ui.done(&tf("kept: {sites} still uses it", &[("sites", &sites)])),
+            }
+        } else {
+            log("> PHP stays (the box was not ticked); NGINX refuses PHP scripts on the hotel and CMS sites all the same");
+            ui.done(t("kept"));
+        }
 
         octane_cms::test(server, &site, &log).await?;
         ui.done("OK");

@@ -62,6 +62,10 @@ server {
 
     autoindex     off;
     server_tokens off;
+    # No PHP on this site: a request for a PHP script is refused, wherever the file is.
+    if ($uri ~* "\.(php[0-9]*|phtml|phar)(/|$)") {
+        return 404;
+    }
 
     # The visitor's address from X-Forwarded-For, read from the right past the trusted proxies: Traefik on
     # 127.0.0.1 and, behind Cloudflare, Cloudflare's ranges (in the real-IP file).

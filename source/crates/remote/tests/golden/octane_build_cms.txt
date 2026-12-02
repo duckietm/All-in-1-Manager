@@ -114,11 +114,21 @@ yarn install && yarn build
 BUILD
 chmod 755 /var/www/Octane/build.sh
 cd /var/www/Octane
-echo "> cd /var/www/Octane && yarn build"
-start=$(date +%s)
-rc=$(mktemp)
-(yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
-code=$(cat "$rc"); rm -f "$rc"
-[ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
-[ -f /var/www/Octane/dist/index.html ] || fail "yarn build did not create /var/www/Octane/dist/index.html (see above)."
-echo "  dist/ is $(du -sh /var/www/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+# What the build is made from: both clones (commit and local changes), the configuration, package.json, Node.js and
+# the client path. The same as last time and dist/ is there: the build is skipped (a re-run of a step, or a CMS step
+# that only had to put the CMS back). A git pull, a changed setting or a deleted dist/ builds again.
+tree() { git -c safe.directory="$1" -C "$1" rev-parse 'HEAD^{tree}' 2>/dev/null; git -c safe.directory="$1" -C "$1" status --porcelain 2>/dev/null; git -c safe.directory="$1" -C "$1" diff HEAD 2>/dev/null; }
+stamp=$({ tree /var/www/Octane; tree /var/www/Octane-Renderer; find /var/www/Octane/public/configuration /var/www/Octane/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
+if [ -f /var/www/Octane/dist/index.html ] && [ "$(cat /var/www/Octane/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/Octane/dist)"
+else
+  echo "> cd /var/www/Octane && yarn build"
+  start=$(date +%s)
+  rc=$(mktemp)
+  (yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
+  code=$(cat "$rc"); rm -f "$rc"
+  [ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
+  [ -f /var/www/Octane/dist/index.html ] || fail "yarn build did not create /var/www/Octane/dist/index.html (see above)."
+  echo "$stamp" > /var/www/Octane/.git/all-in-1-build
+  echo "  dist/ is $(du -sh /var/www/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+fi

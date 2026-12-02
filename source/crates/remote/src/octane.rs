@@ -808,14 +808,24 @@ yarn install && yarn build
 BUILD
 chmod 755 {{Octane}}/build.sh
 cd {{Octane}}
-echo "> cd {{Octane}} && yarn build"
-start=$(date +%s)
-rc=$(mktemp)
-(yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
-code=$(cat "$rc"); rm -f "$rc"
-[ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
-[ -f {{Dist}}/index.html ] || fail "yarn build did not create {{Dist}}/index.html (see above)."
-echo "  dist/ is $(du -sh {{Dist}} | cut -f1), built in $(( $(date +%s) - start )) seconds""#;
+# What the build is made from: both clones (commit and local changes), the configuration, package.json, Node.js and
+# the client path. The same as last time and dist/ is there: the build is skipped (a re-run of a step, or a CMS step
+# that only had to put the CMS back). A git pull, a changed setting or a deleted dist/ builds again.
+tree() { git -c safe.directory="$1" -C "$1" rev-parse 'HEAD^{tree}' 2>/dev/null; git -c safe.directory="$1" -C "$1" status --porcelain 2>/dev/null; git -c safe.directory="$1" -C "$1" diff HEAD 2>/dev/null; }
+stamp=$({ tree {{Octane}}; tree {{Renderer}}; find {{Octane}}/public/configuration {{Octane}}/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo {{ClientPath}}; } | sha256sum | cut -c1-32)
+if [ -f {{Dist}}/index.html ] && [ "$(cat {{Octane}}/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build ({{Dist}})"
+else
+  echo "> cd {{Octane}} && yarn build"
+  start=$(date +%s)
+  rc=$(mktemp)
+  (yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
+  code=$(cat "$rc"); rm -f "$rc"
+  [ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
+  [ -f {{Dist}}/index.html ] || fail "yarn build did not create {{Dist}}/index.html (see above)."
+  echo "$stamp" > {{Octane}}/.git/all-in-1-build
+  echo "  dist/ is $(du -sh {{Dist}} | cut -f1), built in $(( $(date +%s) - start )) seconds"
+fi"#;
 
 /// Writes build.sh for later rebuilds, then builds.
 pub async fn build(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>) -> Result<()> {

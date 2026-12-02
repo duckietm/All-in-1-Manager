@@ -134,6 +134,14 @@ by the wizard.
 
 ## Install New Server, step by step
 
+**Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
+installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
+(such as `/var/www/Octane`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a
+run of Install New Server only stops at what has to come back. You still press its install button (its settings are
+shown first); after a step that ran well the next one opens. Without the box, every step waits for **Skip** or
+install. Octane is only rebuilt when something it is built from changed: Octane, Octane-Renderer (their commits and
+local changes), the configuration, `package.json`, Node.js or the client path, or when `dist/` is gone.
+
 ### Logging in (before the steps)
 
 When the program starts, it asks for the server first. **One login is used for everything**: Install New Server,
@@ -910,6 +918,10 @@ Octane CMS** follow it. Then:
    `.phtml`, `.phar`, also `/x.php/...`) on the hotel site and the Octane CMS site, before any location, so a script
    in gamedata or an upload folder is neither run nor handed out. Only a PHP CMS's own site keeps PHP.
 9. **Test** through Traefik: Octane CMS on `/`, Octane on `/client/` and Polaris' `/api/health`.
+
+Deleted `/var/www/octane-cms` (or it is broken)? Run the addon again: it clones and builds Octane CMS again, keeps
+Octane's build when nothing changed for it, and stops the Octane CMS that still runs from the deleted folder before it
+starts the new one. Only another program on port 3003 stops the step.
 
 Then register on `/register` (or log in with an account the hotel already has), make it admin in the SQL Editor
 (`UPDATE users SET rank = 7 WHERE username = 'yourname';`), log in again and open `/housekeeping` (rank 7 or higher).

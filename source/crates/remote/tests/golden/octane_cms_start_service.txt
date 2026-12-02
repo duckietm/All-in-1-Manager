@@ -99,10 +99,29 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
-pid=$(ss -Hltnp "sport = :3003" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)
-if [ -n "$pid" ] && [ "$(readlink /proc/$pid/cwd)" != /var/www/octane-cms ]; then
-  ps -o pid=,user=,args= -p "$pid" | sed 's/^/  /'
-  fail "Port 3003 is used by another program (above): Octane CMS runs on 127.0.0.1:3003. Stop that program first."
+listener() { ss -Hltnp "sport = :3003" 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2; }
+# Octane CMS of an earlier run: its service, or its server started from this folder, also when the folder was deleted
+# and cloned again since (the old process keeps running from the deleted files, "(deleted)" after its folder).
+ours() {
+  grep -qs 'octane-cms\.service' "/proc/$1/cgroup" ||
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qF '/var/www/octane-cms/build' ||
+    readlink "/proc/$1/cwd" 2>/dev/null | grep -q '^/var/www/octane-cms\( (deleted)\)\?$'
+}
+pid=$(listener)
+if [ -n "$pid" ]; then
+  if ours "$pid"; then
+    echo "> Port 3003: the Octane CMS that ran before (pid $pid) is stopped first"
+    if [ -d /run/systemd/system ]; then systemctl stop octane-cms 2>/dev/null || true
+else pkill -u www-data -f '/var/www/octane-cms/build' 2>/dev/null || true; fi
+    for i in $(seq 1 10); do [ -z "$(listener)" ] && break; sleep 1; done
+    pid=$(listener)
+    if [ -n "$pid" ] && ours "$pid"; then kill "$pid" 2>/dev/null; sleep 2; kill -9 "$pid" 2>/dev/null || true; fi
+  fi
+  pid=$(listener)
+  if [ -n "$pid" ]; then
+    ps -o pid=,user=,args= -p "$pid" | sed 's/^/  /'
+    fail "Port 3003 is used by another program (above): Octane CMS runs on 127.0.0.1:3003. Stop that program first."
+  fi
 fi
 echo "> /etc/systemd/system/octane-cms.service"
 cat > /etc/systemd/system/octane-cms.service <<'UNIT'

@@ -4320,5 +4320,8 @@
   "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS draait op Node.js. PHP-FPM wordt gestopt en de PHP-pakketten en Composer worden verwijderd. Later AtomCMS of een eigen PHP-CMS kiezen: voer dan eerst de PHP-stap opnieuw uit.",
   "Remove PHP (not needed)": "PHP verwijderen (niet nodig)",
   "Remove PHP from the server (recommended)": "PHP van de server verwijderen (aanbevolen)",
-  "kept: {sites} still uses it": "behouden: {sites} gebruikt het nog"
+  "kept: {sites} still uses it": "behouden: {sites} gebruikt het nog",
+  "Skip what is installed": "Overslaan wat al geïnstalleerd is",
+  "Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.": "Slaat elke stap over die al geïnstalleerd is en stopt bij elke stap die ontbreekt (zoals een verwijderde map), zodat je alleen installeert wat er niet is. Na een geslaagde stap opent de volgende vanzelf.",
+  "{title} is installed: skipped.": "{title} is geïnstalleerd: overgeslagen."
 }

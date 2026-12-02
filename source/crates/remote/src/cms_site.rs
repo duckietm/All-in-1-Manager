@@ -111,7 +111,7 @@ const CONFIG: &str = r#"# {{name}}: the hotel's website (written by All-in-1 Man
 
     autoindex     off;
     server_tokens off;
-
+{{noPhp}}
     # The visitor's address from X-Forwarded-For, past Traefik (and Cloudflare), as for the hotel site.
     include {{RealIpFile}};
     real_ip_header    X-Forwarded-For;
@@ -166,7 +166,8 @@ fn config(site: &WebAccessSettings, name: &str, root: &str, php: bool, proxy: Op
             ("name", name),
         ],
     );
-    fill(&text, &[("proxyHttp", &proxy_http), ("files", &files), ("locations", &locations)])
+    let no_php = if php { "" } else { hotel_site::NO_PHP };
+    fill(&text, &[("proxyHttp", &proxy_http), ("files", &files), ("locations", &locations), ("noPhp", no_php)])
 }
 
 const WRITE: &str = r#"[ -d /etc/nginx/sites-available ] || fail "NGINX is not installed with sites-available. Run the NGINX step first."

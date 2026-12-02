@@ -4315,5 +4315,10 @@
   "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "Das CMS von github.com/ObjectRetros/atomcms, vollständig eingerichtet.",
   ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", dann neue Einstellungen aus .env.example zu .env hinzugefügt und die Pfade dieses Servers eingetragen (deine eigenen Werte bleiben) und geprüft, dann npm ci und der Build, und der Dienst octane-cms wird neu gestartet: die Website ist ein paar Sekunden weg. Octane und der Emulator ändern sich nicht.",
   ".env: new settings and check": ".env: neue Einstellungen und Prüfung",
-  "checked": "geprüft"
+  "checked": "geprüft",
+  "No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.": "Kein PHP: NGINX weist jede Anfrage nach einem PHP-Skript auf der Hotel- und CMS-Seite ab, und mit angehaktem Kästchen unten werden PHP-FPM und die PHP-Pakete vom Server entfernt (weniger Speicher, nichts, das ein eingeschleustes Skript ausführen kann). PHP bleibt, solange eine andere aktive Seite es noch nutzt.",
+  "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS läuft auf Node.js. PHP-FPM wird gestoppt, und die PHP-Pakete und Composer werden entfernt. Später AtomCMS oder ein eigenes PHP-CMS wählen: führe zuerst den PHP-Schritt erneut aus.",
+  "Remove PHP (not needed)": "PHP entfernen (nicht nötig)",
+  "Remove PHP from the server (recommended)": "PHP vom Server entfernen (empfohlen)",
+  "kept: {sites} still uses it": "behalten: {sites} nutzt es noch"
 }

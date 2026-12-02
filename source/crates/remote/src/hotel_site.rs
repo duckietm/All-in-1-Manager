@@ -47,6 +47,14 @@ pub fn real_ip_script(site: &WebAccessSettings) -> String {
     )
 }
 
+/// For a site without PHP: a request for a PHP script is refused before any location, also one in a folder others can
+/// write to (gamedata, uploads), so no script runs or is handed out, whatever lands on the disk.
+pub const NO_PHP: &str = r#"    # No PHP on this site: a request for a PHP script is refused, wherever the file is.
+    if ($uri ~* "\.(php[0-9]*|phtml|phar)(/|$)") {
+        return 404;
+    }
+"#;
+
 /// PHP for a CMS: Laravel-style front controller, PHP-FPM 8.5, no .htaccess files served. (PhpLocations)
 pub fn php_locations() -> String {
     crate::script::fill(PHP_LOCATIONS, &[("Socket", crate::php::SOCKET)])
@@ -214,7 +222,7 @@ server {
 
     autoindex     off;
     server_tokens off;
-
+{{noPhp}}
     # The visitor's address from X-Forwarded-For, read from the right past the trusted proxies: Traefik on
     # 127.0.0.1 and, behind Cloudflare, Cloudflare's ranges (in the real-IP file).
     include {{RealIpFile}};
@@ -323,7 +331,9 @@ pub fn config(site: &WebAccessSettings) -> String {
             ("hsts", hsts),
         ],
     );
-    fill(&text, &[("locations", &locations), ("Preflight", PREFLIGHT), ("Cors", CORS)])
+    // Only an AtomCMS of the time before CMS sites had their own port runs PHP on this site.
+    let no_php = if site.atom_cms && !site.cms_on_own_port() { "" } else { NO_PHP };
+    fill(&text, &[("locations", &locations), ("Preflight", PREFLIGHT), ("Cors", CORS), ("noPhp", no_php)])
 }
 
 const REAL_IP: &str = r##"realip={{RealIpFile}}
@@ -423,6 +433,18 @@ fn write_script_for(site: &WebAccessSettings, root: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn php_is_refused_unless_a_cms_on_this_site_runs_it() {
+        let octane = WebAccessSettings::new("hotel.example.com", true, false);
+        assert!(config(&octane).contains(NO_PHP));
+        let cms = WebAccessSettings { octane_cms: true, cms_port: 88, ..octane.clone() };
+        assert!(config(&cms).contains(NO_PHP));
+        // AtomCMS from before CMS sites had their own port runs PHP on this site.
+        let legacy = WebAccessSettings { atom_cms: true, ..octane };
+        assert!(!config(&legacy).contains(NO_PHP));
+        assert!(config(&legacy).contains("fastcgi_pass"));
+    }
 
     #[test]
     fn escape_and_names() {

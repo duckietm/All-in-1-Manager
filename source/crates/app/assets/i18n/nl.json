@@ -4315,5 +4315,10 @@
   "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "Het CMS van github.com/ObjectRetros/atomcms, volledig ingesteld.",
   ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", daarna nieuwe instellingen uit .env.example toegevoegd aan .env en de paden van deze server ingevuld (je eigen waarden blijven) en gecontroleerd, daarna npm ci en de build, en de octane-cms-service wordt herstart: de website is een paar seconden weg. Octane en de emulator veranderen niet.",
   ".env: new settings and check": ".env: nieuwe instellingen en controle",
-  "checked": "gecontroleerd"
+  "checked": "gecontroleerd",
+  "No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.": "Geen PHP: NGINX weigert elk verzoek om een PHP-script op de hotel- en CMS-site, en met het vakje hieronder aangevinkt worden PHP-FPM en de PHP-pakketten van de server verwijderd (minder geheugen, niets dat een binnengesmokkeld script kan uitvoeren). PHP blijft zolang een andere actieve site het nog gebruikt.",
+  "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS draait op Node.js. PHP-FPM wordt gestopt en de PHP-pakketten en Composer worden verwijderd. Later AtomCMS of een eigen PHP-CMS kiezen: voer dan eerst de PHP-stap opnieuw uit.",
+  "Remove PHP (not needed)": "PHP verwijderen (niet nodig)",
+  "Remove PHP from the server (recommended)": "PHP van de server verwijderen (aanbevolen)",
+  "kept: {sites} still uses it": "behouden: {sites} gebruikt het nog"
 }

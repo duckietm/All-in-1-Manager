@@ -4315,5 +4315,10 @@
   "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "CMS osoitteesta github.com/ObjectRetros/atomcms, asennettu kokonaan.",
   ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", sitten .env.examplen uudet asetukset lisätään .env-tiedostoon ja tämän palvelimen polut täytetään (omat arvosi säilyvät) ja tarkistetaan, sitten npm ci ja käännös, ja octane-cms-palvelu käynnistetään uudelleen: sivusto on poissa muutaman sekunnin. Octane ja emulaattori eivät muutu.",
   ".env: new settings and check": ".env: uudet asetukset ja tarkistus",
-  "checked": "tarkistettu"
+  "checked": "tarkistettu",
+  "No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.": "Ei PHP:tä: NGINX hylkää jokaisen PHP-skriptin pyynnön hotellin ja CMS:n sivustolla, ja kun alla oleva ruutu on valittuna, PHP-FPM ja PHP-paketit poistetaan palvelimelta (vähemmän muistia, ei mitään, mikä voisi ajaa jonkun ujuttaman skriptin). PHP jää, niin kauan kuin jokin toinen käytössä oleva sivusto käyttää sitä.",
+  "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS toimii Node.js:llä. PHP-FPM pysäytetään ja PHP-paketit ja Composer poistetaan. Jos valitset myöhemmin AtomCMS:n tai oman PHP-CMS:n: aja ensin PHP-vaihe uudelleen.",
+  "Remove PHP (not needed)": "Poista PHP (ei tarvita)",
+  "Remove PHP from the server (recommended)": "Poista PHP palvelimelta (suositeltu)",
+  "kept: {sites} still uses it": "jäi: {sites} käyttää sitä yhä"
 }

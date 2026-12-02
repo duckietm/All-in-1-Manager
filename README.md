@@ -902,7 +902,14 @@ Octane CMS** follow it. Then:
    AtomCMS and the RCON port. Its NGINX site (see Ports above) passes the site to it and serves the built files
    (`/_app/immutable/`, cached for a year) itself. Traefik sends `/client` and `/client/` to the hotel site.
    `hotel.env` gets `CMS=octanecms`.
-8. **Test** through Traefik: Octane CMS on `/`, Octane on `/client/` and Polaris' `/api/health`.
+8. **No PHP**: Octane CMS runs on Node.js, so PHP is not needed. With **Remove PHP from the server (recommended)**
+   ticked (the default), PHP-FPM is stopped and every PHP package and Composer is purged: less memory in use, and
+   nothing on the server that can run a PHP script someone manages to upload. PHP stays while another enabled NGINX
+   site still passes requests to it (the log names it). Choosing AtomCMS or a PHP CMS of your own later: run the PHP
+   step again first. Whether ticked or not, NGINX refuses (404) every request for a PHP script (`.php`, `.php7`,
+   `.phtml`, `.phar`, also `/x.php/...`) on the hotel site and the Octane CMS site, before any location, so a script
+   in gamedata or an upload folder is neither run nor handed out. Only a PHP CMS's own site keeps PHP.
+9. **Test** through Traefik: Octane CMS on `/`, Octane on `/client/` and Polaris' `/api/health`.
 
 Then register on `/register` (or log in with an account the hotel already has), make it admin in the SQL Editor
 (`UPDATE users SET rank = 7 WHERE username = 'yourname';`), log in again and open `/housekeeping` (rank 7 or higher).

@@ -4315,5 +4315,10 @@
   "The CMS of github.com/ObjectRetros/atomcms, set up completely.": "github.com/ObjectRetros/atomcms adresindeki CMS, tamamen kurulur.",
   ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", ardından .env.example'daki yeni ayarlar .env'e eklenir ve bu sunucunun yolları doldurulup (kendi değerlerin kalır) kontrol edilir, sonra npm ci ve derleme yapılır ve octane-cms servisi yeniden başlatılır: web sitesi birkaç saniye kapalı olur. Octane ve emülatör değişmez.",
   ".env: new settings and check": ".env: yeni ayarlar ve kontrol",
-  "checked": "kontrol edildi"
+  "checked": "kontrol edildi",
+  "No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.": "PHP yok: NGINX, otel ve CMS sitesinde bir PHP betiğine yapılan her isteği reddeder; aşağıdaki kutu işaretliyse PHP-FPM ve PHP paketleri sunucudan kaldırılır (daha az bellek, birinin sokuşturduğu bir betiği çalıştırabilecek hiçbir şey yok). Başka bir etkin site kullandığı sürece PHP kalır.",
+  "Octane CMS runs on Node.js. PHP-FPM is stopped and the PHP packages and Composer are removed. Choosing AtomCMS or a PHP CMS of your own later: run the PHP step again first.": "Octane CMS Node.js üzerinde çalışır. PHP-FPM durdurulur, PHP paketleri ve Composer kaldırılır. Daha sonra AtomCMS'i veya kendi PHP CMS'ini seçersen: önce PHP adımını yeniden çalıştır.",
+  "Remove PHP (not needed)": "PHP'yi kaldır (gerekli değil)",
+  "Remove PHP from the server (recommended)": "PHP'yi sunucudan kaldır (önerilen)",
+  "kept: {sites} still uses it": "kaldı: {sites} hâlâ kullanıyor"
 }

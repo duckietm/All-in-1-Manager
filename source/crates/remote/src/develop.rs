@@ -509,14 +509,24 @@ sed -i -E {{replace}} .env
 chmod 640 .env
 chown www-data:www-data .env
 
-# Its database login on the dev database too (the same rights it has on the hotel's).
+# Its database login on the dev database too (the same rights it has on the hotel's), for every host the account
+# has (an account from AtomCMS or made by hand can be '%' or another host instead of localhost).
 user=$(env_get DB_USERNAME)
-case "$user" in ''|*[!A-Za-z0-9_]*) echo "  DB_USERNAME '$user': give it access to $db yourself" ;; *)
-  for h in $(mariadb -N -e "SELECT Host FROM mysql.user WHERE User = '$user' AND Host IN ('localhost', '127.0.0.1')"); do
+case "$user" in ''|*[!A-Za-z0-9_.-]*) echo "  DB_USERNAME '$user': give it access to $db yourself" ;; *)
+  for h in $(mariadb -N -e "SELECT Host FROM mysql.user WHERE User = '$user'"); do
     mariadb -e "GRANT {{CmsPrivileges}} ON \`$db\`.* TO '$user'@'$h'; FLUSH PRIVILEGES;"
     echo "  $user@$h may use $db"
   done ;;
 esac
+# The CMS' own login on the dev database, over TCP as Node connects; a refusal now is clearer than its 503 later.
+host=$(env_get DB_HOST)
+case "$host" in ''|localhost) host=127.0.0.1 ;; esac
+port=$(env_get DB_PORT)
+if ! out=$(MYSQL_PWD="$(env_get DB_PASSWORD)" mariadb --protocol=TCP -h "$host" -P "${port:-3306}" -u "$user" "$db" -N -e 'SELECT 1' 2>&1); then
+  echo "  $out"
+  fail "Octane CMS' database login ($user, DB_USERNAME in $d/.env) cannot use $db (above): give it access, e.g. GRANT ALL PRIVILEGES ON \`$db\`.* TO '$user'@'%';, and run this step again."
+fi
+echo "  $user signs in to $db"
 
 # The website settings in the dev database: the dev name, its gamedata and RCON port.
 if mariadb -N "$db" -e 'SELECT 1 FROM website_settings LIMIT 1' >/dev/null 2>&1; then
@@ -543,6 +553,12 @@ done
 if [ -z "$code" ] || [ "$code" = 000 ]; then
   journalctl -u {{Service}} -n 30 --no-pager 2>/dev/null | sed 's/^/  /'
   fail "The development Octane CMS does not answer on 127.0.0.1:{{Port}} after 2 minutes (its log is above)."
+fi
+# 503 is its answer when its database is not usable (the migrations at its start failed).
+if [ "$code" = 503 ]; then
+  sleep 3
+  journalctl -u {{Service}} -n 30 --no-pager 2>/dev/null | sed 's/^/  /'
+  fail "The development Octane CMS answers HTTP 503: it cannot use its database (its log is above, see \"database not ready\")."
 fi
 echo "  http://127.0.0.1:{{Port}}/ answers HTTP $code""#;
 

@@ -166,6 +166,12 @@ in_example AVATAR_ACTIONS && env_set AVATAR_ACTIONS "$(q '/var/www/gamedata/conf
 in_example AVATAR_CLOTHES && env_set AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
 in_example AVATAR_EFFECTMAP && env_set AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
 in_example AVATAR_EFFECTS && env_set AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
+if grep -q '^CLIENT_PRELOAD=' .env; then
+  env_set CLIENT_PRELOAD 1
+else
+  printf '\n# While a visitor is on the site, the client (app.js, app.css and the files of its index.html) and gamedata\n# (FurnitureData, texts, figure map, ... from its configuration/config.jsonc) are fetched in the background, so\n# entering the hotel is faster. 0 turns this off (Settings of All-in-1 Manager).\nCLIENT_PRELOAD=1\n' >> .env
+  echo "  CLIENT_PRELOAD=1 (added)"
+fi
 ini=/var/www/emulator/Emulator/config.ini
 secret=$(grep -sE '^rcon.secret=' "$ini" | cut -d= -f2- | tr -d '\r')
 if [ -n "$secret" ]; then env_set RCON_SECRET "$(q "$secret")"; else echo "  RCON_SECRET left empty (the emulator's rcon.secret is not set)"; fi

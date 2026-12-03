@@ -39,6 +39,10 @@ pub struct InstallerSettings {
     /// Nitro retro: a download also rips the hotel's catalogue (through G-Earth). New in the Rust port.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retro_catalog_rip: bool,
+    /// Octane CMS: CLIENT_PRELOAD=0 (the client's files and gamedata are not fetched ahead on the CMS' pages). Off
+    /// is stored, on is the default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_preload_off: bool,
     /// The hotel's name, filled in for %hotel_name% in the default catalogue's texts. New in the Rust port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotel_name: Option<String>,

@@ -4334,5 +4334,12 @@
   "The client cache is refreshed": "Der Client-Cache ist aktualisiert",
   "gamedata.version": "gamedata.version",
   "gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.": "gamedata.version ist {version}: der Client jedes Spielers lädt die Gamedata (Furnidata, Texte, Figure-Map ...) beim nächsten Start neu. Spieler, die jetzt im Hotel sind, bekommen sie, wenn sie die Seite neu laden.",
-  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version auf jetzt gesetzt: jeder Client lädt die Gamedata beim nächsten Start neu"
+  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version auf jetzt gesetzt: jeder Client lädt die Gamedata beim nächsten Start neu",
+  "CLIENT_PRELOAD={value} on {host}; Octane CMS is restarted.": "CLIENT_PRELOAD={value} auf {host}; Octane CMS wurde neu gestartet.",
+  "Octane CMS gets it at its next install or update (or log in and change it again to set it at once).": "Octane CMS bekommt es bei der nächsten Installation oder Aktualisierung (oder melde dich an und ändere es erneut, um es sofort zu setzen).",
+  "Octane CMS is not installed on {host}: its install uses this.": "Octane CMS ist auf {host} nicht installiert: seine Installation verwendet dies.",
+  "Preload the client while visitors are on the site (recommended)": "Den Client vorab laden, während Besucher auf der Seite sind (empfohlen)",
+  "Saved here, not on the server": "Hier gespeichert, nicht auf dem Server",
+  "Setting CLIENT_PRELOAD on {host} ...": "CLIENT_PRELOAD wird auf {host} gesetzt ...",
+  "While a visitor is on the site, Octane CMS fetches the client (app.js, app.css and its files) and the gamedata (FurnitureData, texts, figure map ...) in the background, so entering the hotel is faster. It is CLIENT_PRELOAD in Octane CMS' .env.": "Während ein Besucher auf der Seite ist, lädt Octane CMS den Client (app.js, app.css und seine Dateien) und die Gamedata (Furnidata, Texte, Figure-Map ...) im Hintergrund, sodass das Betreten des Hotels schneller geht. Es ist CLIENT_PRELOAD in der .env von Octane CMS."
 }

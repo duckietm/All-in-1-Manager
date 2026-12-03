@@ -143,6 +143,8 @@ pub struct SettingsView {
 
     branches: Vec<&'static str>,
     branches_result: Banner,
+    /// Octane CMS: what writing CLIENT_PRELOAD on the server gave (filled in by its task).
+    preload_result: Arc<Mutex<Banner>>,
 
     key_rows: Vec<KeyRow>,
     import_for: String,
@@ -187,6 +189,7 @@ impl SettingsView {
             server_profiles: Vec::new(),
             branches: Vec::new(),
             branches_result: None,
+            preload_result: Arc::new(Mutex::new(None)),
             key_rows: Vec::new(),
             import_for: String::new(),
             paste: String::new(),
@@ -1057,6 +1060,41 @@ impl SettingsView {
 
     // ---- Branches ----
 
+    fn octane_cms_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        card_heading(
+            ui,
+            palette,
+            "Octane CMS",
+            t("While a visitor is on the site, Octane CMS fetches the client (app.js, app.css and its files) and the gamedata (FurnitureData, texts, figure map ...) in the background, so entering the hotel is faster. It is CLIENT_PRELOAD in Octane CMS' .env."),
+        );
+        let mut on = !InstallerSettings::load().client_preload_off;
+        if ui.checkbox(&mut on, t("Preload the client while visitors are on the site (recommended)")).changed() {
+            let mut settings = InstallerSettings::load();
+            settings.client_preload_off = !on;
+            if let Err(error) = save(&settings) {
+                *self.preload_result.lock() = banner(ResultKind::Error, t("Not saved"), &error);
+            } else if let Some(server) = shared.session() {
+                // Logged in: on the server at once (.env, and a restart of Octane CMS, which reads it when it starts).
+                let host = server.login().host.clone();
+                *self.preload_result.lock() = banner(ResultKind::Info, t("Saved"), &tf("Setting CLIENT_PRELOAD on {host} ...", &[("host", &host)]));
+                let result = self.preload_result.clone();
+                shared.spawn(async move {
+                    let value = if on { "1" } else { "0" };
+                    let done = match aio_remote::octane_cms::set_client_preload(server.as_ref(), on, &|_| {}).await {
+                        Ok(true) => banner(ResultKind::Success, t("Saved"), &tf("CLIENT_PRELOAD={value} on {host}; Octane CMS is restarted.", &[("value", value), ("host", &host)])),
+                        Ok(false) => banner(ResultKind::Info, t("Saved"), &tf("Octane CMS is not installed on {host}: its install uses this.", &[("host", &host)])),
+                        Err(error) => banner(ResultKind::Error, t("Saved here, not on the server"), &error.to_string()),
+                    };
+                    *result.lock() = done;
+                });
+            } else {
+                *self.preload_result.lock() = banner(ResultKind::Success, t("Saved"), t("Octane CMS gets it at its next install or update (or log in and change it again to set it at once)."));
+            }
+        }
+        let result = self.preload_result.lock().clone();
+        show_banner(ui, palette, &result);
+    }
+
     fn branches_card(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         card_heading(
             ui,
@@ -1182,6 +1220,8 @@ impl SettingsView {
         widgets::card(ui, palette, margin, |ui| self.layout_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.branches_card(ui, palette));
+        ui.add_space(18.0);
+        widgets::card(ui, palette, margin, |ui| self.octane_cms_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.keys_card(ui, palette, shared));
     }

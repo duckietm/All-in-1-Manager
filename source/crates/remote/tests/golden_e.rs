@@ -261,6 +261,12 @@ async fn octane_cms_scripts() {
     check("octane_cms_configure_env_ip", None, |s| async move { octane_cms::configure_env(&*s, &ip(), None, &log).await }).await;
     check("octane_cms_sync_env", None, |s| async move { octane_cms::sync_env(&*s, Some(&https()), &log).await }).await;
     check("octane_cms_sync_env_no_site", None, |s| async move { octane_cms::sync_env(&*s, None, &log).await }).await;
+    check("octane_cms_set_client_preload_off", None, |s| async move {
+        let installed = octane_cms::set_client_preload(&*s, false, &log).await?;
+        s.note(&format!("result: {installed}"));
+        Ok(())
+    })
+    .await;
     check("octane_cms_build", None, |s| async move { octane_cms::build(&*s, &log).await }).await;
     check("octane_cms_start_service", None, |s| async move { octane_cms::start_service(&*s, "My \"Hotel\" $1 it's", &log).await }).await;
     check("octane_cms_restart", None, |s| async move { octane_cms::restart(&*s, &log).await }).await;

@@ -4334,5 +4334,12 @@
   "The client cache is refreshed": "İstemci önbelleği yenilendi",
   "gamedata.version": "gamedata.version",
   "gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.": "gamedata.version {version}: her oyuncunun istemcisi gamedata'yı (furnidata, metinler, figure map ...) bir sonraki açılışta yeniden yükler. Şu anda oteldeki oyuncular sayfayı yenilediklerinde alır.",
-  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version şimdiye ayarlandı: her istemci gamedata'yı bir sonraki açılışta yeniden yükler"
+  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version şimdiye ayarlandı: her istemci gamedata'yı bir sonraki açılışta yeniden yükler",
+  "CLIENT_PRELOAD={value} on {host}; Octane CMS is restarted.": "{host} üzerinde CLIENT_PRELOAD={value}; Octane CMS yeniden başlatıldı.",
+  "Octane CMS gets it at its next install or update (or log in and change it again to set it at once).": "Octane CMS bunu bir sonraki kurulumda veya güncellemede alır (ya da giriş yapıp hemen uygulamak için yeniden değiştir).",
+  "Octane CMS is not installed on {host}: its install uses this.": "Octane CMS {host} üzerinde kurulu değil: kurulumu bu ayarı kullanır.",
+  "Preload the client while visitors are on the site (recommended)": "Ziyaretçiler sitedeyken istemciyi önceden yükle (önerilen)",
+  "Saved here, not on the server": "Burada kaydedildi, sunucuda değil",
+  "Setting CLIENT_PRELOAD on {host} ...": "{host} üzerinde CLIENT_PRELOAD ayarlanıyor ...",
+  "While a visitor is on the site, Octane CMS fetches the client (app.js, app.css and its files) and the gamedata (FurnitureData, texts, figure map ...) in the background, so entering the hotel is faster. It is CLIENT_PRELOAD in Octane CMS' .env.": "Bir ziyaretçi sitedeyken Octane CMS istemciyi (app.js, app.css ve dosyaları) ve gamedata'yı (FurnitureData, metinler, figure map ...) arka planda indirir, böylece otele girmek daha hızlı olur. Bu, Octane CMS'in .env dosyasındaki CLIENT_PRELOAD'dur."
 }

@@ -160,6 +160,12 @@ in_example AVATAR_ACTIONS && env_default AVATAR_ACTIONS "$(q '/var/www/gamedata/
 in_example AVATAR_CLOTHES && env_default AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
 in_example AVATAR_EFFECTMAP && env_default AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
 in_example AVATAR_EFFECTS && env_default AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
+if grep -q '^CLIENT_PRELOAD=' .env; then
+  env_set CLIENT_PRELOAD 1
+else
+  printf '\n# While a visitor is on the site, the client (app.js, app.css and the files of its index.html) and gamedata\n# (FurnitureData, texts, figure map, ... from its configuration/config.jsonc) are fetched in the background, so\n# entering the hotel is faster. 0 turns this off (Settings of All-in-1 Manager).\nCLIENT_PRELOAD=1\n' >> .env
+  echo "  CLIENT_PRELOAD=1 (added)"
+fi
 echo "> Checking .env"
 empty=
 for k in ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done

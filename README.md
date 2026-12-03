@@ -903,7 +903,10 @@ Octane CMS** follow it. Then:
    `octanecms` (made with root, with rights on the hotel database only); `APP_KEY` (kept when set, else AtomCMS', else
    a new random one, so logins stay valid), `RCON_SECRET` from the emulator's `config.ini`, and the gamedata paths:
    `DRAWN_BADGES_DIR` (the badges folder), `NITRO_EXTERNAL_TEXTS_FILE` (`ExternalTexts.json`) and `ROOM_ADS_DIR`
-   (`<gamedata>/custom`). Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
+   (`<gamedata>/custom`), and `CLIENT_PRELOAD` (while a visitor is on the site, the client and its gamedata are fetched
+   in the background, so entering the hotel is faster): `1`, or `0` when **Settings → Octane CMS → Preload the client**
+   is off. That setting is written on every install and update; changed while logged in, it is written to the server
+   at once and Octane CMS is restarted. Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
    them, such as the avatar generation's `AVATAR_FIGUREDATA` (`FigureData.json`), `AVATAR_FIGUREMAP`
    (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`), `AVATAR_CLOTHES` (the clothes folder), `AVATAR_EFFECTMAP`
    (`EffectMap.json`) and `AVATAR_EFFECTS` (the effects folder, `/var/www/gamedata/effect`), all

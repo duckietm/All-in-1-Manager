@@ -137,6 +137,7 @@ fi
 {{helpers}}
 {{merge}}
 {{sets}}
+{{preload}}
 ini={{EmulatorDirectory}}/config.ini
 secret=$(grep -sE '^rcon.secret=' "$ini" | cut -d= -f2- | tr -d '\r')
 if [ -n "$secret" ]; then env_set RCON_SECRET "$(q "$secret")"; else echo "  RCON_SECRET left empty (the emulator's rcon.secret is not set)"; fi
@@ -298,6 +299,48 @@ pub fn standard_env(site: Option<&WebAccessSettings>) -> Vec<EnvValue> {
     list
 }
 
+/// CLIENT_PRELOAD as Settings choose it (on unless turned off there): always written, also on an update, with
+/// the comment Octane CMS documents it with when the key is new.
+const PRELOAD: &str = r#"if grep -q '^CLIENT_PRELOAD=' .env; then
+  env_set CLIENT_PRELOAD {{value}}
+else
+  printf '\n# While a visitor is on the site, the client (app.js, app.css and the files of its index.html) and gamedata\n# (FurnitureData, texts, figure map, ... from its configuration/config.jsonc) are fetched in the background, so\n# entering the hotel is faster. 0 turns this off (Settings of All-in-1 Manager).\nCLIENT_PRELOAD={{value}}\n' >> .env
+  echo "  CLIENT_PRELOAD={{value}} (added)"
+fi"#;
+
+/// "1" or "0", from Settings.
+pub fn client_preload() -> &'static str {
+    if aio_core::InstallerSettings::load().client_preload_off { "0" } else { "1" }
+}
+
+fn preload_lines(value: &str) -> String {
+    fill(PRELOAD, &[("value", value)])
+}
+
+const SET_PRELOAD: &str = r#"{{Environment}}
+cd {{Directory}} 2>/dev/null || { echo "NOTINSTALLED=yes"; exit 0; }
+[ -f .env ] || { echo "NOTINSTALLED=yes"; exit 0; }
+{{helpers}}
+echo "> {{Directory}}/.env"
+{{preload}}
+chmod 640 .env
+chown www-data:www-data .env
+if [ -d /run/systemd/system ] && systemctl is-active --quiet {{Service}}; then
+  echo "> systemctl restart {{Service}} (it reads .env when it starts)"
+  systemctl restart {{Service}}
+fi"#;
+
+/// Writes CLIENT_PRELOAD (`on`) into Octane CMS' .env and restarts it (Settings, while logged in). False when Octane
+/// CMS is not installed on this server.
+pub async fn set_client_preload(server: &dyn Server, on: bool, log: Log<'_>) -> Result<bool> {
+    let body = fill(
+        SET_PRELOAD,
+        &[("Environment", ENVIRONMENT), ("Directory", directory()), ("helpers", ENV_HELPERS), ("preload", &preload_lines(if on { "1" } else { "0" })), ("Service", SERVICE)],
+    );
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Setting CLIENT_PRELOAD failed", &["NOTINSTALLED"], None).await?;
+    Ok(!values.yes("NOTINSTALLED"))
+}
+
 /// What the site cannot start without.
 const REQUIRED: &str = "ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY";
 
@@ -341,6 +384,7 @@ cp -p .env "$bak"
 {{merge}}
 echo "> This server's settings where they are empty"
 {{sets}}
+{{preload}}
 {{checks}}
 if cmp -s .env "$bak"; then
   rm -f "$bak"
@@ -364,6 +408,7 @@ pub async fn sync_env(server: &dyn Server, site: Option<&WebAccessSettings>, log
             ("helpers", ENV_HELPERS),
             ("merge", MERGE_EXAMPLE),
             ("sets", &env_sets(&values, false)),
+            ("preload", &preload_lines(client_preload())),
             ("checks", &env_checks(&values)),
         ],
     );
@@ -387,6 +432,7 @@ pub async fn configure_env(server: &dyn Server, site: &WebAccessSettings, creden
             ("helpers", ENV_HELPERS),
             ("merge", MERGE_EXAMPLE),
             ("sets", &sets),
+            ("preload", &preload_lines(client_preload())),
             ("checks", &env_checks(&values)),
             ("EmulatorDirectory", &emulator::directory()),
             ("CmsUser", &shell_quote(credentials.map(|c| c.cms_user.as_str()).unwrap_or(""))),

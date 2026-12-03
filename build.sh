@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # All-in-1 Manager: build it on Linux (and macOS).
 #   ./build.sh release   the program to hand out  -> public/release/all-in-1-manager (with Assets/)
+#   ./build.sh fast      the same program, quick to rebuild while you work on it (about 1 minute after a change
+#                        instead of 4: no link-time optimisation, incremental); also into public/release
 #   ./build.sh dev       a debug build            -> public/dev/all-in-1-manager
 #   ./build.sh run       a debug build, and start it
 #   ./build.sh test      all tests
@@ -40,11 +42,17 @@ shortcut() {
 command -v cargo >/dev/null || { echo "Rust is not installed: install it from https://rustup.rs"; exit 1; }
 
 case "$choice" in
-  release)
-    echo "> cargo build --release -p aio-app"
-    cargo build --release -p aio-app
+  release|fast)
+    if [ "$choice" = release ]; then
+      echo "> cargo build --release -p aio-app"
+      cargo build --release -p aio-app
+    else
+      # The [profile.fast] of Cargo.toml: the first time it builds everything once, after that only what changed.
+      echo "> cargo build --profile fast -p aio-app"
+      cargo build --profile fast -p aio-app
+    fi
     mkdir -p public/release
-    cp -f "target/release/$exe" "public/release/$exe"
+    cp -f "target/$choice/$exe" "public/release/$exe"
     # The client images are in the program too; the folder next to it is what Deploy Assets reads first.
     rm -rf public/release/Assets
     cp -R source/Assets public/release/Assets
@@ -65,7 +73,7 @@ case "$choice" in
     cargo test --workspace
     ;;
   *)
-    echo "Unknown choice \"$choice\": use release, dev, run or test."
+    echo "Unknown choice \"$choice\": use release, fast, dev, run or test."
     exit 1
     ;;
 esac

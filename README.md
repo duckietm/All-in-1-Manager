@@ -2363,16 +2363,25 @@ menu, or run it in a terminal; on Linux use `./build.sh`:
 
 ```
 build release      ./build.sh release     # the program to hand out -> public/release/ (with Assets/ next to it)
+build fast         ./build.sh fast        # the same, quick to rebuild while you work on it -> public/release/
 build dev          ./build.sh dev         # debug build             -> public/dev/
 build run          ./build.sh run         # debug build, and start it
 build test         ./build.sh test        # all tests
 ```
+
+`build release` optimises the whole program at once (thin LTO, one codegen unit): the smallest and quickest program,
+but after any change it takes about 4 minutes again. `build fast` (`[profile.fast]` in `Cargo.toml`) is just as
+optimised per crate but without LTO and with incremental compilation: the first time it builds everything once, after
+that a change takes about a minute. Use it while you work on the program, and `build release` for the copy you hand
+out. On Windows a Microsoft Defender exclusion for the repository folder (or putting it on a Dev Drive) saves a good
+part of every build: Defender otherwise scans each of the thousands of files the build writes in `target\`.
 
 On Windows it needs Visual Studio's "Desktop development with C++" (Rust uses its linker). The same with Python:
 
 ```bash
 python source/tools/build.py dev               # debug build    -> public/dev/all-in-1-manager(.exe)
 python source/tools/build.py release           # release build  -> public/release/ (with Assets/ next to it)
+python source/tools/build.py fast              # the same, quick to rebuild -> public/release/
 python source/tools/build.py dev --run         # and start it
 cargo test --workspace                         # all tests, including the parity tests
 ```

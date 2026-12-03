@@ -230,7 +230,8 @@ impl InstallStep for DevelopStep {
 pub fn wizard(shared: &Shared) -> Wizard {
     let step = Arc::new(DevelopStep::new());
     let finish_step = step.clone();
-    Wizard::new(
+    let url_step = step.clone();
+    let mut wizard = Wizard::new(
         shared.runtime.clone(),
         &shared.ctx,
         &shared.dialogs,
@@ -239,5 +240,8 @@ pub fn wizard(shared: &Shared) -> Wizard {
         Arc::new(move |info| super::finished::develop(finish_step.outcome(), info.steps)),
         t("Development server"),
         t("Completed"),
-    )
+    );
+    // The finish page's Open button goes to the development server, not the hotel.
+    wizard.open_url = Some(Arc::new(move || url_step.outcome().url));
+    wizard
 }

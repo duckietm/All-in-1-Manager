@@ -226,6 +226,22 @@ async fn custom_cms_scripts() {
 }
 
 #[tokio::test]
+async fn ws_proxy_scripts() {
+    use aio_remote::ws_proxy;
+    let proxied = WebAccessSettings { ws_host: Some("ws.hotel.example.com".into()), ws_proxies: vec!["203.0.113.10".into(), "2001:db8::/48".into()], ..https() };
+    check("ws_proxy_firewall", None, |s| async move { ws_proxy::configure_firewall(&*s, &["203.0.113.10".to_string(), "2001:db8::/48".to_string()], &log).await }).await;
+    check("ws_proxy_firewall_removed", None, |s| async move { ws_proxy::configure_firewall(&*s, &[], &log).await }).await;
+    check("ws_proxy_serve_configuration", None, |s| async move { aio_remote::octane::serve_configuration(&*s, &log).await }).await;
+    check("ws_proxy_test", answer(&[("Sec-WebSocket-Key", "LOCAL=yes\nPROXY=yes\n")]), |s| async move {
+        let result = ws_proxy::test(&*s, &https(), "ws.hotel.example.com", &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("ws_proxy_octane_configure", None, |s| async move { aio_remote::octane::configure(&*s, &proxied, &log, false).await }).await;
+}
+
+#[tokio::test]
 async fn octane_cms_scripts() {
     check(
         "octane_cms_inspect",

@@ -1040,6 +1040,45 @@ and settings stay in `/opt/gitea` (installing again brings them back, with the s
 delete the repositories, accounts and settings**: then `/opt/gitea`, the image and the saved admin password
 (`gitea.txt`) are deleted too. Remove the domain's A record yourself when you no longer need it.
 
+### Websocket proxy
+
+**Addons → Websocket proxy** lets the game connection go through a proxy server of your own instead of Traefik. The
+website and gamedata stay with Traefik on the hotel's address (`example.com`); only the websocket and Polaris' API go
+to a name of their own, such as `ws.example.com`, which your proxy serves with its own TLS certificate and passes to
+Polaris on this server's port **2096** over plain http (the proxy does the WSS). Fill in that name and your proxy's
+IP addresses (IPv4/IPv6 addresses or ranges); then:
+
+1. **hotel.env** gets `WS_HOST` and `WS_PROXY`, so Web access, Octane and the weekly Cloudflare refresh keep them.
+2. **Firewall**: port 2096 is opened only for your proxy's addresses (ufw rules with the comment `Websocket proxy`;
+   applying again replaces them). The Harden step puts them back after it rebuilds the firewall. Without ufw the port
+   is reachable for everyone (the step says so).
+3. **Polaris**: `ws.ip.header.trusted` gets your proxy's addresses (and Cloudflare's ranges when the site uses
+   Cloudflare), so Polaris reads the visitor's real address in `X-Forwarded-For`; the hotel's own address stays in
+   `ws.whitelist`, so the client on `example.com` may connect (and call the API: CORS).
+4. **Octane**: `socket.url` becomes `wss://ws.example.com` and `api.url` (and `apiBaseUrl`) `https://ws.example.com`,
+   copied to `dist/configuration` at once (no build); players get it when they reload the hotel.
+5. **Test**: a websocket upgrade on `127.0.0.1:2096` (what your proxy reaches), and, best effort, `wss://ws.example.com`
+   through your proxy. When the proxy is not set up yet, the step says so; the finish page has an NGINX example:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name ws.example.com;
+    location / {
+        proxy_pass http://<this server>:2096;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+**Through Traefik again** (the other choice on the page) removes the firewall rules and the settings: the client
+connects to `wss://example.com/ws` again.
+
 ### Fail2Ban
 
 **Addons → Fail2Ban** installs [fail2ban](https://github.com/fail2ban/fail2ban) to protect SSH against password

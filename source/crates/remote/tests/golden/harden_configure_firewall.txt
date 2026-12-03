@@ -146,6 +146,7 @@ else
   ufw allow 443/tcp comment 'HTTPS (Traefik)'
 fi
 
+
 echo "  MariaDB (3306) and the emulator's ports stay closed (use an SSH tunnel for HeidiSQL)"
 
 echo "> ufw enable"

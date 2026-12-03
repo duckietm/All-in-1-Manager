@@ -69,5 +69,6 @@ pub mod sql_session;
 pub mod ssh_login;
 pub mod ui_texts;
 pub mod web_access;
+pub mod ws_proxy;
 
 pub use server::{CommandResult, Log, OsInfo, Result, Server, ServerError, ServerLogin};

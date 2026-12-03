@@ -206,6 +206,7 @@ else
   ufw allow 80/tcp comment 'HTTP (Traefik)'
   ufw allow 443/tcp comment 'HTTPS (Traefik)'
 fi
+{{wsProxy}}
 
 echo "  MariaDB (3306) and the emulator's ports stay closed (use an SSH tunnel for HeidiSQL)"
 
@@ -227,6 +228,8 @@ pub async fn configure_firewall(server: &dyn Server, site: &WebAccessSettings, s
             ("ports", &ports),
             ("Marker", MARKER),
             ("FirewallLogScript", &firewall_log_script()),
+            // Addons → Websocket proxy: its port stays open for the proxy after the reset.
+            ("wsProxy", &crate::ws_proxy::firewall_lines(&site.ws_proxies)),
         ],
     );
     script::run(server, &script::with_prelude(&body), log, "Setting up the firewall failed", None).await

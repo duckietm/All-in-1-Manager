@@ -160,5 +160,7 @@ CLOUDFLARE=yes
 CMS=atom
 CMS_NAME=
 CMS_PORT=86
+WS_HOST=
+WS_PROXY=
 EOF
 rm -f "$t/dynamic/hotel-www.yml"

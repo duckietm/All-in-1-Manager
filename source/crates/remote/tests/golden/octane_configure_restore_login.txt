@@ -116,13 +116,13 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' /var/www/emulator/Emulator/config.ini 2>/dev/null | head -1 | cut -d= -f2)
 echo "> /var/www/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/' CLIENT_PATH='/' ATOM='' LOGIN_SCREEN='yes' SOCKET_URL='wss://hotel.example.com/ws' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' \
+EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/' CLIENT_PATH='/' ATOM='' LOGIN_SCREEN='yes' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -134,7 +134,8 @@ const exampleFile = name => [path.join(examples, name), path.join(dir, name)].fi
 const urls = {
     'renderer-config': {
         'socket.url': socket,
-        'api.url': site,
+        // Polaris' API: the site, or the websocket proxy's name (Addons → Websocket proxy).
+        'api.url': api,
         'asset.url': `${site}/gamedata`,
         'image.library.url': `${site}/gamedata/c_images/`,
         'hof.furni.url': site,
@@ -154,7 +155,7 @@ const urls = {
         'camera.render.mode': 'upload'
     },
     'client-mode': {
-        'apiBaseUrl': site,
+        'apiBaseUrl': api,
         'plainConfigBaseUrl': `${client}configuration/`,
         'plainGamedataBaseUrl': `${site}/gamedata/`
     }

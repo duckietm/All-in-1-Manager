@@ -178,6 +178,9 @@ log=/var/log/emu/emulator.log
 db=$(grep -sE '^db.database=' "$d/config.ini" | cut -d= -f2)
 if [ -n "$db" ]; then
   want=$(echo "$ranges" | paste -sd, -)
+  # A websocket proxy of the owner's own (Addons → Websocket proxy) stays trusted too.
+  proxy=$(grep -sE '^WS_PROXY=' /opt/traefik/hotel.env | cut -d= -f2 | tr -d '[:space:]')
+  want="$want${proxy:+,$proxy}"
   current=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header.trusted'" 2>/dev/null)
   if [ -z "$current" ]; then
     echo "  Polaris: not set up for Cloudflare (Tools → Fix visitor IPs does that)"

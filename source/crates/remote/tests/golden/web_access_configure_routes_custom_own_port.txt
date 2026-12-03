@@ -154,5 +154,7 @@ CLOUDFLARE=no
 CMS=custom
 CMS_NAME=mycms
 CMS_PORT=87
+WS_HOST=
+WS_PROXY=
 EOF
 rm -f "$t/dynamic/hotel-www.yml"

@@ -122,7 +122,19 @@ pub fn package_base_command(site: &WebAccessSettings) -> String {
     command
 }
 
+/// Polaris' API as the client calls it: the site, or the websocket proxy's name when there is one.
+pub fn api_url(site: &WebAccessSettings) -> String {
+    match &site.ws_host {
+        Some(host) => format!("https://{host}"),
+        None => site.url(),
+    }
+}
+
 pub fn socket_url(site: &WebAccessSettings) -> String {
+    // Through the owner's own proxy (Addons → Websocket proxy), which does the TLS.
+    if let Some(host) = &site.ws_host {
+        return format!("wss://{host}");
+    }
     let url = site.url();
     let rest = &url[url.find("://").map_or(0, |i| i + 3)..];
     format!("{}://{}/ws", if site.https { "wss" } else { "ws" }, rest)
@@ -218,7 +230,7 @@ const CONFIGURE: &str = r#"{{Environment}}
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
-EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
+EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
   FILES='{{files}}' TIMEZONE="$tz" node - <<'JS'
 {{ConfigureScript}}
 JS
@@ -283,6 +295,13 @@ else
   echo "  Octane is not built yet ($d is missing): Update Octane builds it."
 fi"#;
 
+/// Copies Octane's configuration (public/configuration) to what the hotel serves (dist/configuration, no-store), so a
+/// change is live without a build: players get it when they reload the hotel.
+pub async fn serve_configuration(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(COPY_TO_DIST, &[("ConfigurationDirectory", &configuration_directory()), ("Dist", &dist())]);
+    script::run(server, &script::with_prelude(&body), log, "Serving Octane's configuration failed", None).await
+}
+
 /// Adds the settings the newest examples of `branch` (fetched, without changing the code on the server) have and the
 /// hotel's files lack, with the rest of the configuration step (URLs, missing files), and makes them live in
 /// dist/configuration. The hotel's own values stay.
@@ -314,6 +333,7 @@ fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples
             ("atom", if site.has_cms() { "yes" } else { "" }),
             ("loginScreen", if restore_login_screen && !site.has_cms() { "yes" } else { "" }),
             ("SocketUrl", &socket_url(site)),
+            ("ApiUrl", &api_url(site)),
             ("Gamedata", &gamedata()),
             ("files", &CONFIGURATION_FILES.join(" ")),
             ("Octane", &octane()),
@@ -471,7 +491,7 @@ const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -483,7 +503,8 @@ const exampleFile = name => [path.join(examples, name), path.join(dir, name)].fi
 const urls = {
     'renderer-config': {
         'socket.url': socket,
-        'api.url': site,
+        // Polaris' API: the site, or the websocket proxy's name (Addons → Websocket proxy).
+        'api.url': api,
         'asset.url': `${site}/gamedata`,
         'image.library.url': `${site}/gamedata/c_images/`,
         'hof.furni.url': site,
@@ -503,7 +524,7 @@ const urls = {
         'camera.render.mode': 'upload'
     },
     'client-mode': {
-        'apiBaseUrl': site,
+        'apiBaseUrl': api,
         'plainConfigBaseUrl': `${client}configuration/`,
         'plainGamedataBaseUrl': `${site}/gamedata/`
     }

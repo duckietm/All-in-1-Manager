@@ -449,6 +449,41 @@ pub fn octane_cms(site: Option<WebAccessSettings>, steps: Steps) -> Box<dyn Fini
     })
 }
 
+/// The websocket proxy addon: where the game connects, and the NGINX block for the owner's proxy.
+pub fn ws_proxy(outcome: super::ws_proxy::Outcome, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let ok = clean(&steps);
+        let host = outcome.site.as_ref().and_then(|s| s.ws_host.clone());
+        let (kind, heading, message) = match (&host, ok) {
+            (_, false) => (ResultKind::Error, t("The websocket proxy was not applied").to_string(), t(RUN_AGAIN).to_string()),
+            (None, true) => (ResultKind::Success, t("The game connects through Traefik again").to_string(), t("Players get it when they reload the hotel.").to_string()),
+            (Some(host), true) if outcome.through_proxy => (
+                ResultKind::Success,
+                tf("The game connects through wss://{host}", &[("host", host)]),
+                t("Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.").to_string(),
+            ),
+            (Some(host), true) => (
+                ResultKind::Warning,
+                tf("The client connects to wss://{host}", &[("host", host)]),
+                tf("Set up your proxy below and point {host}'s DNS at it; until then players cannot enter the hotel.", &[("host", host)]),
+            ),
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if let Some(host) = &host {
+            section(ui, t("Your proxy"), |ui| {
+                widgets::text(
+                    ui,
+                    &tf("Your proxy answers on {host} with a TLS certificate and passes everything (the websocket and /api) to http://{server}:{port}, with the Upgrade headers and X-Forwarded-For. With NGINX:", &[("host", host), ("server", &outcome.server_host), ("port", aio_remote::web_access::POLARIS_PORT)]),
+                    13.0,
+                );
+                code(ui, palette, &super::ws_proxy::nginx_example(host, &outcome.server_host));
+                colored(ui, t("Behind Cloudflare: proxy the name (orange cloud) and pick Full (strict) TLS; Cloudflare passes websockets too."), 12.0, palette.subtle);
+            });
+        }
+    })
+}
+
 /// The Gitea addon: the address, the admin login and how to use it. (BuildGitea)
 pub fn gitea(settings: Option<GiteaSettings>, result: Option<GiteaResult>, login_file: String, steps: Steps) -> Box<dyn FinishPage> {
     Page::boxed(move |ui, palette| {

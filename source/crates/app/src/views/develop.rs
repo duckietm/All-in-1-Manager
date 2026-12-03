@@ -29,6 +29,10 @@ struct Form {
     site: Option<web_access::WebAccessSettings>,
     /// The development server was there when the page opened.
     present: bool,
+    /// With a copy of the hotel's Octane CMS.
+    cms: bool,
+    /// The hotel runs Octane CMS, so the development server can have a copy.
+    hotel_cms: bool,
     /// What the hotel lacks for a development server (Polaris, Octane, Octane-Renderer, ...): set up is refused.
     missing: Vec<String>,
 }
@@ -67,6 +71,8 @@ pub struct Outcome {
     pub url: Option<String>,
     pub database: Option<String>,
     pub site_ok: bool,
+    /// With its own Octane CMS.
+    pub cms: bool,
 }
 
 #[derive(Default)]
@@ -118,12 +124,12 @@ impl InstallStep for DevelopStep {
                 tf("Gamedata: {root}/gamedata first, then the hotel's. Camera photos, badges, profile images and the furniture editor's furnidata go to {root}/gamedata.", &[("root", develop::ROOT)]),
                 t("Website: its own NGINX site and Traefik route with a certificate for the dev name; search engines are asked not to index it.").into(),
             ],
-            footnote: Some(t("Point the dev name's DNS at this server first. A CMS on the development server is not part of this step yet.").into()),
+            footnote: Some(tf("Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.", &[("service", develop::CMS_SERVICE), ("port", develop::CMS_PORT)])),
         }
     }
 
     fn checks(&self) -> Vec<String> {
-        [n("Check the server"), n("Emulator (clone and build)"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Website and Traefik"), n("Test")]
+        [n("Check the server"), n("Emulator (clone and build)"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Octane CMS"), n("Website and Traefik"), n("Test")]
             .iter()
             .map(|c| t(c).to_string())
             .collect()
@@ -139,6 +145,10 @@ impl InstallStep for DevelopStep {
             field_label(ui, palette, t("The development server's name"));
             text_box(ui, &mut form.address, "dev.example.com", 380.0, 253);
             hint(ui, palette, t("A name of its own with a DNS record that points at this server, like the hotel's address."));
+            ui.add_enabled_ui(form.hotel_cms, |ui| ui.checkbox(&mut form.cms, t("With Octane CMS (a copy of the hotel's, Octane on /client/)")));
+            if !form.hotel_cms {
+                hint(ui, palette, t("Only with Octane CMS on the hotel (Addons → CMS → Octane CMS)."));
+            }
             if form.present {
                 ui.checkbox(&mut form.refresh, t("Copy the hotel's database and furnidata again (replaces the development database)"));
             }
@@ -178,6 +188,9 @@ impl InstallStep for DevelopStep {
             let mut form = self.form.lock();
             form.site = Some(site.clone());
             form.present = state.address.is_some() || state.database_present;
+            form.hotel_cms = state.hotel_cms;
+            // As it is now; a new development server gets the CMS when the hotel has Octane CMS.
+            form.cms = state.hotel_cms && (state.cms || state.address.is_none());
             if let Some(address) = &state.address {
                 form.address = address.clone();
             } else if form.address.is_empty() && !site.is_ip_address() {
@@ -200,16 +213,16 @@ impl InstallStep for DevelopStep {
     }
 
     async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
-        let (on, address, refresh, everything) = {
+        let (on, address, refresh, everything, cms) = {
             let form = self.form.lock();
-            (form.on, form.address.clone(), form.refresh, form.everything)
+            (form.on, form.address.clone(), form.refresh, form.everything, form.cms && form.hotel_cms)
         };
         let log = ui.logger();
         let server = server.as_ref();
 
         if !on {
             develop::remove(server, everything, &log).await?;
-            for _ in 0..7 {
+            for _ in 0..8 {
                 ui.done(t("removed"));
             }
             *self.outcome.lock() = Outcome { removed: true, ..Outcome::default() };
@@ -231,7 +244,7 @@ impl InstallStep for DevelopStep {
         }
         let emu = emulator::inspect(server).await?;
         let Some(java_home) = emu.java_home.clone() else { fail!("{}", t("Java is not installed yet: run the Emulator step first.")) };
-        let dev = develop::dev_site(&address, &hotel);
+        let dev = develop::dev_site(&address, &hotel, cms);
         develop::check(server, &address, &hotel, &log).await?;
         ui.done(&dev.url());
 
@@ -248,14 +261,28 @@ impl InstallStep for DevelopStep {
         develop::configure_and_build_client(server, &dev, &hotel, &log).await?;
         ui.done(&octane::socket_url(&dev));
 
+        if cms {
+            develop::set_up_cms(server, &dev, &hotel, &database, &log).await?;
+            ui.done(&tf("{service} runs", &[("service", develop::CMS_SERVICE)]));
+        } else {
+            develop::cms_off(server, &log).await?;
+            ui.done(t("not needed"));
+        }
+
         develop::publish(server, &dev, &database, &log).await?;
         ui.done(&develop::site_file());
 
         let result = develop::test(server, &dev, &log).await?;
         ui.done(if result.site && result.socket { t("OK") } else if result.socket { t("the site not yet") } else { t("the emulator does not answer") });
-        *self.outcome.lock() = Outcome { removed: false, url: Some(dev.url()), database: Some(database.clone()), site_ok: result.site };
+        *self.outcome.lock() = Outcome { removed: false, url: Some(dev.url()), database: Some(database.clone()), site_ok: result.site, cms };
         if !result.socket {
             fail!("{}", tf("The development emulator does not answer a websocket on port {port}: see {logs}/emulator.log.", &[("port", develop::WS_PORT), ("logs", &develop::log_directory())]));
+        }
+        if cms && !result.cms && result.site {
+            return Ok(ui.succeeded_with_warning(
+                &tf("The development server is set up on {url}", &[("url", &dev.url())]),
+                &tf("Its Octane CMS does not answer through Traefik: see journalctl -u {service}.", &[("service", develop::CMS_SERVICE)]),
+            ));
         }
         if !result.site {
             return Ok(ui.succeeded_with_warning(

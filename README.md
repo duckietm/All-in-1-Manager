@@ -1111,7 +1111,14 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
   and your own branches work as usual.
 - **Remove the development server** stops and removes `emulator-dev`, the NGINX site and the Traefik route; tick
   **Also delete** to remove `/var/www/develop` and the dev database too.
-- A CMS on the development server is not part of this step yet.
+- **With Octane CMS** (when the hotel runs Octane CMS; on by default for a new development server): a copy of the
+  hotel's CMS in `/var/www/develop/octane-cms` (its `.env` copied once, with `ORIGIN` the dev name, `PORT=3013`,
+  `DB_DATABASE` the dev database, `RCON_PORT` 3011, and `DRAWN_BADGES_DIR`/`ROOM_ADS_DIR` in the dev gamedata), its own
+  build and service `octane-cms-dev`. Its database login gets the same rights on the dev database, and the dev
+  database's `website_settings` get the dev name, gamedata and RCON port. The dev site then serves the CMS on `/` and
+  Octane on `/client/` (built with `--base=/client/`, without its own login screen), and only Polaris' `/api` paths go
+  to the dev emulator, as on the hotel. Untick it to go back to Octane on `/` (the service `octane-cms-dev` is removed,
+  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm ci && npm run build && systemctl restart octane-cms-dev`.
 
 ### Fail2Ban
 

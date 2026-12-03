@@ -4445,5 +4445,11 @@
   "Polaris, installed and built ({path})": "Polaris, asennettuna ja käännettynä ({path})",
   "The development server cannot be set up yet": "Kehityspalvelinta ei voi vielä ottaa käyttöön",
   "The development server is made from the hotel's own parts. Install these first: {parts}.": "Kehityspalvelin tehdään hotellin omista osista. Asenna ensin: {parts}.",
-  "Web access (Traefik)": "Verkkoyhteys (Traefik)"
+  "Web access (Traefik)": "Verkkoyhteys (Traefik)",
+  "Its Octane CMS does not answer through Traefik: see journalctl -u {service}.": "Sen Octane CMS ei vastaa Traefikin kautta: katso journalctl -u {service}.",
+  "Octane CMS": "Octane CMS",
+  "Octane CMS: build and restart": "Octane CMS: käännä ja käynnistä uudelleen",
+  "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Vain kun hotellissa on Octane CMS (Addons → CMS → Octane CMS).",
+  "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Osoita ensin dev-nimen DNS tähän palvelimeen. Hotellin Octane CMS:n kanssa kehityspalvelimella voi olla oma kopionsa ({service} portissa {port}, kehitystietokannassa), ja Octane on osoitteessa /client/.",
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Octane CMS:n kanssa (kopio hotellin omasta, Octane osoitteessa /client/)"
 }

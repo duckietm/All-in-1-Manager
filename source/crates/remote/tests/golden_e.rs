@@ -377,7 +377,8 @@ async fn gitea_scripts() {
 #[tokio::test]
 async fn develop_scripts() {
     use aio_remote::develop;
-    let dev = || develop::dev_site("dev.hotel.example.com", &https());
+    let dev = || develop::dev_site("dev.hotel.example.com", &https(), false);
+    let with_cms = || develop::dev_site("dev.hotel.example.com", &https(), true);
     check("develop_inspect", answer(&[("develop.env", "dev_ADDRESS=dev.hotel.example.com\nproddb=habbo\ndevdb=habbo_dev\ndevdbthere=1\nemulator=yes\noctane=yes\nbuilt=yes\nrunning=yes\n")]), |s| async move {
         let state = develop::inspect(&*s).await?;
         s.note(&format!("state: {state:?}"));
@@ -411,4 +412,14 @@ async fn develop_scripts() {
     })
     .await;
     check("develop_remove", None, |s| async move { develop::remove(&*s, true, &log).await }).await;
+    check("develop_cms", None, |s| async move { develop::set_up_cms(&*s, &with_cms(), &https(), "habbo_dev", &log).await }).await;
+    check("develop_cms_off", None, |s| async move { develop::cms_off(&*s, &log).await }).await;
+    check("develop_client_cms", None, |s| async move { develop::configure_and_build_client(&*s, &with_cms(), &https(), &log).await }).await;
+    check("develop_publish_cms", None, |s| async move { develop::publish(&*s, &with_cms(), "habbo_dev", &log).await }).await;
+    check("develop_test_cms", answer(&[("bootstrap.js", "CMS=yes\nSITE=yes\nSOCKET=yes\n")]), |s| async move {
+        let result = develop::test(&*s, &with_cms(), &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
 }

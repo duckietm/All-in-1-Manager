@@ -32,7 +32,7 @@ pub fn directory() -> &'static str {
     &aio_core::ServerLayout::current().octane_cms
 }
 
-const ENVIRONMENT: &str = "export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false";
+pub(crate) const ENVIRONMENT: &str = "export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false";
 
 /// What the server has for Octane CMS before the step runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +190,7 @@ chmod 640 .env
 chown www-data:www-data .env"#;
 
 /// The .env helpers both scripts use.
-const ENV_HELPERS: &str = r#"# A value as Node's --env-file reads it: single quotes keep it as it is.
+pub(crate) const ENV_HELPERS: &str = r#"# A value as Node's --env-file reads it: single quotes keep it as it is.
 q() { case "$1" in *"'"*) printf '"%s"' "$1" ;; *) printf "'%s'" "$1" ;; esac; }
 env_get() { grep -sE "^$1=" .env | head -1 | cut -d= -f2- | sed -E "s/^'(.*)'\$/\\1/; s/^\"(.*)\"\$/\\1/"; }
 env_set() {
@@ -476,7 +476,12 @@ chmod -R u+rwX,g+rX,o-w {{Directory}}"#;
 /// npm ci and npm run build (the SvelteKit Node server in build/). The running site keeps its build until the
 /// service restarts.
 pub async fn build(server: &dyn Server, log: Log<'_>) -> Result<()> {
-    let body = fill(BUILD, &[("Environment", ENVIRONMENT), ("Directory", directory())]);
+    build_in(server, directory(), log).await
+}
+
+/// [`build`] for the Octane CMS in `dir` (the development server's copy).
+pub async fn build_in(server: &dyn Server, dir: &str, log: Log<'_>) -> Result<()> {
+    let body = fill(BUILD, &[("Environment", ENVIRONMENT), ("Directory", dir)]);
     script::run(server, &script::with_prelude(&body), log, "Building Octane CMS failed", None).await
 }
 

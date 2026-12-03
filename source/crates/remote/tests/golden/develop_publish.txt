@@ -239,8 +239,14 @@ server {
         add_header Vary                        Origin               always;
     }
 
+    # Room ads and other custom files: the development server's first, then the hotel's.
     location /custom/ {
-        alias /var/www/gamedata/custom/;
+        root /var/www/develop;
+        try_files /gamedata$uri @hotel_custom;
+    }
+
+    location @hotel_custom {
+        root /var/www/gamedata;
     }
 }
 SITE
@@ -288,4 +294,5 @@ cat > /var/www/develop/develop.env <<EOF
 ADDRESS=dev.hotel.example.com
 PORT=$port
 DATABASE=habbo_dev
+CMS=no
 EOF

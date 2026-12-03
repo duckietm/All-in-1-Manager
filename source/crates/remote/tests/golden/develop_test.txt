@@ -127,4 +127,4 @@ status=$(curl -s --noproxy '*' --http1.1 -o /dev/null -w '%{http_code}' --max-ti
 echo "  HTTP $status"
 [ "$status" = 101 ] && echo "SOCKET=yes"
 true
-result: DevelopTest { site: true, socket: true }
+result: DevelopTest { site: true, socket: true, cms: false }

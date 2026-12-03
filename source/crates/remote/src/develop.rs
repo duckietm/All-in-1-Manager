@@ -4,7 +4,8 @@
 //! Octane-Renderer clones and build. It shares the hotel's gamedata to save space: its NGINX site serves
 //! /var/www/develop/gamedata first and the hotel's gamedata for everything not there. Everything the dev emulator
 //! writes (camera photos, badges, profile images, the furniture editor's furnidata) goes to /var/www/develop/gamedata,
-//! so the live hotel's files are never changed.
+//! so the live hotel's files are never changed. With the hotel's Octane CMS it can have its own copy of that too
+//! (service octane-cms-dev on 127.0.0.1:3013, on the dev database), with Octane on /client/ as on the hotel.
 
 use crate::script::{self, fill, sql_literal, ScriptValues};
 use crate::server::{shell_quote, Log, Result, Server};
@@ -17,6 +18,9 @@ pub const GAME_PORT: &str = "3010";
 pub const RCON_PORT: &str = "3011";
 /// Polaris' websocket and API port of the dev emulator (the hotel's is 2096).
 pub const WS_PORT: &str = "2097";
+/// The dev copy of Octane CMS: its systemd service and the port its Node server listens on (the hotel's is 3003).
+pub const CMS_SERVICE: &str = "octane-cms-dev";
+pub const CMS_PORT: &str = "3013";
 /// The dev settings (address, NGINX port, database), read back by [`inspect`].
 pub fn settings_file() -> String {
     format!("{ROOT}/develop.env")
@@ -58,6 +62,11 @@ pub fn client_dirs() -> crate::octane::ClientDirs {
     }
 }
 
+/// The dev copy of Octane CMS (/var/www/develop/octane-cms).
+pub fn cms_directory() -> String {
+    format!("{ROOT}/{}", base_name(crate::octane_cms::directory()))
+}
+
 /// The dev site's NGINX file, next to the hotel's.
 pub fn site_file() -> String {
     let hotel = crate::hotel_site::file();
@@ -70,10 +79,10 @@ pub fn routes_file() -> String {
     format!("{}/dynamic/develop.yml", web_access::traefik_directory())
 }
 
-/// The dev site as the client and Polaris see it: the dev name, with the hotel's https and Cloudflare, without a CMS
-/// (Octane is the site) and through Traefik.
-pub fn dev_site(address: &str, hotel: &WebAccessSettings) -> WebAccessSettings {
-    WebAccessSettings::new(address, hotel.https, hotel.cloudflare)
+/// The dev site as the client and Polaris see it: the dev name, with the hotel's https and Cloudflare, through
+/// Traefik. With `cms` the dev Octane CMS is the site and Octane is on /client/; without, Octane is the site.
+pub fn dev_site(address: &str, hotel: &WebAccessSettings, cms: bool) -> WebAccessSettings {
+    WebAccessSettings { octane_cms: cms, ..WebAccessSettings::new(address, hotel.https, hotel.cloudflare) }
 }
 
 /// A dev site file's gamedata path for a hotel gamedata path: the same place under /var/www/develop/gamedata. None
@@ -112,6 +121,10 @@ pub struct DevelopState {
     pub running: bool,
     /// The hotel's database (production), from its config.ini.
     pub hotel_database: Option<String>,
+    /// The development server has its own Octane CMS.
+    pub cms: bool,
+    /// The hotel runs Octane CMS (installed and built, with its service): the development server can have a copy.
+    pub hotel_cms: bool,
 }
 
 const INSPECT: &str = r#"[ -f {{SettingsFile}} ] && sed 's/^/dev_/' {{SettingsFile}}
@@ -124,7 +137,8 @@ echo "devdb=$dev"
 echo "emulator=$([ -f {{Emulator}}/pom.xml ] && echo yes)"
 echo "octane=$([ -f {{Octane}}/package.json ] && echo yes)"
 echo "built=$([ -f {{Octane}}/dist/index.html ] && ls {{Emulator}}/target/*-jar-with-dependencies.jar >/dev/null 2>&1 && echo yes)"
-echo "running=$(systemctl is-active --quiet {{Service}} 2>/dev/null && echo yes)""#;
+echo "running=$(systemctl is-active --quiet {{Service}} 2>/dev/null && echo yes)"
+echo "hotelcms=$([ -f {{HotelCms}}/.env ] && [ -f {{HotelCms}}/build/index.js ] && [ -f {{HotelCmsUnit}} ] && echo yes)""#;
 
 pub async fn inspect(server: &dyn Server) -> Result<DevelopState> {
     let dirs = client_dirs();
@@ -136,6 +150,8 @@ pub async fn inspect(server: &dyn Server) -> Result<DevelopState> {
             ("Emulator", &emulator_directory()),
             ("Octane", &dirs.octane),
             ("Service", SERVICE),
+            ("HotelCms", crate::octane_cms::directory()),
+            ("HotelCmsUnit", crate::octane_cms::SERVICE_FILE),
         ],
     );
     let output = server.run_as_root(&command).await?.output;
@@ -152,6 +168,8 @@ fn parse_state(values: &ScriptValues) -> DevelopState {
         built: values.yes("built"),
         running: values.yes("running"),
         hotel_database: values.string("proddb"),
+        cms: values.yes("dev_CMS"),
+        hotel_cms: values.yes("hotelcms"),
     }
 }
 
@@ -274,11 +292,7 @@ pub fn settings_sql(dev: &WebAccessSettings, hotel: &WebAccessSettings) -> Strin
     let hotel_octane = crate::octane::octane();
     let writable = WRITABLE_SETTINGS.iter().map(|k| sql_literal(k)).collect::<Vec<_>>().join(", ");
     let whitelist = sql_literal(&crate::harden::whitelist_host(dev));
-    let mut urls = vec![hotel.url()];
-    if let Some(alias) = hotel.www_alias() {
-        urls.push(format!("{}://{alias}", hotel.scheme()));
-    }
-    let replace_urls: String = urls
+    let replace_urls: String = hotel_urls(hotel)
         .iter()
         .map(|url| {
             format!(
@@ -460,14 +474,7 @@ done"#;
 /// site (its own login screen, no CMS), yarn install and the build.
 pub async fn configure_and_build_client(server: &dyn Server, dev: &WebAccessSettings, hotel: &WebAccessSettings, log: Log<'_>) -> Result<()> {
     let dirs = client_dirs();
-    // http(s):// and ws(s):// on the hotel's address (and its www name) become the dev name.
-    let mut hosts = vec![hotel.address.clone()];
-    hosts.extend(hotel.www_alias());
-    let replace = hosts
-        .iter()
-        .map(|host| format!("-e {}", shell_quote(&format!("s#(https?|wss?)://{}#\\1://{}#g", crate::hotel_site::regex_escape(host), dev.address))))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let replace = replace_hotel_address(dev, hotel);
     let body = fill(
         CLIENT_CONFIGURATION,
         &[("HotelConfiguration", &crate::octane::configuration_directory()), ("Configuration", &dirs.configuration()), ("replace", &replace)],
@@ -479,12 +486,159 @@ pub async fn configure_and_build_client(server: &dyn Server, dev: &WebAccessSett
     crate::octane::build_in(server, &dirs, dev, log).await
 }
 
+const CMS: &str = r#"{{Environment}}
+src={{HotelCms}}
+d={{Cms}}
+db={{Database}}
+pg={{HotelGamedata}}
+dg={{DevGamedata}}
+[ -f "$src/.env" ] && [ -f {{HotelUnit}} ] || fail "The hotel's Octane CMS is not installed: install it (Addons → CMS → Octane CMS) or set up the development server without a CMS."
+cd "$d"
+if [ -f .env ]; then echo "> $d/.env: kept, with the development server's settings"; else cp -p "$src/.env" .env; echo "> $d/.env: the hotel's, with the development server's settings"; fi
+{{helpers}}
+env_set ORIGIN "$(q {{Url}})"
+env_set PORT {{Port}}
+env_set DB_DATABASE "$db"
+[ -n "$(env_get RCON_PORT)" ] && env_set RCON_PORT {{RconPort}}
+# What the CMS writes (drawn badges, room ads): the development server's gamedata.
+for k in DRAWN_BADGES_DIR ROOM_ADS_DIR; do
+  v=$(env_get $k)
+  case "$v" in "$pg"|"$pg"/*) v="$dg${v#$pg}"; env_set $k "$(q "$v")"; install -d -m 2775 -o www-data -g www-data "$v" ;; esac
+done
+sed -i -E {{replace}} .env
+chmod 640 .env
+chown www-data:www-data .env
+
+# Its database login on the dev database too (the same rights it has on the hotel's).
+user=$(env_get DB_USERNAME)
+case "$user" in ''|*[!A-Za-z0-9_]*) echo "  DB_USERNAME '$user': give it access to $db yourself" ;; *)
+  for h in $(mariadb -N -e "SELECT Host FROM mysql.user WHERE User = '$user' AND Host IN ('localhost', '127.0.0.1')"); do
+    mariadb -e "GRANT {{CmsPrivileges}} ON \`$db\`.* TO '$user'@'$h'; FLUSH PRIVILEGES;"
+    echo "  $user@$h may use $db"
+  done ;;
+esac
+
+# The website settings in the dev database: the dev name, its gamedata and RCON port.
+if mariadb -N "$db" -e 'SELECT 1 FROM website_settings LIMIT 1' >/dev/null 2>&1; then
+  echo "> website_settings in $db"
+  mariadb "$db" <<'SQL'
+{{settings}}
+SQL
+fi"#;
+
+const CMS_SERVICE_SCRIPT: &str = r#"d={{Cms}}
+echo "> /etc/systemd/system/{{Service}}.service"
+sed -e "s#{{HotelCms}}#$d#g" -e "s#^Description=.*#Description=Octane CMS (development server)#" -e "s#^\# Octane CMS (written.*#\# Octane CMS of the development server (written by All-in-1 Manager, Addons → Development server).#" \
+  {{HotelUnit}} > /etc/systemd/system/{{Service}}.service
+grep -q "$d" /etc/systemd/system/{{Service}}.service || fail "{{HotelUnit}} does not name {{HotelCms}}: set the CMS up again in Addons → CMS."
+chmod 644 /etc/systemd/system/{{Service}}.service
+systemctl daemon-reload
+systemctl enable {{Service}} >/dev/null 2>&1
+systemctl restart {{Service}}
+for i in $(seq 1 60); do
+  code=$(curl -s --noproxy '*' -o /dev/null --max-time 5 -w '%{http_code}' http://127.0.0.1:{{Port}}/ || true)
+  [ -n "$code" ] && [ "$code" != 000 ] && break
+  sleep 2
+done
+if [ -z "$code" ] || [ "$code" = 000 ]; then
+  journalctl -u {{Service}} -n 30 --no-pager 2>/dev/null | sed 's/^/  /'
+  fail "The development Octane CMS does not answer on 127.0.0.1:{{Port}} after 2 minutes (its log is above)."
+fi
+echo "  http://127.0.0.1:{{Port}}/ answers HTTP $code""#;
+
+const CMS_OFF: &str = r#"if [ -f /etc/systemd/system/{{Service}}.service ]; then
+  echo "> {{Service}}: stopped and removed (the development server has no CMS now; {{Cms}} stays)"
+  systemctl disable --now {{Service}} >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/{{Service}}.service
+  systemctl daemon-reload
+fi"#;
+
+/// The SQL that points the dev database's Octane CMS website settings at the development server.
+pub fn cms_settings_sql(dev: &WebAccessSettings, hotel: &WebAccessSettings) -> String {
+    let hotel_gamedata = crate::octane::gamedata().trim_end_matches('/').to_string();
+    let (from, slash, to) = (sql_literal(&hotel_gamedata), sql_literal(&format!("{hotel_gamedata}/")), sql_literal(&gamedata()));
+    let mut sql = format!(
+        "UPDATE website_settings SET `value` = CONCAT({to}, SUBSTRING(`value`, CHAR_LENGTH({from}) + 1)) WHERE `key` IN ('badge_path_filesystem', 'ads_path_filesystem') AND (`value` = {from} OR LEFT(`value`, CHAR_LENGTH({slash})) = {slash});\n\
+         UPDATE website_settings SET `value` = '{RCON_PORT}' WHERE `key` = 'rcon_port';\n"
+    );
+    for url in hotel_urls(hotel) {
+        sql.push_str(&format!(
+            "UPDATE website_settings SET `value` = REPLACE(`value`, {u}, {d}) WHERE LOCATE({u}, `value`) > 0;\n",
+            u = sql_literal(&url),
+            d = sql_literal(&dev.url())
+        ));
+    }
+    sql
+}
+
+/// The hotel's URLs: its address, and its www name.
+fn hotel_urls(hotel: &WebAccessSettings) -> Vec<String> {
+    let mut urls = vec![hotel.url()];
+    if let Some(alias) = hotel.www_alias() {
+        urls.push(format!("{}://{alias}", hotel.scheme()));
+    }
+    urls
+}
+
+/// sed -E expressions that put the dev name in place of the hotel's address (and its www name) after http(s):// and
+/// ws(s)://.
+fn replace_hotel_address(dev: &WebAccessSettings, hotel: &WebAccessSettings) -> String {
+    let mut hosts = vec![hotel.address.clone()];
+    hosts.extend(hotel.www_alias());
+    hosts
+        .iter()
+        .map(|host| format!("-e {}", shell_quote(&format!("s#(https?|wss?)://{}#\\1://{}#g", crate::hotel_site::regex_escape(host), dev.address))))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The dev Octane CMS: a clone of the hotel's, its .env (the hotel's, copied once) on the dev name, port 3013 and the
+/// dev database, its login allowed on the dev database, the website settings in the dev database, the build, and the
+/// service octane-cms-dev.
+pub async fn set_up_cms(server: &dyn Server, dev: &WebAccessSettings, hotel: &WebAccessSettings, database: &str, log: Log<'_>) -> Result<()> {
+    let cms = cms_directory();
+    clone(server, crate::octane_cms::directory(), &cms, "www-data:www-data", log).await?;
+    let text = fill(
+        CMS,
+        &[
+            ("Environment", crate::octane_cms::ENVIRONMENT),
+            ("HotelCms", crate::octane_cms::directory()),
+            ("Cms", &cms),
+            ("Database", database),
+            ("HotelGamedata", crate::octane::gamedata().trim_end_matches('/')),
+            ("DevGamedata", &gamedata()),
+            ("HotelUnit", crate::octane_cms::SERVICE_FILE),
+            ("Url", &shell_quote(&dev.url())),
+            ("Port", CMS_PORT),
+            ("RconPort", RCON_PORT),
+            ("CmsPrivileges", crate::mariadb::CMS_PRIVILEGES),
+        ],
+    );
+    let body = fill(
+        &text,
+        &[("helpers", crate::octane_cms::ENV_HELPERS), ("replace", &replace_hotel_address(dev, hotel)), ("settings", &cms_settings_sql(dev, hotel))],
+    );
+    script::run(server, &script::with_prelude(&body), log, "Setting up the development Octane CMS failed", None).await?;
+    crate::octane_cms::build_in(server, &cms, log).await?;
+    let body = fill(
+        CMS_SERVICE_SCRIPT,
+        &[("Cms", &cms), ("Service", CMS_SERVICE), ("HotelCms", crate::octane_cms::directory()), ("HotelUnit", crate::octane_cms::SERVICE_FILE), ("Port", CMS_PORT)],
+    );
+    script::run(server, &script::with_prelude(&body), log, "Starting the development Octane CMS failed", None).await
+}
+
+/// The development server without a CMS (again): its Octane CMS service is stopped and removed, its files stay.
+pub async fn cms_off(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(CMS_OFF, &[("Service", CMS_SERVICE), ("Cms", &cms_directory())]);
+    script::run(server, &script::with_prelude(&body), log, "Stopping the development Octane CMS failed", None).await
+}
+
 const SITE: &str = r#"# The development server (written by All-in-1 Manager, Addons → Development server).
 # Traefik answers for {{Url}} and passes it to 127.0.0.1:@PORT@; /ws and /api go to the development emulator
 # on 127.0.0.1:{{WsPort}}. /gamedata is {{DevGamedata}} first (what the development emulator writes), then the
 # hotel's {{Gamedata}}.
 
-map $http_origin $develop_cors_origin {
+{{cmsHttp}}map $http_origin $develop_cors_origin {
     default "";
     "~^https?://{{originHost}}$" $http_origin;
 }
@@ -506,12 +660,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Robots-Tag           "noindex, nofollow" always;
 
-    gzip            on;
-    gzip_vary       on;
-    gzip_comp_level 5;
-    gzip_min_length 1024;
-    gzip_types      application/json application/javascript text/css text/plain text/xml application/xml image/svg+xml font/ttf font/otf application/wasm;
-
+{{gzip}}
     access_log {{LogDirectory}}/develop-access.log;
     error_log  {{LogDirectory}}/develop-error.log;
 
@@ -533,10 +682,23 @@ server {
         add_header Vary                        Origin               always;
     }
 
+    # Room ads and other custom files: the development server's first, then the hotel's.
     location /custom/ {
-        alias {{Gamedata}}/custom/;
+        root {{Root}};
+        try_files /gamedata$uri @hotel_custom;
+    }
+
+    location @hotel_custom {
+        root {{Gamedata}};
     }
 }"#;
+
+const GZIP: &str = r#"    gzip            on;
+    gzip_vary       on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types      application/json application/javascript text/css text/plain text/xml application/xml image/svg+xml font/ttf font/otf application/wasm;
+"#;
 
 /// The dev site's NGINX configuration; @PORT@ is set on the server.
 pub fn site_config(dev: &WebAccessSettings) -> String {
@@ -556,7 +718,15 @@ pub fn site_config(dev: &WebAccessSettings) -> String {
             ("Root", ROOT),
         ],
     );
-    fill(&text, &[("noPhp", crate::hotel_site::NO_PHP), ("locations", crate::hotel_site::OCTANE_LOCATIONS), ("preflight", &preflight)])
+    // With the CMS: Octane on /client/, the rest to the dev Octane CMS (its locations bring gzip and the file cache).
+    let (cms_http, locations, gzip) = if dev.has_cms() {
+        let (http, cms) = crate::cms_site::proxy_parts("develop", &cms_directory(), &format!("127.0.0.1:{CMS_PORT}"));
+        let client = fill(crate::hotel_site::CLIENT_LOCATIONS, &[("Dist", &client_dirs().dist())]);
+        (format!("{http}\n"), format!("{client}\n\n{cms}"), "")
+    } else {
+        (String::new(), crate::hotel_site::OCTANE_LOCATIONS.to_string(), GZIP)
+    };
+    fill(&text, &[("cmsHttp", &cms_http), ("gzip", gzip), ("noPhp", crate::hotel_site::NO_PHP), ("locations", &locations), ("preflight", &preflight)])
 }
 
 const PUBLISH: &str = r#"{{PortFunctions}}
@@ -576,13 +746,13 @@ systemctl reload nginx || systemctl restart nginx
 
 t={{TraefikDirectory}}
 [ -d "$t/dynamic" ] || fail "Traefik is not set up in $t. Run the Web access step first."
-echo "> $t/dynamic/develop.yml: {{Url}}: /ws and /api to the development emulator, the rest to NGINX"
+echo "> $t/dynamic/develop.yml: {{Url}}: {{polarisWhat}} to the development emulator, the rest to NGINX"
 cat > "$t/dynamic/develop.yml" <<EOF
 # The development server's routes (written by All-in-1 Manager, Addons → Development server).
 http:
   routers:
     develop-polaris:
-      rule: "Host(\`{{Address}}\`) && (PathPrefix(\`/ws\`) || PathPrefix(\`/api\`))"
+      rule: "Host(\`{{Address}}\`) && ({{polaris}})"
       entryPoints: [{{entryPoint}}]
       service: develop-polaris
       # Above the hotel's routes (100 and below), which for a hotel on an IP address match any name.
@@ -608,6 +778,7 @@ cat > {{SettingsFile}} <<EOF
 ADDRESS={{Address}}
 PORT=$port
 DATABASE={{Database}}
+CMS={{cms}}
 EOF"#;
 
 /// The dev site on the first free local port (85-95, or the one it had) and its Traefik routes.
@@ -625,18 +796,30 @@ pub async fn publish(server: &dyn Server, dev: &WebAccessSettings, database: &st
             ("tls", tls),
             ("WsPort", WS_PORT),
             ("Database", database),
+            ("cms", if dev.has_cms() { "yes" } else { "no" }),
+            ("polarisWhat", if dev.has_cms() { "/ws and Polaris' /api paths" } else { "/ws and /api" }),
         ],
     );
+    // With the CMS, which has its own /api, only Polaris' paths go to the emulator (as on the hotel). The backticks
+    // are escaped for the unquoted heredoc.
+    let polaris = if dev.has_cms() {
+        format!("PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathRegexp(`^/api/({})(/|$)`)", web_access::POLARIS_API_PATHS.join("|"))
+    } else {
+        "PathPrefix(`/ws`) || PathPrefix(`/api`)".to_string()
+    }
+    .replace('`', "\\`")
+    .replace('$', "\\$");
+    let text = fill(&text, &[("polaris", &polaris)]);
     let body = fill(&text, &[("PortFunctions", &crate::local_ports::functions()), ("Config", &site_config(dev))]);
     script::run(server, &script::with_prelude(&body), log, "Publishing the development server failed", None).await
 }
 
 const TEST: &str = r#"c() { curl -s --noproxy '*' -k --max-time 15 --resolve "{{Address}}:{{port}}:127.0.0.1" "$@"; }
 url={{Url}}
-echo "> $url/ (Octane, through Traefik)"
+{{cmsTest}}echo "> $url{{ClientPath}} (Octane, through Traefik)"
 ok=
 for i in $(seq 1 15); do
-  page=$(c "$url/" || true)
+  page=$(c "$url{{ClientPath}}" || true)
   echo "$page" | grep -q 'configuration/bootstrap.js' && { ok=yes; break; }
   sleep 2
 done
@@ -649,11 +832,19 @@ echo "  HTTP $status"
 [ "$status" = 101 ] && echo "SOCKET=yes"
 true"#;
 
+const CMS_TEST: &str = r#"echo "> $url/ (the development Octane CMS)"
+code=$(c -o /dev/null -w '%{http_code}' "$url/" || true)
+echo "  HTTP $code"
+case "$code" in 2*|3*) echo "CMS=yes" ;; esac
+"#;
+
 /// What [`test`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevelopTest {
     pub site: bool,
     pub socket: bool,
+    /// The dev Octane CMS answers on / (with a CMS).
+    pub cms: bool,
 }
 
 /// The dev site through Traefik and the dev emulator's websocket.
@@ -667,18 +858,22 @@ pub async fn test(server: &dyn Server, dev: &WebAccessSettings, log: Log<'_>) ->
             ("Url", &dev.url()),
             ("furni", furni.trim_start_matches("/gamedata/")),
             ("WsPort", WS_PORT),
+            ("ClientPath", dev.client_path()),
+            ("cmsTest", if dev.has_cms() { CMS_TEST } else { "" }),
         ],
     );
-    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Testing the development server failed", &["SITE", "SOCKET"], None).await?;
-    Ok(DevelopTest { site: values.yes("SITE"), socket: values.yes("SOCKET") })
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Testing the development server failed", &["SITE", "SOCKET", "CMS"], None).await?;
+    Ok(DevelopTest { site: values.yes("SITE"), socket: values.yes("SOCKET"), cms: values.yes("CMS") })
 }
 
-const REMOVE: &str = r#"if [ -f /etc/systemd/system/{{Service}}.service ]; then
-  echo "> Stopping and removing {{Service}}"
-  systemctl disable --now {{Service}} >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/{{Service}}.service
-  systemctl daemon-reload
-fi
+const REMOVE: &str = r#"for s in {{Service}} {{CmsService}}; do
+  if [ -f /etc/systemd/system/$s.service ]; then
+    echo "> Stopping and removing $s"
+    systemctl disable --now $s >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/$s.service
+    systemctl daemon-reload
+  fi
+done
 f={{SiteFile}}
 if [ -f "$f" ]; then
   echo "> Removing $f"
@@ -705,6 +900,7 @@ pub async fn remove(server: &dyn Server, everything: bool, log: Log<'_>) -> Resu
         REMOVE,
         &[
             ("Service", SERVICE),
+            ("CmsService", CMS_SERVICE),
             ("SiteFile", &site_file()),
             ("RoutesFile", &routes_file()),
             ("everything", if everything { "yes" } else { "no" }),
@@ -742,7 +938,7 @@ mod tests {
     #[test]
     fn settings_point_at_the_development_server() {
         let hotel = WebAccessSettings::new("example.com", true, false);
-        let dev = dev_site("dev.example.com", &hotel);
+        let dev = dev_site("dev.example.com", &hotel, false);
         let sql = settings_sql(&dev, &hotel);
         assert!(sql.contains("REPLACE(`value`, 'https://example.com', 'https://dev.example.com')"));
         assert!(sql.contains("REPLACE(`value`, 'https://www.example.com', 'https://dev.example.com')"));
@@ -754,7 +950,7 @@ mod tests {
 
     #[test]
     fn the_site_overlays_the_gamedata() {
-        let dev = dev_site("dev.example.com", &WebAccessSettings::new("example.com", true, false));
+        let dev = dev_site("dev.example.com", &WebAccessSettings::new("example.com", true, false), false);
         let config = site_config(&dev);
         assert!(config.contains("root /var/www/develop;\n"));
         assert!(config.contains("try_files $uri @hotel_gamedata;"));

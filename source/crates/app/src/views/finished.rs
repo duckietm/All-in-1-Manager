@@ -505,11 +505,21 @@ pub fn develop(outcome: super::develop::Outcome, steps: Steps) -> Box<dyn Finish
                 let root = aio_remote::develop::ROOT;
                 let emulator = aio_remote::develop::emulator_directory();
                 let octane = aio_remote::develop::client_dirs().octane;
+                let cms = if outcome.cms {
+                    format!(
+                        "\n# {}\ncd {} && npm ci && npm run build && systemctl restart {}",
+                        t("Octane CMS: build and restart"),
+                        aio_remote::develop::cms_directory(),
+                        aio_remote::develop::CMS_SERVICE
+                    )
+                } else {
+                    String::new()
+                };
                 code(
                     ui,
                     palette,
                     &format!(
-                        "# {}\ncd {emulator} && ./build.sh && systemctl restart {service}\n# {}\ncd {octane} && ./build.sh\n# {}\ntail -f {root}/logs/emulator.log",
+                        "# {}\ncd {emulator} && ./build.sh && systemctl restart {service}\n# {}\ncd {octane} && ./build.sh{cms}\n# {}\ntail -f {root}/logs/emulator.log",
                         t("Emulator: build and restart"),
                         t("Octane: build"),
                         t("The emulator's log"),

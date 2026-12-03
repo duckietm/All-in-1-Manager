@@ -110,12 +110,14 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-if [ -f /etc/systemd/system/emulator-dev.service ]; then
-  echo "> Stopping and removing emulator-dev"
-  systemctl disable --now emulator-dev >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/emulator-dev.service
-  systemctl daemon-reload
-fi
+for s in emulator-dev octane-cms-dev; do
+  if [ -f /etc/systemd/system/$s.service ]; then
+    echo "> Stopping and removing $s"
+    systemctl disable --now $s >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/$s.service
+    systemctl daemon-reload
+  fi
+done
 f=/etc/nginx/sites-available/hotel-develop
 if [ -f "$f" ]; then
   echo "> Removing $f"

@@ -4445,5 +4445,11 @@
   "Polaris, installed and built ({path})": "Polaris, installato e compilato ({path})",
   "The development server cannot be set up yet": "Il server di sviluppo non può ancora essere configurato",
   "The development server is made from the hotel's own parts. Install these first: {parts}.": "Il server di sviluppo è costruito con le parti dell'hotel stesso. Installa prima: {parts}.",
-  "Web access (Traefik)": "Accesso web (Traefik)"
+  "Web access (Traefik)": "Accesso web (Traefik)",
+  "Its Octane CMS does not answer through Traefik: see journalctl -u {service}.": "Il suo Octane CMS non risponde tramite Traefik: vedi journalctl -u {service}.",
+  "Octane CMS": "Octane CMS",
+  "Octane CMS: build and restart": "Octane CMS: compila e riavvia",
+  "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Solo con Octane CMS sull'hotel (Addons → CMS → Octane CMS).",
+  "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Fai prima puntare il DNS del nome dev su questo server. Con l'Octane CMS dell'hotel il server di sviluppo può avere una propria copia ({service} sulla porta {port}, sul database di sviluppo), con Octane su /client/.",
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Con Octane CMS (una copia di quello dell'hotel, Octane su /client/)"
 }

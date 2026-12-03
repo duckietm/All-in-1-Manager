@@ -10,4 +10,5 @@ echo "emulator=$([ -f /var/www/develop/emulator/Emulator/pom.xml ] && echo yes)"
 echo "octane=$([ -f /var/www/develop/Octane/package.json ] && echo yes)"
 echo "built=$([ -f /var/www/develop/Octane/dist/index.html ] && ls /var/www/develop/emulator/Emulator/target/*-jar-with-dependencies.jar >/dev/null 2>&1 && echo yes)"
 echo "running=$(systemctl is-active --quiet emulator-dev 2>/dev/null && echo yes)"
-state: DevelopState { address: Some("dev.hotel.example.com"), database: Some("habbo_dev"), database_present: true, emulator_present: true, octane_present: true, built: true, running: true, hotel_database: Some("habbo") }
+echo "hotelcms=$([ -f /var/www/octane-cms/.env ] && [ -f /var/www/octane-cms/build/index.js ] && [ -f /etc/systemd/system/octane-cms.service ] && echo yes)"
+state: DevelopState { address: Some("dev.hotel.example.com"), database: Some("habbo_dev"), database_present: true, emulator_present: true, octane_present: true, built: true, running: true, hotel_database: Some("habbo"), cms: false, hotel_cms: false }

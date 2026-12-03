@@ -125,7 +125,7 @@ const PHP_LOCATIONS: &str = r#"    client_max_body_size 20m;
     }"#;
 
 // A CMS serves the site and Octane lives under /client/, which the CMS opens as /client/index.html?sso=...
-const CLIENT_LOCATIONS: &str = r#"    location = /client {
+pub(crate) const CLIENT_LOCATIONS: &str = r#"    location = /client {
         return 301 /client/;
     }
 

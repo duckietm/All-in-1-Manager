@@ -140,6 +140,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::UpdateEmulator => update_emulator(job).await,
         Tool::UpdateOctane => update_octane(job).await,
         Tool::SyncOctaneConfig => sync_octane_config(job).await,
+        Tool::RefreshClientCache => refresh_client_cache(job).await,
         Tool::UpdateAtomCms => update_atom_cms(job).await,
         Tool::UpdateOctaneCms => update_octane_cms(job).await,
         Tool::UpdateTraefik => update_traefik(job).await,
@@ -635,6 +636,8 @@ async fn furniture_language_tool(job: &Job) -> Result<()> {
     run.done(if stopped { t("stopped") } else { t("not installed") });
     let work = async {
         let switched = furniture_language::finish(server, prepared, false, &log).await?;
+        // New furniture names (FurnitureData.json, ExternalTexts): every client loads them again at its next start.
+        octane::refresh_gamedata_version_after(server, &log).await;
         aio_remote::catalog_texts::translate(server, crate::views::default_catalog::page_dictionaries(), language.code, language.name, &log).await?;
         run.done(name);
         let old_texts = match &texts {
@@ -999,6 +1002,7 @@ async fn update_emulator(job: &Job) -> Result<()> {
     let commit = git_clone::update(server, &repository, branch.as_deref(), &log).await?;
     // New images or badge parts in the emulator's Assets/ go to gamedata (missing files only).
     emulator_assets::install(server, &log).await?;
+    octane::refresh_gamedata_version_after(server, &log).await;
     let (new_commit, _) = server_tools::emulator_version(server).await?;
     run.done(&commit);
     // Settings a newer config.ini.example brought, added to config.ini (the values there stay).
@@ -1076,6 +1080,26 @@ async fn update_emulator(job: &Job) -> Result<()> {
 
 /// Adds the settings the newest examples of Octane's branch have and the hotel's configuration lacks, and makes them
 /// live, without a git pull or a build.
+async fn refresh_client_cache(job: &Job) -> Result<()> {
+    let run = job.start_run(&[n("gamedata.version")]);
+    let log = run.logger();
+    match octane::refresh_gamedata_version(job.server(), &log).await? {
+        Some(version) => {
+            run.done(&version);
+            run.result(
+                ResultKind::Success,
+                t("The client cache is refreshed"),
+                &tf("gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.", &[("version", &version)]),
+            );
+        }
+        None => {
+            run.done(t("not installed"));
+            run.result(ResultKind::Warning, t("Nothing to refresh"), t("Octane is not installed on this server yet (it has no configuration): run the Octane step first."));
+        }
+    }
+    Ok(())
+}
+
 async fn sync_octane_config(job: &Job) -> Result<()> {
     let server = job.server();
     let run = job.start_run(&[n("Configuration for the site")]);
@@ -1131,6 +1155,8 @@ async fn update_octane(job: &Job) -> Result<()> {
     run.done("dist/");
     octane::publish(server, &site, &log).await?;
     run.done(&site.client_url());
+    // A new client can read the gamedata differently: every client loads it again.
+    octane::refresh_gamedata_version_after(server, &log).await;
     run.result(
         ResultKind::Success,
         &tf("Octane is updated on {url}", &[("url", &site.client_url())]),

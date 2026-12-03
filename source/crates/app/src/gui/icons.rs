@@ -82,13 +82,25 @@ impl Icon {
 
 /// The icon as an image of `size` points in `color`.
 pub fn image(icon: Icon, size: f32, color: egui::Color32) -> egui::Image<'static> {
-    let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"96\" height=\"96\"><path fill=\"#FFFFFF\" d=\"{}\"/></svg>",
-        icon.path()
-    );
-    egui::Image::from_bytes(format!("bytes://icon-{}.svg", icon.name()), svg.into_bytes())
-        .fit_to_exact_size(egui::vec2(size, size))
-        .tint(color)
+    // The address and the SVG of each icon are made once: a page draws dozens of icons every frame.
+    static MADE: std::sync::Mutex<Vec<(Icon, &'static str, egui::load::Bytes)>> = std::sync::Mutex::new(Vec::new());
+    let (uri, bytes) = {
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        match made.iter().find(|(i, _, _)| *i == icon) {
+            Some((_, uri, bytes)) => (*uri, bytes.clone()),
+            None => {
+                let svg = format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" width=\"96\" height=\"96\"><path fill=\"#FFFFFF\" d=\"{}\"/></svg>",
+                    icon.path()
+                );
+                let uri: &'static str = Box::leak(format!("bytes://icon-{}.svg", icon.name()).into_boxed_str());
+                let bytes = egui::load::Bytes::Shared(std::sync::Arc::from(svg.into_bytes().into_boxed_slice()));
+                made.push((icon, uri, bytes.clone()));
+                (uri, bytes)
+            }
+        }
+    };
+    egui::Image::from_bytes(uri, bytes).fit_to_exact_size(egui::vec2(size, size)).tint(color)
 }
 
 pub fn show(ui: &mut egui::Ui, icon: Icon, size: f32, color: egui::Color32) -> egui::Response {

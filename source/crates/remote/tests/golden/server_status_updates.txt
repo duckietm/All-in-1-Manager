@@ -1,4 +1,6 @@
 === root
+out=$(mktemp -d)
+(
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -9,6 +11,8 @@ if [ -d "$d/.git" ]; then
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
 fi
+) > "$out/0" 2>/dev/null &
+(
 d=/var/www/Octane
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -19,6 +23,8 @@ if [ -d "$d/.git" ]; then
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo1 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
 fi
+) > "$out/1" 2>/dev/null &
+(
 d=/var/www/Octane-Renderer
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -29,6 +35,8 @@ if [ -d "$d/.git" ]; then
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo2 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
 fi
+) > "$out/2" 2>/dev/null &
+(
 d=/var/www/octane-cms
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -39,6 +47,8 @@ if [ -d "$d/.git" ]; then
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo3 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
 fi
+) > "$out/3" 2>/dev/null &
+(
 d=/var/www/atomcms
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -49,6 +59,14 @@ if [ -d "$d/.git" ]; then
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo4 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
 fi
+) > "$out/4" 2>/dev/null &
+wait
+cat "$out/0"
+cat "$out/1"
+cat "$out/2"
+cat "$out/3"
+cat "$out/4"
+rm -rf "$out"
 true
 result: Emulator (Polaris)|/var/www/emulator|main|Main|3|9f8e7d6  2026-10-31 08:00  Newest commit|no|Main
 result: Octane|/var/www/Octane|dev|-|0|-|no|dev

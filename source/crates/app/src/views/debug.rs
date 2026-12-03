@@ -213,10 +213,8 @@ impl View for DebugView {
             self.restart_on_show = false;
             self.follow(self.source, shared);
         }
+        // New lines ask for the next frame themselves (at most five a second): no redraws while the log is quiet.
         self.flush();
-        if self.following.is_some() {
-            ui.ctx().request_repaint_after(Duration::from_millis(200));
-        }
 
         // The sources.
         let mut clicked = None;

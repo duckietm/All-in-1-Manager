@@ -28,6 +28,8 @@ pub struct HistoryView {
     servers: Vec<String>,
     loaded: Option<Instant>,
     loaded_for: Option<String>,
+    /// The folders' times at the last reload: the logs are read again only when they changed.
+    signature: Vec<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     selected: Option<usize>,
     log: LogLines,
 }
@@ -41,6 +43,7 @@ impl HistoryView {
             servers: Vec::new(),
             loaded: None,
             loaded_for: None,
+            signature: Vec::new(),
             selected: None,
             log: LogLines::default(),
         }
@@ -58,6 +61,7 @@ impl HistoryView {
     fn reload(&mut self, shared: &Shared) {
         let server = self.server_of_scope(shared);
         let selected_path = self.selected.and_then(|i| self.entries.get(i)).map(|e| e.path.clone());
+        self.signature = history::signature();
         self.entries = history::list(server.as_deref());
         self.servers = history::servers();
         self.loaded = Some(Instant::now());
@@ -108,8 +112,15 @@ impl View for HistoryView {
 
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
         let wanted = self.server_of_scope(shared);
-        if self.loaded.is_none_or(|at| at.elapsed().as_secs() >= 3) || self.loaded_for != wanted {
+        // Every 3 seconds a look at the folders' times (a few entries); the logs themselves only when one changed.
+        let stale = match self.loaded {
+            None => true,
+            Some(at) => at.elapsed().as_secs() >= 3 && history::signature() != self.signature,
+        };
+        if stale || self.loaded_for != wanted {
             self.reload(shared);
+        } else if self.loaded.is_some_and(|at| at.elapsed().as_secs() >= 3) {
+            self.loaded = Some(Instant::now());
         }
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
 

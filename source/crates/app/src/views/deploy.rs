@@ -322,6 +322,8 @@ impl InstallStep for AssetSyncStep {
         ui.done(&tf("{count} files", &[("count", &files.to_string())]));
 
         asset_sync::fix_permissions(server, &log).await?;
+        // New or changed assets: every client loads the gamedata again at its next start.
+        octane::refresh_gamedata_version_after(server, &log).await;
         ui.done("www-data");
 
         let per_folder: Vec<String> = chosen.iter().map(|p| format!("{} {}", p.mapping.name.to_lowercase(), p.upload_count())).collect();
@@ -764,6 +766,9 @@ impl InstallStep for EmulatorAssetsStep {
         ui.done(&tf("{count} missing", &[("count", &missing.to_string())]));
 
         let added = emulator_assets::install_in(server, &local, &log).await?;
+        if added > 0 {
+            octane::refresh_gamedata_version_after(server, &log).await;
+        }
         ui.done(&tf("{count} added", &[("count", &added.to_string())]));
         let after = emulator_assets::inspect_in(server, &local).await?;
         self.show_states(&after);

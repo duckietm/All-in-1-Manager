@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,45 +110,14 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
-set -o pipefail
-for tool in git rsync; do
-  if ! command -v $tool >/dev/null 2>&1; then
-    echo "> Installing $tool"
-    apt_update >/dev/null
-    apt-get install -y $tool >/dev/null
-  fi
-done
-src=/var/www/epicnext-src
-d=/var/www/epicnext
-u='https://github.com/owner/it'\''s.git'
-b='main'
-f='NextCMS/epicnext-cms'
-g() { git -c safe.directory="$src" -C "$src" "$@"; }
-# The checkout fits when it is of the same repository, branch and folder; otherwise it is made again.
-if [ -d "$src/.git" ] && [ "$(sed -n 1p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$u" ] &&
-   [ "$(sed -n 2p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$b" ] && [ "$(sed -n 3p /var/www/epicnext-src/.all-in-1-source 2>/dev/null)" = "$f" ]; then
-  current=$(g rev-parse --abbrev-ref HEAD)
-  echo "> git fetch origin $current  ($src)"
-  GIT_TERMINAL_PROMPT=0 g fetch --quiet --depth 1 origin "$current" || fail "git fetch failed (see above)."
-  g reset --quiet --hard FETCH_HEAD
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+  # The addon's earlier rules out first (highest number first, so the numbers of the others stay right).
+  for n in $(ufw status numbered | grep -F '# Websocket proxy' | sed -E 's/^\[ *([0-9]+)\].*/\1/' | sort -rn); do
+    ufw --force delete "$n" >/dev/null
+  done
+echo "> Port 2096 (Polaris) only from the websocket proxy: 203.0.113.10 2001:db8::/48"
+for p in 203.0.113.10 2001:db8::/48; do ufw allow proto tcp from "$p" to any port 2096 comment 'Websocket proxy' >/dev/null; done
+  ufw status | grep -F 'Websocket proxy' | sed 's/^/  /' || echo "  No websocket proxy rules: port 2096 is closed again"
 else
-  rm -rf "$src"
-  echo "> git clone --sparse${b:+ --branch $b} $u  (only $f, into $src)"
-  GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --filter=blob:none --sparse ${b:+--branch "$b"} "$u" "$src" 2>&1 ||
-    fail "Cloning $u${b:+ (branch $b)} failed (see above)."
-  g sparse-checkout set "$f" || fail "git sparse-checkout failed (see above)."
-  printf '%s\n%s\n%s\n' "$u" "$b" "$f" > /var/www/epicnext-src/.all-in-1-source
+  echo "> The firewall (ufw) is not on: port 2096 can be reached by everyone. The Harden step turns it on and keeps the proxy's rule."
 fi
-if [ ! -f "$src/$f/package.json" ]; then
-  fail "$f is not in the $(g rev-parse --abbrev-ref HEAD) branch of $u (no package.json there). Enter the branch that has it, or check the folder."
-fi
-[ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ] && [ ! -f "$d/package.json" ] &&
-  echo "  WARNING: $d had other content; files the CMS does not use stay there"
-install -d -m 755 "$d"
-echo "> $f -> $d"
-# What the CMS writes while it runs stays: settings, packages, build, uploads, imported assets.
-rsync -a --delete               --exclude=/.env --exclude='/.env.bak-*' --exclude=/.env.local               --exclude=/node_modules/ --exclude=/.next/ --exclude=/storage/ --exclude=/logs/ --exclude=/backups/               --exclude=/public/nitro-assets/ --exclude=/public/swf/ --exclude=/public/cache/ --exclude=/public/assets/images/badges/               --exclude=/.git/               "$src/$f/" "$d/"
-echo "  $(find "$d" -path "$d/node_modules" -prune -o -type f -print | wc -l) files"
-echo "COMMIT=$(g rev-parse --abbrev-ref HEAD) $(g log -1 --format='%h %cd %s' --date=short)"
-commit=main abc1234 2026-01-01 First

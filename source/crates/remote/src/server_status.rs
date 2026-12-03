@@ -348,6 +348,20 @@ if [ -d "$d/.git" ]; then
 fi"#;
 
 /// The command [`updates`] runs with these settings.
+/// The blocks at the same time (each waits on the network: git fetch, Docker Hub), their output in their own order.
+fn in_parallel(blocks: &[String]) -> String {
+    let mut text = String::from("out=$(mktemp -d)\n");
+    for (i, block) in blocks.iter().enumerate() {
+        text.push_str(&format!("(\n{block}\n) > \"$out/{i}\" 2>/dev/null &\n"));
+    }
+    text.push_str("wait\n");
+    for i in 0..blocks.len() {
+        text.push_str(&format!("cat \"$out/{i}\"\n"));
+    }
+    text.push_str("rm -rf \"$out\"\n");
+    text
+}
+
 pub fn updates_script(settings: &InstallerSettings) -> String {
     let blocks: Vec<String> = repositories()
         .iter()
@@ -357,7 +371,7 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
             fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)])
         })
         .collect();
-    blocks.join("\n") + "\ntrue\n"
+    in_parallel(&blocks) + "true\n"
 }
 
 /// Fetches every clone and reports what a "git pull" would bring in. The fetch only fills the remote branches: no file
@@ -481,7 +495,7 @@ pub fn images_script() -> String {
             )
         })
         .collect();
-    format!("command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || exit 0\n{HUB_DIGEST}\n{}\ntrue\n", blocks.join("\n"))
+    format!("command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || exit 0\n{HUB_DIGEST}\n{}true\n", in_parallel(&blocks))
 }
 
 /// Compares each service's image with Docker Hub's newest for the same tag (only the registry's index is read: nothing
@@ -639,6 +653,19 @@ octanecms 0.9.1\n";
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
         assert_eq!(versions[1].name, "Octane");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
+    }
+
+    #[test]
+    fn blocks_run_at_once_and_report_in_order() {
+        let blocks: Vec<String> = [("0.6", "a"), ("0.1", "b"), ("0.3", "c")]
+            .iter()
+            .map(|(wait, name)| format!("sleep {wait}\necho \"repo {name}\"\nf() {{ echo \"  more {name}\"; }}; f"))
+            .collect();
+        let started = std::time::Instant::now();
+        let output = std::process::Command::new("bash").arg("-c").arg(in_parallel(&blocks)).output().unwrap();
+        let elapsed = started.elapsed().as_secs_f64();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "repo a\n  more a\nrepo b\n  more b\nrepo c\n  more c\n");
+        assert!(elapsed < 0.95, "at once, not one after the other ({elapsed:.2} s)");
     }
 
     #[test]

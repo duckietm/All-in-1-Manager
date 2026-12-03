@@ -226,6 +226,22 @@ async fn custom_cms_scripts() {
 }
 
 #[tokio::test]
+async fn ws_proxy_scripts() {
+    use aio_remote::ws_proxy;
+    let proxied = WebAccessSettings { ws_host: Some("ws.hotel.example.com".into()), ws_proxies: vec!["203.0.113.10".into(), "2001:db8::/48".into()], ..https() };
+    check("ws_proxy_firewall", None, |s| async move { ws_proxy::configure_firewall(&*s, &["203.0.113.10".to_string(), "2001:db8::/48".to_string()], &log).await }).await;
+    check("ws_proxy_firewall_removed", None, |s| async move { ws_proxy::configure_firewall(&*s, &[], &log).await }).await;
+    check("ws_proxy_serve_configuration", None, |s| async move { aio_remote::octane::serve_configuration(&*s, &log).await }).await;
+    check("ws_proxy_test", answer(&[("Sec-WebSocket-Key", "LOCAL=yes\nPROXY=yes\n")]), |s| async move {
+        let result = ws_proxy::test(&*s, &https(), "ws.hotel.example.com", &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("ws_proxy_octane_configure", None, |s| async move { aio_remote::octane::configure(&*s, &proxied, &log, false).await }).await;
+}
+
+#[tokio::test]
 async fn octane_cms_scripts() {
     check(
         "octane_cms_inspect",
@@ -261,6 +277,12 @@ async fn octane_cms_scripts() {
     check("octane_cms_configure_env_ip", None, |s| async move { octane_cms::configure_env(&*s, &ip(), None, &log).await }).await;
     check("octane_cms_sync_env", None, |s| async move { octane_cms::sync_env(&*s, Some(&https()), &log).await }).await;
     check("octane_cms_sync_env_no_site", None, |s| async move { octane_cms::sync_env(&*s, None, &log).await }).await;
+    check("octane_cms_set_client_preload_off", None, |s| async move {
+        let installed = octane_cms::set_client_preload(&*s, false, &log).await?;
+        s.note(&format!("result: {installed}"));
+        Ok(())
+    })
+    .await;
     check("octane_cms_build", None, |s| async move { octane_cms::build(&*s, &log).await }).await;
     check("octane_cms_start_service", None, |s| async move { octane_cms::start_service(&*s, "My \"Hotel\" $1 it's", &log).await }).await;
     check("octane_cms_restart", None, |s| async move { octane_cms::restart(&*s, &log).await }).await;
@@ -350,4 +372,54 @@ async fn gitea_scripts() {
         ));
     }
     compare("gitea_problems", &problems(results));
+}
+
+#[tokio::test]
+async fn develop_scripts() {
+    use aio_remote::develop;
+    let dev = || develop::dev_site("dev.hotel.example.com", &https(), false);
+    let with_cms = || develop::dev_site("dev.hotel.example.com", &https(), true);
+    check("develop_inspect", answer(&[("develop.env", "dev_ADDRESS=dev.hotel.example.com\nproddb=habbo\ndevdb=habbo_dev\ndevdbthere=1\nemulator=yes\noctane=yes\nbuilt=yes\nrunning=yes\n")]), |s| async move {
+        let state = develop::inspect(&*s).await?;
+        s.note(&format!("state: {state:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_check", None, |s| async move { develop::check(&*s, "dev.hotel.example.com", &https(), &log).await }).await;
+    check("develop_emulator", answer(&[("build.sh", "JAR=/var/www/develop/emulator/Emulator/target/Polaris-1.0-jar-with-dependencies.jar\n")]), |s| async move {
+        let jar = develop::clone_and_build_emulator(&*s, "/usr/lib/jvm/java-25-openjdk-amd64", &log).await?;
+        s.note(&format!("jar: {jar}"));
+        Ok(())
+    })
+    .await;
+    check("develop_database", answer(&[("mariadb-dump", "DATABASE=habbo_dev\nCOPIED=yes\n")]), |s| async move {
+        let result = develop::copy_database(&*s, true, &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_configure_emulator", None, |s| async move { develop::configure_emulator(&*s, &dev(), &https(), "habbo_dev", false, &log).await }).await;
+    check("develop_client", None, |s| async move {
+        develop::clone_client(&*s, &log).await?;
+        develop::configure_and_build_client(&*s, &dev(), &https(), &log).await
+    })
+    .await;
+    check("develop_publish", None, |s| async move { develop::publish(&*s, &dev(), "habbo_dev", &log).await }).await;
+    check("develop_test", answer(&[("bootstrap.js", "SITE=yes\nSOCKET=yes\n")]), |s| async move {
+        let result = develop::test(&*s, &dev(), &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_remove", None, |s| async move { develop::remove(&*s, true, &log).await }).await;
+    check("develop_cms", None, |s| async move { develop::set_up_cms(&*s, &with_cms(), &https(), "habbo_dev", &log).await }).await;
+    check("develop_cms_off", None, |s| async move { develop::cms_off(&*s, &log).await }).await;
+    check("develop_client_cms", None, |s| async move { develop::configure_and_build_client(&*s, &with_cms(), &https(), &log).await }).await;
+    check("develop_publish_cms", None, |s| async move { develop::publish(&*s, &with_cms(), "habbo_dev", &log).await }).await;
+    check("develop_test_cms", answer(&[("bootstrap.js", "CMS=yes\nSITE=yes\nSOCKET=yes\n")]), |s| async move {
+        let result = develop::test(&*s, &with_cms(), &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
 }

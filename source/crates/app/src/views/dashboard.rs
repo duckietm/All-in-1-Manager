@@ -221,12 +221,18 @@ impl Dashboard {
                         .color(palette.muted),
                     );
                 });
-                if session.is_some() && updates.is_some() {
+                if session.is_some() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(12.0);
-                        if ui.add(widgets::secondary_button(t("Check again"))).clicked() {
+                        if updates.is_some() && ui.add(widgets::secondary_button(t("Check again"))).clicked() {
                             // The Tools page owns the check; the card follows its result.
                             shared.request(Request::CheckUpdates);
+                        }
+                        let refresh = ui.add(widgets::secondary_button(t("Refresh client cache"))).on_hover_text(t(
+                            "Sets gamedata.version in Octane's configuration to the current time: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Deploying assets and updating Octane or the emulator do this by themselves.",
+                        ));
+                        if refresh.clicked() {
+                            shared.request(Request::RefreshClientCache);
                         }
                     });
                 }

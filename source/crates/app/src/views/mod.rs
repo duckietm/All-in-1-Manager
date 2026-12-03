@@ -29,6 +29,7 @@ pub mod item_fix;
 pub mod debug;
 pub mod deploy;
 pub mod dev_tools;
+pub mod develop;
 pub mod doctor;
 pub mod emulator_monitor;
 pub mod emulator;
@@ -57,6 +58,7 @@ pub mod terminal;
 pub mod tools;
 pub mod update_dialog;
 pub mod web_access;
+pub mod ws_proxy;
 
 use std::sync::Arc;
 
@@ -91,6 +93,8 @@ pub(crate) fn wizards(shared: &Shared) -> crate::gui::Wizards {
         remove_cms: remove_cms::wizard(shared),
         gitea: gitea::wizard(shared),
         remove_gitea: remove_gitea::wizard(shared),
+        ws_proxy: ws_proxy::wizard(shared),
+        develop: develop::wizard(shared),
         fail2ban: fail2ban::wizard(shared),
         remove_fail2ban: remove_fail2ban::wizard(shared),
         crowdsec: crowdsec::wizard(shared),

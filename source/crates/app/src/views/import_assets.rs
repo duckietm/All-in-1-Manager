@@ -15,7 +15,7 @@ use aio_core::settings::RetroProfile;
 use aio_remote::furni_import::{self, DbState, ImportResult, NewFurni, Plan};
 use aio_remote::furni_merge::{self, MergeState, Merged};
 use aio_remote::habbo_assets::{self, retro};
-use aio_remote::{fail, server_tools, Server};
+use aio_remote::{fail, octane, server_tools, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -977,6 +977,8 @@ impl InstallStep for ImportAssetsStep {
                 let remote_json = format!("{directory}/import-assets-{stamp}.json");
                 server.upload(&merged_file, &remote_json, &|_| {}).await?;
                 let old = furni_import::put_furniture_data(server, &remote_json, &log).await?;
+                // A new FurnitureData.json: every client loads it again at its next start.
+                octane::refresh_gamedata_version_after(server, &log).await;
                 output.furnidata = Some((merged_file.clone(), old));
                 ui.done(t("on the server"));
             } else {
@@ -1106,6 +1108,9 @@ pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, sta
             ctx.request_repaint();
         };
         let result = furni_import::upload_client_files(server.as_ref(), &files, &progress).await;
+        if result.is_ok() {
+            octane::refresh_gamedata_version_after(server.as_ref(), &|_| {}).await;
+        }
         let mut s = state.lock();
         s.running = false;
         s.result = Some(match result {

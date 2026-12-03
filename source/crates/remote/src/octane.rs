@@ -54,6 +54,30 @@ pub fn configuration_directory() -> String {
 
 pub const PERMISSIONS_SCRIPT: &str = "/usr/local/sbin/gamedata-permissions";
 
+/// Where an Octane client and its emulator live: the hotel's (Settings → Server layout), or the development server's
+/// own copies (Addons → Development server).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientDirs {
+    pub octane: String,
+    pub renderer: String,
+    /// The emulator's directory with config.ini (for the timezone).
+    pub emulator: String,
+}
+
+impl ClientDirs {
+    pub fn production() -> Self {
+        Self { octane: octane(), renderer: renderer(), emulator: crate::emulator::directory() }
+    }
+
+    pub fn dist(&self) -> String {
+        format!("{}/dist", self.octane)
+    }
+
+    pub fn configuration(&self) -> String {
+        format!("{}/public/configuration", self.octane)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 use crate::script::{self, fill, ScriptValues};
@@ -122,7 +146,19 @@ pub fn package_base_command(site: &WebAccessSettings) -> String {
     command
 }
 
+/// Polaris' API as the client calls it: the site, or the websocket proxy's name when there is one.
+pub fn api_url(site: &WebAccessSettings) -> String {
+    match &site.ws_host {
+        Some(host) => format!("https://{host}"),
+        None => site.url(),
+    }
+}
+
 pub fn socket_url(site: &WebAccessSettings) -> String {
+    // Through the owner's own proxy (Addons → Websocket proxy), which does the TLS.
+    if let Some(host) = &site.ws_host {
+        return format!("wss://{host}");
+    }
     let url = site.url();
     let rest = &url[url.find("://").map_or(0, |i| i + 3)..];
     format!("{}://{}/ws", if site.https { "wss" } else { "ws" }, rest)
@@ -218,7 +254,7 @@ const CONFIGURE: &str = r#"{{Environment}}
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
-EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
+EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
   FILES='{{files}}' TIMEZONE="$tz" node - <<'JS'
 {{ConfigureScript}}
 JS
@@ -252,7 +288,12 @@ fi"#;
 /// Creates missing .json files from .example and sets the URL keys, backing up existing files first. Also creates
 /// the asset folders they reference. `restore_login_screen`: after removing a CMS, Octane's own login screen on again.
 pub async fn configure(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>, restore_login_screen: bool) -> Result<()> {
-    let body = configure_body(site, restore_login_screen, "");
+    configure_in(server, &ClientDirs::production(), site, log, restore_login_screen).await
+}
+
+/// [`configure`] for the client in `dirs`.
+pub async fn configure_in(server: &dyn Server, dirs: &ClientDirs, site: &WebAccessSettings, log: Log<'_>, restore_login_screen: bool) -> Result<()> {
+    let body = configure_body_in(dirs, site, restore_login_screen, "");
     script::run(server, &script::with_prelude(&body), log, "Writing the Octane configuration failed", None).await
 }
 
@@ -283,6 +324,13 @@ else
   echo "  Octane is not built yet ($d is missing): Update Octane builds it."
 fi"#;
 
+/// Copies Octane's configuration (public/configuration) to what the hotel serves (dist/configuration, no-store), so a
+/// change is live without a build: players get it when they reload the hotel.
+pub async fn serve_configuration(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(COPY_TO_DIST, &[("ConfigurationDirectory", &configuration_directory()), ("Dist", &dist())]);
+    script::run(server, &script::with_prelude(&body), log, "Serving Octane's configuration failed", None).await
+}
+
 /// Adds the settings the newest examples of `branch` (fetched, without changing the code on the server) have and the
 /// hotel's files lack, with the rest of the configuration step (URLs, missing files), and makes them live in
 /// dist/configuration. The hotel's own values stay.
@@ -295,6 +343,10 @@ pub async fn sync_configuration(server: &dyn Server, site: &WebAccessSettings, b
 
 /// The configuration step's script; `examples`: where the examples are read (empty: public/configuration).
 fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples: &str) -> String {
+    configure_body_in(&ClientDirs::production(), site, restore_login_screen, examples)
+}
+
+fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_screen: bool, examples: &str) -> String {
     let file_list = CONFIGURATION_FILES.iter().map(|f| format!("{f}.json")).collect::<Vec<_>>().join(", ");
     let base = if site.has_cms() {
         format!("vite --base={} (Octane on {})", site.client_path(), site.client_path())
@@ -305,8 +357,8 @@ fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples
         CONFIGURE,
         &[
             ("Environment", ENVIRONMENT),
-            ("EmulatorDirectory", &crate::emulator::directory()),
-            ("ConfigurationDirectory", &configuration_directory()),
+            ("EmulatorDirectory", &dirs.emulator),
+            ("ConfigurationDirectory", &dirs.configuration()),
             ("fileList", &file_list),
             ("Url", &site.url()),
             ("ClientUrl", &site.client_url()),
@@ -314,9 +366,10 @@ fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples
             ("atom", if site.has_cms() { "yes" } else { "" }),
             ("loginScreen", if restore_login_screen && !site.has_cms() { "yes" } else { "" }),
             ("SocketUrl", &socket_url(site)),
+            ("ApiUrl", &api_url(site)),
             ("Gamedata", &gamedata()),
             ("files", &CONFIGURATION_FILES.join(" ")),
-            ("Octane", &octane()),
+            ("Octane", &dirs.octane),
             ("base", &base),
             ("PermissionsScript", PERMISSIONS_SCRIPT),
             ("ExampleDir", examples),
@@ -338,14 +391,51 @@ const PERMISSIONS_SCRIPT_CONTENT: &str = r#"#!/bin/sh
 # The emulator (a member of www-data) writes custom badges to c_images/album1584 and edits config/*.json;
 # NGINX reads everything. The default ACLs give files and folders created later the same rights, also when
 # they are copied in as root or another user. Run this again when an upload changed the permissions.
+# Only what is not right yet is changed: one read-only walk finds it, so after an upload of a few files this takes a
+# moment instead of rewriting every one of the (often 100 000+) files. The first run, or one without the default ACL
+# on the folder itself, sets everything.
 set -e
 d={{Gamedata}}
 [ -d "$d" ] || exit 0
-chgrp -R www-data "$d"
-find "$d" -type d -exec chmod 2775 {} +
-find "$d" -type f -exec chmod ug+rw,o+r {} +
-setfacl -R -m g:www-data:rwX -m d:g:www-data:rwX -m d:u::rwX -m d:o::rX "$d"
-echo "  $d: group www-data can read and write (also new files: default ACL), others can read""#;
+acl="-m g:www-data:rwX -m d:g:www-data:rwX -m d:u::rwX -m d:o::rX"
+if ! getfacl -p "$d" 2>/dev/null | grep -q '^default:group:www-data:rwx'; then
+  chgrp -R www-data "$d"
+  find "$d" -type d -exec chmod 2775 {} +
+  find "$d" -type f -exec chmod ug+rw,o+r {} +
+  setfacl -R $acl "$d"
+  echo "  $d: group www-data can read and write (also new files: default ACL), others can read"
+  exit 0
+fi
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+find "$d" \( ! -group www-data -o \( -type d ! -perm 2775 \) -o \( -type f ! -perm -664 \) \) -print0 > "$list"
+n=$(tr -cd '\0' < "$list" | wc -c)
+if [ "$n" -gt 0 ]; then
+  xargs -0 -r chgrp www-data < "$list"
+  # Folders: their own rights and the default ACL; files: their rights and the ACL.
+  find "$d" -type d ! -perm 2775 -exec chmod 2775 {} +
+  xargs -0 -r chmod ug+rw,o+r < "$list"
+  xargs -0 -r setfacl $acl < "$list" 2>/dev/null || true
+fi
+echo "  $d: group www-data can read and write (also new files: default ACL), others can read ($n fixed)""#;
+
+/// Sets `gamedata.version` (Octane's config/server.jsonc) to the current Unix time, in public/configuration and in
+/// what the hotel serves: Octane asks for the gamedata with that version, so after a change every client loads it
+/// again at its next start, and otherwise gets a quick "not modified" from the browser cache. Returns the version
+/// (None when Octane is not installed or has no configuration file).
+pub async fn refresh_gamedata_version(server: &dyn Server, log: Log<'_>) -> Result<Option<String>> {
+    let body = fill(GAMEDATA_VERSION, &[("Environment", ENVIRONMENT), ("ConfigurationDirectory", &configuration_directory()), ("Served", &format!("{}/configuration", dist()))]);
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Refreshing the client cache failed", &["VERSION"], None).await?;
+    Ok(values.string("VERSION"))
+}
+
+/// [`refresh_gamedata_version`] after a step that changed gamedata or the client: a failure is only logged, the step
+/// itself went well.
+pub async fn refresh_gamedata_version_after(server: &dyn Server, log: Log<'_>) {
+    if let Err(error) = refresh_gamedata_version(server, log).await {
+        log(&format!("  ! The client cache was not refreshed: {error}. Use Refresh client cache on the dashboard."));
+    }
+}
 
 /// Restores www-data read/write access to gamedata; [`PERMISSIONS_SCRIPT`] holds it. Run it again after copying
 /// assets in.
@@ -371,11 +461,70 @@ const WELCOME_NEWS_TEMPLATE: &str = r#"{
     ]
 }"#;
 
+const GAMEDATA_VERSION: &str = r#"{{Environment}}
+dir={{ConfigurationDirectory}}
+served={{Served}}
+if [ ! -d "$dir" ]; then
+  echo "> gamedata.version: Octane is not installed yet (no $dir), nothing to refresh"
+  exit 0
+fi
+command -v node >/dev/null 2>&1 || fail "Node.js is missing: run the Dev tools step first."
+version=$(date +%s)
+js=$(mktemp)
+trap 'rm -f "$js"' EXIT
+cat > "$js" <<'JS'
+const fs = require('fs');
+const path = require('path');
+const [dir, version] = process.argv.slice(2);
+// JSON, or JSONC (comments, trailing commas).
+const parse = text => {
+    try { return JSON.parse(text); } catch { }
+    return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s ?? '').replace(/,(\s*[}\]])/g, '$1'));
+};
+// Sets a top-level key in place, so the file's comments and layout stay (as the configure script does).
+const setJsonc = (text, key, value) => {
+    const name = JSON.stringify(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const literal = '"(?:[^"\\\\]|\\\\.)*"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?';
+    const pattern = new RegExp(`(${name}\\s*:\\s*)(?:${literal})`);
+    if (pattern.test(text)) return text.replace(pattern, (_, head) => head + JSON.stringify(value));
+    const close = text.lastIndexOf('}');
+    const before = text.slice(0, close).replace(/\s*$/, '');
+    const indent = (text.match(/\n([ \t]+)"/) || [null, '    '])[1];
+    const comma = /[{,]$/.test(before.replace(/\/\/[^\n]*$/, '').trimEnd()) ? '' : ',';
+    return `${before}${comma}\n${indent}${JSON.stringify(key)}: ${JSON.stringify(value)}\n${text.slice(close)}`;
+};
+// The files the client reads: those config.jsonc lists, else (an older Octane) renderer-config.json.
+let files = [];
+try { files = parse(fs.readFileSync(path.join(dir, 'config.jsonc'), 'utf8'))['config.files'] || []; } catch { }
+if (!files.length) files = ['renderer-config.json'];
+files = files.filter(f => fs.existsSync(path.join(dir, f)));
+const has = (f, key) => { try { return Object.prototype.hasOwnProperty.call(parse(fs.readFileSync(path.join(dir, f), 'utf8')), key); } catch { return false; } };
+// Where it is already, else next to socket.url (config/server.jsonc), else the first file.
+const target = files.find(f => has(f, 'gamedata.version')) || files.find(f => has(f, 'socket.url')) || files[0];
+if (!target) { console.log('NONE='); process.exit(0); }
+const file = path.join(dir, target);
+fs.writeFileSync(file, setJsonc(fs.readFileSync(file, 'utf8'), 'gamedata.version', version));
+console.log(`FILE=${target}`);
+JS
+out=$(node "$js" "$dir" "$version") || fail "Setting gamedata.version failed (see above)."
+file=$(echo "$out" | sed -n 's/^FILE=//p')
+if [ -z "$file" ]; then
+  echo "> gamedata.version: no configuration file of the client was found in $dir"
+  exit 0
+fi
+# What the hotel serves (dist/configuration, no-store): live at once, no build needed.
+if [ -d "$served" ]; then
+  install -d "$(dirname "$served/$file")"
+  cp -p "$dir/$file" "$served/$file"
+fi
+echo "> gamedata.version = $version ($file): every client loads the gamedata again at its next start"
+echo "VERSION=$version""#;
+
 const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -387,7 +536,8 @@ const exampleFile = name => [path.join(examples, name), path.join(dir, name)].fi
 const urls = {
     'renderer-config': {
         'socket.url': socket,
-        'api.url': site,
+        // Polaris' API: the site, or the websocket proxy's name (Addons → Websocket proxy).
+        'api.url': api,
         'asset.url': `${site}/gamedata`,
         'image.library.url': `${site}/gamedata/c_images/`,
         'hof.furni.url': site,
@@ -407,7 +557,7 @@ const urls = {
         'camera.render.mode': 'upload'
     },
     'client-mode': {
-        'apiBaseUrl': site,
+        'apiBaseUrl': api,
         'plainConfigBaseUrl': `${client}configuration/`,
         'plainGamedataBaseUrl': `${site}/gamedata/`
     }
@@ -829,14 +979,19 @@ fi"#;
 
 /// Writes build.sh for later rebuilds, then builds.
 pub async fn build(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>) -> Result<()> {
+    build_in(server, &ClientDirs::production(), site, log).await
+}
+
+/// [`build`] for the client in `dirs`.
+pub async fn build_in(server: &dyn Server, dirs: &ClientDirs, site: &WebAccessSettings, log: Log<'_>) -> Result<()> {
     let text = fill(
         BUILD,
         &[
             ("Environment", ENVIRONMENT),
-            ("Octane", &octane()),
-            ("Renderer", &renderer()),
+            ("Octane", &dirs.octane),
+            ("Renderer", &dirs.renderer),
             ("ClientPath", site.client_path()),
-            ("Dist", &dist()),
+            ("Dist", &dirs.dist()),
         ],
     );
     let body = fill(&text, &[("PackageBaseCommand", &package_base_command(site))]);

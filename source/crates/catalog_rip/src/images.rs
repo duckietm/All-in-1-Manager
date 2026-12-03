@@ -298,19 +298,20 @@ pub async fn download(
                     Err(e) => (job.label, Err(format!("{} -> {}: {e}", found.display(), dest.display()))),
                 };
             }
-            for url in &job.urls {
-                let dest = if has_extension(&job.stem) {
+            let dest_of = |url: &str| {
+                if has_extension(&job.stem) {
                     job.dest_dir.join(&job.stem)
                 } else {
-                    job.dest_dir.join(format!(
-                        "{}.{}",
-                        job.stem,
-                        extension_of(url).unwrap_or("png")
-                    ))
-                };
-                if dest.is_file() {
-                    return (job.label, Ok(Got::Downloaded));
+                    job.dest_dir.join(format!("{}.{}", job.stem, extension_of(url).unwrap_or("png")))
                 }
+            };
+            // Saved by an earlier run under any of the names: no request at all (the .gif address was asked first
+            // for an image saved as .png, and answered 404, on every run).
+            if job.urls.iter().any(|url| dest_of(url).is_file()) {
+                return (job.label, Ok(Got::Downloaded));
+            }
+            for url in &job.urls {
+                let dest = dest_of(url);
                 match crate::http::try_get_bytes(url).await {
                     Ok(Some(bytes)) => {
                         return match std::fs::write(&dest, bytes) {

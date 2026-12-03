@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -148,6 +160,12 @@ in_example AVATAR_ACTIONS && env_default AVATAR_ACTIONS "$(q '/var/www/gamedata/
 in_example AVATAR_CLOTHES && env_default AVATAR_CLOTHES "$(q '/var/www/gamedata/clothes')"
 in_example AVATAR_EFFECTMAP && env_default AVATAR_EFFECTMAP "$(q '/var/www/gamedata/config/EffectMap.json')"
 in_example AVATAR_EFFECTS && env_default AVATAR_EFFECTS "$(q '/var/www/gamedata/effect')"
+if grep -q '^CLIENT_PRELOAD=' .env; then
+  env_set CLIENT_PRELOAD 1
+else
+  printf '\n# While a visitor is on the site, the client (app.js, app.css and the files of its index.html) and gamedata\n# (FurnitureData, texts, figure map, ... from its configuration/config.jsonc) are fetched in the background, so\n# entering the hotel is faster. 0 turns this off (Settings of All-in-1 Manager).\nCLIENT_PRELOAD=1\n' >> .env
+  echo "  CLIENT_PRELOAD=1 (added)"
+fi
 echo "> Checking .env"
 empty=
 for k in ORIGIN HOST PORT DB_HOST DB_DATABASE DB_USERNAME APP_KEY; do [ -n "$(env_get $k)" ] || empty="$empty $k"; done

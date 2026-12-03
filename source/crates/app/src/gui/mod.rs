@@ -44,6 +44,8 @@ pub enum Page {
     RemoveCms,
     Gitea,
     RemoveGitea,
+    WsProxy,
+    Develop,
     Fail2Ban,
     RemoveFail2Ban,
     CrowdSec,
@@ -107,6 +109,8 @@ pub enum Request {
     RestartForLook,
     /// Fetch GitHub again for the dashboard's card.
     CheckUpdates,
+    /// Refresh client cache on the Tools page (the dashboard's button).
+    RefreshClientCache,
     /// Read the installed versions again (after an update).
     ReloadVersions,
 }
@@ -160,6 +164,8 @@ pub(crate) struct Wizards {
     pub(crate) remove_cms: Wizard,
     pub(crate) gitea: Wizard,
     pub(crate) remove_gitea: Wizard,
+    pub(crate) ws_proxy: Wizard,
+    pub(crate) develop: Wizard,
     pub(crate) fail2ban: Wizard,
     pub(crate) remove_fail2ban: Wizard,
     pub(crate) crowdsec: Wizard,
@@ -182,6 +188,8 @@ impl Wizards {
             Page::RemoveCms => &mut self.remove_cms,
             Page::Gitea => &mut self.gitea,
             Page::RemoveGitea => &mut self.remove_gitea,
+            Page::WsProxy => &mut self.ws_proxy,
+            Page::Develop => &mut self.develop,
             Page::Fail2Ban => &mut self.fail2ban,
             Page::RemoveFail2Ban => &mut self.remove_fail2ban,
             Page::CrowdSec => &mut self.crowdsec,
@@ -196,7 +204,7 @@ impl Wizards {
         })
     }
 
-    fn all(&self) -> [&Wizard; 17] {
+    fn all(&self) -> [&Wizard; 19] {
         [
             &self.install,
             &self.atom,
@@ -205,6 +213,8 @@ impl Wizards {
             &self.remove_cms,
             &self.gitea,
             &self.remove_gitea,
+            &self.ws_proxy,
+            &self.develop,
             &self.fail2ban,
             &self.remove_fail2ban,
             &self.crowdsec,
@@ -520,6 +530,8 @@ impl App {
             Page::OctaneCms => ("Octane CMS".into(), t("Addon: Octane CMS as the hotel's website, Octane on /client.").into()),
             Page::Gitea => ("Gitea".into(), t("Addon: your own Git server in Docker, on a domain of its own behind Traefik.").into()),
             Page::RemoveGitea => (t("Remove Gitea").into(), t("Addon: Gitea's container and route away; its data only when you choose.").into()),
+            Page::WsProxy => (t("Websocket proxy").into(), t("Addon: the game connection through your own proxy server on a name of its own.").into()),
+            Page::Develop => (t("Development server").into(), t("Addon: a second hotel on a name of its own, with its own emulator, database and Octane.").into()),
             Page::Fail2Ban => ("Fail2Ban".into(), t("Addon: bans addresses that guess SSH passwords; your whitelist is never banned.").into()),
             Page::RemoveFail2Ban => (t("Remove Fail2Ban").into(), t("Addon: fail2ban stopped and uninstalled; every ban is lifted.").into()),
             Page::CrowdSec => ("CrowdSec".into(), t("Addon: blocks attackers in Traefik, with the community's blocklist; Cloudflare aware.").into()),
@@ -738,6 +750,8 @@ impl App {
                             | Page::RemoveCms
                             | Page::Gitea
                             | Page::RemoveGitea
+                            | Page::WsProxy
+                            | Page::Develop
                             | Page::Fail2Ban
                             | Page::RemoveFail2Ban
                             | Page::CrowdSec
@@ -897,6 +911,8 @@ impl App {
             Page::RemoveCms => &self.wizards.remove_cms,
             Page::Gitea => &self.wizards.gitea,
             Page::RemoveGitea => &self.wizards.remove_gitea,
+            Page::WsProxy => &self.wizards.ws_proxy,
+            Page::Develop => &self.wizards.develop,
             Page::Fail2Ban => &self.wizards.fail2ban,
             Page::RemoveFail2Ban => &self.wizards.remove_fail2ban,
             Page::CrowdSec => &self.wizards.crowdsec,
@@ -1048,6 +1064,12 @@ impl App {
                         self.tools.restart(component, &self.shared);
                     }
                 }
+                Request::RefreshClientCache => {
+                    if !self.any_busy() && self.shared.session().is_some() {
+                        self.go(Page::Tools);
+                        self.tools.refresh_client_cache(&self.shared);
+                    }
+                }
                 Request::CheckUpdates => {
                     if !self.any_busy() {
                         self.tools.check_updates_again(&self.shared);
@@ -1112,8 +1134,9 @@ impl eframe::App for App {
         let mut screenshot = std::mem::replace(&mut self.screenshot, screenshot::Screenshot::from_env());
         screenshot.tick(self, ctx);
         self.screenshot = screenshot;
-        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going.
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going (it
+        // looks every 3 seconds), so an idle window draws once in 3 seconds instead of every second.
+        ctx.request_repaint_after(std::time::Duration::from_secs(3));
     }
 }
 

@@ -4438,5 +4438,12 @@
   "{address} does not answer through Traefik yet: check its DNS record; the certificate follows within a minute once it points here.": "{address} antwortet noch nicht über Traefik: prüfe den DNS-Eintrag; das Zertifikat folgt innerhalb einer Minute, sobald er hierher zeigt.",
   "{database} copied": "{database} kopiert",
   "{database} kept": "{database} behalten",
-  "{service} runs": "{service} läuft"
+  "{service} runs": "{service} läuft",
+  "Java 25 (the Emulator step)": "Java 25 (der Schritt Emulator)",
+  "Octane, installed and built ({path})": "Octane, installiert und gebaut ({path})",
+  "Octane-Renderer ({path})": "Octane-Renderer ({path})",
+  "Polaris, installed and built ({path})": "Polaris, installiert und gebaut ({path})",
+  "The development server cannot be set up yet": "Der Entwicklungsserver kann noch nicht eingerichtet werden",
+  "The development server is made from the hotel's own parts. Install these first: {parts}.": "Der Entwicklungsserver wird aus den eigenen Teilen des Hotels gebaut. Installiere zuerst: {parts}.",
+  "Web access (Traefik)": "Webzugang (Traefik)"
 }

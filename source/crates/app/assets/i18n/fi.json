@@ -4438,5 +4438,12 @@
   "{address} does not answer through Traefik yet: check its DNS record; the certificate follows within a minute once it points here.": "{address} ei vielä vastaa Traefikin kautta: tarkista sen DNS-tietue; varmenne seuraa minuutin sisällä, kun se osoittaa tänne.",
   "{database} copied": "{database} kopioitu",
   "{database} kept": "{database} säilytetty",
-  "{service} runs": "{service} käynnissä"
+  "{service} runs": "{service} käynnissä",
+  "Java 25 (the Emulator step)": "Java 25 (Emulaattori-vaihe)",
+  "Octane, installed and built ({path})": "Octane, asennettuna ja käännettynä ({path})",
+  "Octane-Renderer ({path})": "Octane-Renderer ({path})",
+  "Polaris, installed and built ({path})": "Polaris, asennettuna ja käännettynä ({path})",
+  "The development server cannot be set up yet": "Kehityspalvelinta ei voi vielä ottaa käyttöön",
+  "The development server is made from the hotel's own parts. Install these first: {parts}.": "Kehityspalvelin tehdään hotellin omista osista. Asenna ensin: {parts}.",
+  "Web access (Traefik)": "Verkkoyhteys (Traefik)"
 }

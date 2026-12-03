@@ -29,6 +29,35 @@ struct Form {
     site: Option<web_access::WebAccessSettings>,
     /// The development server was there when the page opened.
     present: bool,
+    /// What the hotel lacks for a development server (Polaris, Octane, Octane-Renderer, ...): set up is refused.
+    missing: Vec<String>,
+}
+
+/// The hotel parts a development server is made from that are not installed: the step cannot run until they are.
+async fn missing_parts(server: &dyn Server, web_ready: bool) -> anyhow::Result<Vec<String>> {
+    let mut missing = Vec::new();
+    if !web_ready {
+        missing.push(t("Web access (Traefik)").to_string());
+    }
+    let emu = emulator::inspect(server).await?;
+    if !emu.repository_present || emu.jar.is_none() || !emu.config_present {
+        missing.push(tf("Polaris, installed and built ({path})", &[("path", &emulator::directory())]));
+    }
+    if emu.java_home.is_none() {
+        missing.push(t("Java 25 (the Emulator step)").to_string());
+    }
+    let client = octane::inspect(server).await?;
+    if !client.octane_present || !client.built {
+        missing.push(tf("Octane, installed and built ({path})", &[("path", &octane::octane())]));
+    }
+    if !client.renderer_present {
+        missing.push(tf("Octane-Renderer ({path})", &[("path", &octane::renderer())]));
+    }
+    Ok(missing)
+}
+
+fn missing_message(missing: &[String]) -> String {
+    tf("The development server is made from the hotel's own parts. Install these first: {parts}.", &[("parts", &missing.join(", "))])
 }
 
 /// What the finish page shows.
@@ -123,6 +152,9 @@ impl InstallStep for DevelopStep {
         if !form.on {
             return None;
         }
+        if !form.missing.is_empty() {
+            return Some(missing_message(&form.missing));
+        }
         form.address = form.address.trim().trim_end_matches('.').to_ascii_lowercase();
         let site = form.site.clone().unwrap_or_default();
         develop::address_problem(&form.address, &site).map(|problem| t(problem).into())
@@ -130,11 +162,18 @@ impl InstallStep for DevelopStep {
 
     async fn detect(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<bool> {
         let web = web_access::inspect(server.as_ref()).await?;
+        let missing = missing_parts(server.as_ref(), web.configured.is_some()).await?;
+        self.form.lock().missing = missing.clone();
         let Some(site) = web.configured else {
-            ui.detected(ResultKind::Warning, t("Web access is not set up yet"), t("Run the Web access step first: the hotel's address and Traefik come from there."));
+            ui.detected(ResultKind::Warning, t("Web access is not set up yet"), &missing_message(&missing));
             return Ok(false);
         };
         let state = develop::inspect(server.as_ref()).await?;
+        if !missing.is_empty() && state.address.is_none() {
+            ui.detected(ResultKind::Warning, t("The development server cannot be set up yet"), &missing_message(&missing));
+            self.form.lock().site = Some(site);
+            return Ok(false);
+        }
         {
             let mut form = self.form.lock();
             form.site = Some(site.clone());
@@ -186,11 +225,12 @@ impl InstallStep for DevelopStep {
         if let Some(problem) = develop::address_problem(&address, &hotel) {
             fail!("{}", t(problem));
         }
+        let missing = missing_parts(server, true).await?;
+        if !missing.is_empty() {
+            fail!("{}", missing_message(&missing));
+        }
         let emu = emulator::inspect(server).await?;
         let Some(java_home) = emu.java_home.clone() else { fail!("{}", t("Java is not installed yet: run the Emulator step first.")) };
-        if !octane::inspect(server).await?.built {
-            fail!("{}", t("Octane is not built yet: run the Octane step first."));
-        }
         let dev = develop::dev_site(&address, &hotel);
         develop::check(server, &address, &hotel, &log).await?;
         ui.done(&dev.url());

@@ -4438,5 +4438,12 @@
   "{address} does not answer through Traefik yet: check its DNS record; the certificate follows within a minute once it points here.": "{address} henüz Traefik üzerinden yanıt vermiyor: DNS kaydını denetle; buraya işaret ettiğinde sertifika bir dakika içinde gelir.",
   "{database} copied": "{database} kopyalandı",
   "{database} kept": "{database} korundu",
-  "{service} runs": "{service} çalışıyor"
+  "{service} runs": "{service} çalışıyor",
+  "Java 25 (the Emulator step)": "Java 25 (Emülatör adımı)",
+  "Octane, installed and built ({path})": "Octane, kurulu ve derlenmiş ({path})",
+  "Octane-Renderer ({path})": "Octane-Renderer ({path})",
+  "Polaris, installed and built ({path})": "Polaris, kurulu ve derlenmiş ({path})",
+  "The development server cannot be set up yet": "Geliştirme sunucusu henüz kurulamaz",
+  "The development server is made from the hotel's own parts. Install these first: {parts}.": "Geliştirme sunucusu otelin kendi parçalarından oluşturulur. Önce şunları kur: {parts}.",
+  "Web access (Traefik)": "Web erişimi (Traefik)"
 }

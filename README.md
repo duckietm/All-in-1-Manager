@@ -1079,6 +1079,40 @@ server {
 **Through Traefik again** (the other choice on the page) removes the firewall rules and the settings: the client
 connects to `wss://example.com/ws` again.
 
+### Development server
+
+**Addons → Development server** sets up a second hotel next to the live one, on a name of its own (such as
+`dev.example.com`, with a DNS record that points at this server), to try out emulator, client and catalogue changes
+without touching the live hotel. Everything lives in **`/var/www/develop`**:
+
+| Part | Development server | Live hotel |
+|------|--------------------|------------|
+| Emulator | `/var/www/develop/emulator` (its own clone and build), service `emulator-dev` | `/var/www/emulator`, service `emulator` |
+| Ports | game 3010, RCON 3011, websocket/API **2097** | 3000, 3001, 2096 |
+| Database | `<database>_dev`, a copy of the hotel's | `<database>` |
+| Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane`, `/var/www/Octane-Renderer` |
+| Logs | `/var/www/develop/logs/emulator.log` | `/var/log/emu/emulator.log` |
+| Website | NGINX site `hotel-develop` on 127.0.0.1 (85-95), Traefik `dynamic/develop.yml` | `hotel`, `dynamic/hotel.yml` |
+
+- **Gamedata is shared** to save space: the dev site serves `/var/www/develop/gamedata` first and the hotel's
+  `/var/www/gamedata` for everything not there. Everything the dev emulator **writes** goes to
+  `/var/www/develop/gamedata`: camera photos and thumbnails, badges (`imager.location.output.*`, custom badges'
+  `badge_path`), profile images, and the furniture editor's furnidata (`items.furnidata.path`, a copy of the hotel's
+  `FurnitureData.json`; `furni.editor.renderer.config.path` points at the dev Octane). The live hotel's files are never
+  changed.
+- **The dev database's settings** point at the dev name: every `emulator_settings` value with the hotel's URL gets the
+  dev URL (`camera.url`, ...), `ws.whitelist` is the dev name, and `ws.port` is 2097.
+- **The dev client** starts from the hotel's configuration (copied once, with the dev name instead of the hotel's
+  address), with Octane's own login screen (no CMS) and `socket.url` `wss://dev.example.com/ws`.
+- Applying again keeps the clones, the database and the configuration and restarts `emulator-dev`. Tick **Copy the
+  hotel's database and furnidata again** for a fresh copy (the dev database is replaced).
+- Working on it: `cd /var/www/develop/emulator/Emulator && ./build.sh && systemctl restart emulator-dev`, and
+  `cd /var/www/develop/Octane && ./build.sh` for the client. The dev clones have the hotel's `origin`, so `git pull`
+  and your own branches work as usual.
+- **Remove the development server** stops and removes `emulator-dev`, the NGINX site and the Traefik route; tick
+  **Also delete** to remove `/var/www/develop` and the dev database too.
+- A CMS on the development server is not part of this step yet.
+
 ### Fail2Ban
 
 **Addons → Fail2Ban** installs [fail2ban](https://github.com/fail2ban/fail2ban) to protect SSH against password

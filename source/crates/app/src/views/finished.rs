@@ -484,6 +484,49 @@ pub fn ws_proxy(outcome: super::ws_proxy::Outcome, steps: Steps) -> Box<dyn Fini
     })
 }
 
+/// The development server addon: its address, or that it was removed.
+pub fn develop(outcome: super::develop::Outcome, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let ok = clean(&steps);
+        let url = outcome.url.clone().unwrap_or_default();
+        let (kind, heading, message) = if !ok {
+            (ResultKind::Error, t("The development server was not set up").to_string(), t(RUN_AGAIN).to_string())
+        } else if outcome.removed {
+            (ResultKind::Success, t("The development server is removed").to_string(), t("The live hotel is not changed.").to_string())
+        } else if outcome.site_ok {
+            (ResultKind::Success, tf("The development server runs on {url}", &[("url", &url)]), t("Log in with an account of the hotel: its database is a copy of the hotel's.").to_string())
+        } else {
+            (ResultKind::Warning, tf("The development server is set up on {url}", &[("url", &url)]), t("It does not answer through Traefik yet: check the name's DNS record; the certificate follows within a minute once it points here.").to_string())
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if ok && !outcome.removed {
+            section(ui, t("Working on it"), |ui| {
+                let root = aio_remote::develop::ROOT;
+                let emulator = aio_remote::develop::emulator_directory();
+                let octane = aio_remote::develop::client_dirs().octane;
+                code(
+                    ui,
+                    palette,
+                    &format!(
+                        "# {}\ncd {emulator} && ./build.sh && systemctl restart {service}\n# {}\ncd {octane} && ./build.sh\n# {}\ntail -f {root}/logs/emulator.log",
+                        t("Emulator: build and restart"),
+                        t("Octane: build"),
+                        t("The emulator's log"),
+                        service = aio_remote::develop::SERVICE,
+                    ),
+                );
+                colored(
+                    ui,
+                    &tf("Database: {database}. Apply again with \"Copy the hotel's database and furnidata again\" for a fresh copy.", &[("database", outcome.database.as_deref().unwrap_or("?"))]),
+                    12.0,
+                    palette.subtle,
+                );
+            });
+        }
+    })
+}
+
 /// The Gitea addon: the address, the admin login and how to use it. (BuildGitea)
 pub fn gitea(settings: Option<GiteaSettings>, result: Option<GiteaResult>, login_file: String, steps: Steps) -> Box<dyn FinishPage> {
     Page::boxed(move |ui, palette| {

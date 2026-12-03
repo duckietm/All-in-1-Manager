@@ -373,3 +373,42 @@ async fn gitea_scripts() {
     }
     compare("gitea_problems", &problems(results));
 }
+
+#[tokio::test]
+async fn develop_scripts() {
+    use aio_remote::develop;
+    let dev = || develop::dev_site("dev.hotel.example.com", &https());
+    check("develop_inspect", answer(&[("develop.env", "dev_ADDRESS=dev.hotel.example.com\nproddb=habbo\ndevdb=habbo_dev\ndevdbthere=1\nemulator=yes\noctane=yes\nbuilt=yes\nrunning=yes\n")]), |s| async move {
+        let state = develop::inspect(&*s).await?;
+        s.note(&format!("state: {state:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_check", None, |s| async move { develop::check(&*s, "dev.hotel.example.com", &https(), &log).await }).await;
+    check("develop_emulator", answer(&[("build.sh", "JAR=/var/www/develop/emulator/Emulator/target/Polaris-1.0-jar-with-dependencies.jar\n")]), |s| async move {
+        let jar = develop::clone_and_build_emulator(&*s, "/usr/lib/jvm/java-25-openjdk-amd64", &log).await?;
+        s.note(&format!("jar: {jar}"));
+        Ok(())
+    })
+    .await;
+    check("develop_database", answer(&[("mariadb-dump", "DATABASE=habbo_dev\nCOPIED=yes\n")]), |s| async move {
+        let result = develop::copy_database(&*s, true, &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_configure_emulator", None, |s| async move { develop::configure_emulator(&*s, &dev(), &https(), "habbo_dev", false, &log).await }).await;
+    check("develop_client", None, |s| async move {
+        develop::clone_client(&*s, &log).await?;
+        develop::configure_and_build_client(&*s, &dev(), &https(), &log).await
+    })
+    .await;
+    check("develop_publish", None, |s| async move { develop::publish(&*s, &dev(), "habbo_dev", &log).await }).await;
+    check("develop_test", answer(&[("bootstrap.js", "SITE=yes\nSOCKET=yes\n")]), |s| async move {
+        let result = develop::test(&*s, &dev(), &log).await?;
+        s.note(&format!("result: {result:?}"));
+        Ok(())
+    })
+    .await;
+    check("develop_remove", None, |s| async move { develop::remove(&*s, true, &log).await }).await;
+}

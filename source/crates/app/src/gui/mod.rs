@@ -45,6 +45,7 @@ pub enum Page {
     Gitea,
     RemoveGitea,
     WsProxy,
+    Develop,
     Fail2Ban,
     RemoveFail2Ban,
     CrowdSec,
@@ -164,6 +165,7 @@ pub(crate) struct Wizards {
     pub(crate) gitea: Wizard,
     pub(crate) remove_gitea: Wizard,
     pub(crate) ws_proxy: Wizard,
+    pub(crate) develop: Wizard,
     pub(crate) fail2ban: Wizard,
     pub(crate) remove_fail2ban: Wizard,
     pub(crate) crowdsec: Wizard,
@@ -187,6 +189,7 @@ impl Wizards {
             Page::Gitea => &mut self.gitea,
             Page::RemoveGitea => &mut self.remove_gitea,
             Page::WsProxy => &mut self.ws_proxy,
+            Page::Develop => &mut self.develop,
             Page::Fail2Ban => &mut self.fail2ban,
             Page::RemoveFail2Ban => &mut self.remove_fail2ban,
             Page::CrowdSec => &mut self.crowdsec,
@@ -201,7 +204,7 @@ impl Wizards {
         })
     }
 
-    fn all(&self) -> [&Wizard; 18] {
+    fn all(&self) -> [&Wizard; 19] {
         [
             &self.install,
             &self.atom,
@@ -211,6 +214,7 @@ impl Wizards {
             &self.gitea,
             &self.remove_gitea,
             &self.ws_proxy,
+            &self.develop,
             &self.fail2ban,
             &self.remove_fail2ban,
             &self.crowdsec,
@@ -527,6 +531,7 @@ impl App {
             Page::Gitea => ("Gitea".into(), t("Addon: your own Git server in Docker, on a domain of its own behind Traefik.").into()),
             Page::RemoveGitea => (t("Remove Gitea").into(), t("Addon: Gitea's container and route away; its data only when you choose.").into()),
             Page::WsProxy => (t("Websocket proxy").into(), t("Addon: the game connection through your own proxy server on a name of its own.").into()),
+            Page::Develop => (t("Development server").into(), t("Addon: a second hotel on a name of its own, with its own emulator, database and Octane.").into()),
             Page::Fail2Ban => ("Fail2Ban".into(), t("Addon: bans addresses that guess SSH passwords; your whitelist is never banned.").into()),
             Page::RemoveFail2Ban => (t("Remove Fail2Ban").into(), t("Addon: fail2ban stopped and uninstalled; every ban is lifted.").into()),
             Page::CrowdSec => ("CrowdSec".into(), t("Addon: blocks attackers in Traefik, with the community's blocklist; Cloudflare aware.").into()),
@@ -746,6 +751,7 @@ impl App {
                             | Page::Gitea
                             | Page::RemoveGitea
                             | Page::WsProxy
+                            | Page::Develop
                             | Page::Fail2Ban
                             | Page::RemoveFail2Ban
                             | Page::CrowdSec
@@ -906,6 +912,7 @@ impl App {
             Page::Gitea => &self.wizards.gitea,
             Page::RemoveGitea => &self.wizards.remove_gitea,
             Page::WsProxy => &self.wizards.ws_proxy,
+            Page::Develop => &self.wizards.develop,
             Page::Fail2Ban => &self.wizards.fail2ban,
             Page::RemoveFail2Ban => &self.wizards.remove_fail2ban,
             Page::CrowdSec => &self.wizards.crowdsec,

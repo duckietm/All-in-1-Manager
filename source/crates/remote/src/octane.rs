@@ -54,6 +54,30 @@ pub fn configuration_directory() -> String {
 
 pub const PERMISSIONS_SCRIPT: &str = "/usr/local/sbin/gamedata-permissions";
 
+/// Where an Octane client and its emulator live: the hotel's (Settings → Server layout), or the development server's
+/// own copies (Addons → Development server).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientDirs {
+    pub octane: String,
+    pub renderer: String,
+    /// The emulator's directory with config.ini (for the timezone).
+    pub emulator: String,
+}
+
+impl ClientDirs {
+    pub fn production() -> Self {
+        Self { octane: octane(), renderer: renderer(), emulator: crate::emulator::directory() }
+    }
+
+    pub fn dist(&self) -> String {
+        format!("{}/dist", self.octane)
+    }
+
+    pub fn configuration(&self) -> String {
+        format!("{}/public/configuration", self.octane)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 use crate::script::{self, fill, ScriptValues};
@@ -264,7 +288,12 @@ fi"#;
 /// Creates missing .json files from .example and sets the URL keys, backing up existing files first. Also creates
 /// the asset folders they reference. `restore_login_screen`: after removing a CMS, Octane's own login screen on again.
 pub async fn configure(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>, restore_login_screen: bool) -> Result<()> {
-    let body = configure_body(site, restore_login_screen, "");
+    configure_in(server, &ClientDirs::production(), site, log, restore_login_screen).await
+}
+
+/// [`configure`] for the client in `dirs`.
+pub async fn configure_in(server: &dyn Server, dirs: &ClientDirs, site: &WebAccessSettings, log: Log<'_>, restore_login_screen: bool) -> Result<()> {
+    let body = configure_body_in(dirs, site, restore_login_screen, "");
     script::run(server, &script::with_prelude(&body), log, "Writing the Octane configuration failed", None).await
 }
 
@@ -314,6 +343,10 @@ pub async fn sync_configuration(server: &dyn Server, site: &WebAccessSettings, b
 
 /// The configuration step's script; `examples`: where the examples are read (empty: public/configuration).
 fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples: &str) -> String {
+    configure_body_in(&ClientDirs::production(), site, restore_login_screen, examples)
+}
+
+fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_screen: bool, examples: &str) -> String {
     let file_list = CONFIGURATION_FILES.iter().map(|f| format!("{f}.json")).collect::<Vec<_>>().join(", ");
     let base = if site.has_cms() {
         format!("vite --base={} (Octane on {})", site.client_path(), site.client_path())
@@ -324,8 +357,8 @@ fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples
         CONFIGURE,
         &[
             ("Environment", ENVIRONMENT),
-            ("EmulatorDirectory", &crate::emulator::directory()),
-            ("ConfigurationDirectory", &configuration_directory()),
+            ("EmulatorDirectory", &dirs.emulator),
+            ("ConfigurationDirectory", &dirs.configuration()),
             ("fileList", &file_list),
             ("Url", &site.url()),
             ("ClientUrl", &site.client_url()),
@@ -336,7 +369,7 @@ fn configure_body(site: &WebAccessSettings, restore_login_screen: bool, examples
             ("ApiUrl", &api_url(site)),
             ("Gamedata", &gamedata()),
             ("files", &CONFIGURATION_FILES.join(" ")),
-            ("Octane", &octane()),
+            ("Octane", &dirs.octane),
             ("base", &base),
             ("PermissionsScript", PERMISSIONS_SCRIPT),
             ("ExampleDir", examples),
@@ -946,14 +979,19 @@ fi"#;
 
 /// Writes build.sh for later rebuilds, then builds.
 pub async fn build(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>) -> Result<()> {
+    build_in(server, &ClientDirs::production(), site, log).await
+}
+
+/// [`build`] for the client in `dirs`.
+pub async fn build_in(server: &dyn Server, dirs: &ClientDirs, site: &WebAccessSettings, log: Log<'_>) -> Result<()> {
     let text = fill(
         BUILD,
         &[
             ("Environment", ENVIRONMENT),
-            ("Octane", &octane()),
-            ("Renderer", &renderer()),
+            ("Octane", &dirs.octane),
+            ("Renderer", &dirs.renderer),
             ("ClientPath", site.client_path()),
-            ("Dist", &dist()),
+            ("Dist", &dirs.dist()),
         ],
     );
     let body = fill(&text, &[("PackageBaseCommand", &package_base_command(site))]);

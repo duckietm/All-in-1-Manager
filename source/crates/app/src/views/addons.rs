@@ -28,6 +28,7 @@ pub fn entries() -> Vec<Entry> {
         entry("CMS", t("Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.").into(), Icon::Puzzle, "#E8590C", Scene::Room, Page::AtomCms),
         entry("Gitea", t("Your own Git server (like a small GitHub) on git.yourdomain, in Docker behind Traefik.").into(), Icon::Git, "#609926", Scene::Garden, Page::Gitea),
         entry(t("Websocket proxy"), t("The game connection through your own proxy server on ws.yourdomain; the website stays with Traefik.").into(), Icon::Swap, "#0891B2", Scene::Sky, Page::WsProxy),
+        entry(t("Development server"), t("A second hotel on dev.yourdomain to try out changes: its own emulator, database copy and Octane, the hotel's gamedata.").into(), Icon::ServerPlus, "#9333EA", Scene::Space, Page::Develop),
         entry("Fail2Ban", t("Bans addresses that guess SSH passwords; a whitelist for your own IPs (Tools → Fail2Ban).").into(), Icon::Shield, "#DC2626", Scene::Bricks, Page::Fail2Ban),
         entry("CrowdSec", t("Blocks attackers on every route through Traefik, with the community's blocklist. Cloudflare aware.").into(), Icon::Shield, "#7C3AED", Scene::Space, Page::CrowdSec),
         entry(t("Default catalogue"), t("A complete catalogue for a new hotel: pages, items, furniture and FurnitureData.json.").into(), Icon::Shopping, "#D97706", Scene::Disco, Page::DefaultCatalog),

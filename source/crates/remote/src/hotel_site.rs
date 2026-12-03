@@ -69,7 +69,7 @@ const CORS: &str = r#"        add_header Access-Control-Allow-Origin   $hotel_co
         add_header Access-Control-Allow-Headers  "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range" always;
         add_header Vary                          Origin always;"#;
 
-const PREFLIGHT: &str = r#"        if ($request_method = OPTIONS) {
+pub(crate) const PREFLIGHT: &str = r#"        if ($request_method = OPTIONS) {
             add_header Access-Control-Allow-Origin   $hotel_cors_origin always;
             add_header Access-Control-Allow-Methods  "GET, POST, OPTIONS" always;
             add_header Access-Control-Allow-Headers  "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range" always;
@@ -80,7 +80,7 @@ const PREFLIGHT: &str = r#"        if ($request_method = OPTIONS) {
         }"#;
 
 // Octane serves the site root.
-const OCTANE_LOCATIONS: &str = r#"    location / {
+pub(crate) const OCTANE_LOCATIONS: &str = r#"    location / {
         try_files $uri $uri/ /index.html;
     }
 

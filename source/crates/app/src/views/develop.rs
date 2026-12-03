@@ -1,0 +1,243 @@
+//! Addons → Development server: a second hotel on a name of its own (dev.example.com) in /var/www/develop, with its
+//! own emulator, database copy and Octane, sharing the hotel's gamedata. See aio_remote::develop.
+
+use std::sync::Arc;
+
+use aio_remote::{develop, emulator, fail, octane, web_access, Server};
+use async_trait::async_trait;
+use eframe::egui;
+use parking_lot::Mutex;
+
+use super::atom_cms::{field_label, hint, text_box};
+use crate::gui::icons::Icon;
+use crate::gui::step::{InstallStep, Intro, StepOutcome, StepUi};
+use crate::gui::theme::Palette;
+use crate::gui::widgets::ResultKind;
+use crate::gui::wizard::Wizard;
+use crate::gui::Shared;
+use crate::i18n::{n, t, tf};
+
+#[derive(Default)]
+struct Form {
+    /// Off: remove the development server.
+    on: bool,
+    address: String,
+    /// Copy the hotel's database and furnidata again (the dev database is replaced).
+    refresh: bool,
+    /// With removing: also /var/www/develop and the dev database.
+    everything: bool,
+    site: Option<web_access::WebAccessSettings>,
+    /// The development server was there when the page opened.
+    present: bool,
+}
+
+/// What the finish page shows.
+#[derive(Default, Clone)]
+pub struct Outcome {
+    pub removed: bool,
+    pub url: Option<String>,
+    pub database: Option<String>,
+    pub site_ok: bool,
+}
+
+#[derive(Default)]
+pub struct DevelopStep {
+    form: Mutex<Form>,
+    outcome: Mutex<Outcome>,
+}
+
+impl DevelopStep {
+    fn new() -> Self {
+        Self { form: Mutex::new(Form { on: true, ..Form::default() }), outcome: Mutex::new(Outcome::default()) }
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        self.outcome.lock().clone()
+    }
+}
+
+#[async_trait]
+impl InstallStep for DevelopStep {
+    fn title(&self) -> String {
+        t("Development server").into()
+    }
+
+    fn caption(&self) -> String {
+        t("A second hotel to try things out").into()
+    }
+
+    fn install_label(&self) -> String {
+        t("Apply").into()
+    }
+
+    fn rerun_label(&self) -> String {
+        t("Apply again").into()
+    }
+
+    fn intro(&self) -> Intro {
+        Intro {
+            icon: Icon::ServerPlus,
+            heading: t("A development hotel next to the live one").into(),
+            description: tf(
+                "A second hotel on a name of its own (such as dev.example.com) in {root}, to try out emulator, client and catalogue changes without touching the live hotel. It shares the hotel's gamedata to save space; what its emulator writes goes to {root}/gamedata.",
+                &[("root", develop::ROOT)],
+            ),
+            bullets: vec![
+                tf("Emulator: its own clone and build, the service {service} (game port {game}, RCON {rcon}, websocket {ws}).", &[("service", develop::SERVICE), ("game", develop::GAME_PORT), ("rcon", develop::RCON_PORT), ("ws", develop::WS_PORT)]),
+                t("Database: a copy of the hotel's (<database>_dev); the live database is never changed.").into(),
+                t("Octane: its own clone and build, with the hotel's configuration on the dev name and its own login screen.").into(),
+                tf("Gamedata: {root}/gamedata first, then the hotel's. Camera photos, badges, profile images and the furniture editor's furnidata go to {root}/gamedata.", &[("root", develop::ROOT)]),
+                t("Website: its own NGINX site and Traefik route with a certificate for the dev name; search engines are asked not to index it.").into(),
+            ],
+            footnote: Some(t("Point the dev name's DNS at this server first. A CMS on the development server is not part of this step yet.").into()),
+        }
+    }
+
+    fn checks(&self) -> Vec<String> {
+        [n("Check the server"), n("Emulator (clone and build)"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Website and Traefik"), n("Test")]
+            .iter()
+            .map(|c| t(c).to_string())
+            .collect()
+    }
+
+    fn options(&self, ui: &mut egui::Ui, palette: &Palette) {
+        let mut form = self.form.lock();
+        let form = &mut *form;
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.radio_value(&mut form.on, true, t("Set up or update the development server"));
+        ui.radio_value(&mut form.on, false, t("Remove the development server"));
+        if form.on {
+            field_label(ui, palette, t("The development server's name"));
+            text_box(ui, &mut form.address, "dev.example.com", 380.0, 253);
+            hint(ui, palette, t("A name of its own with a DNS record that points at this server, like the hotel's address."));
+            if form.present {
+                ui.checkbox(&mut form.refresh, t("Copy the hotel's database and furnidata again (replaces the development database)"));
+            }
+        } else {
+            ui.checkbox(&mut form.everything, tf("Also delete {root} and the development database", &[("root", develop::ROOT)]));
+        }
+    }
+
+    fn validate(&self) -> Option<String> {
+        let mut form = self.form.lock();
+        if !form.on {
+            return None;
+        }
+        form.address = form.address.trim().trim_end_matches('.').to_ascii_lowercase();
+        let site = form.site.clone().unwrap_or_default();
+        develop::address_problem(&form.address, &site).map(|problem| t(problem).into())
+    }
+
+    async fn detect(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<bool> {
+        let web = web_access::inspect(server.as_ref()).await?;
+        let Some(site) = web.configured else {
+            ui.detected(ResultKind::Warning, t("Web access is not set up yet"), t("Run the Web access step first: the hotel's address and Traefik come from there."));
+            return Ok(false);
+        };
+        let state = develop::inspect(server.as_ref()).await?;
+        {
+            let mut form = self.form.lock();
+            form.site = Some(site.clone());
+            form.present = state.address.is_some() || state.database_present;
+            if let Some(address) = &state.address {
+                form.address = address.clone();
+            } else if form.address.is_empty() && !site.is_ip_address() {
+                form.address = format!("dev.{}", site.address.trim_start_matches("www."));
+            }
+        }
+        match &state.address {
+            Some(address) => ui.detected(
+                if state.running { ResultKind::Success } else { ResultKind::Warning },
+                &tf("The development server is on {address}", &[("address", address)]),
+                &if state.running {
+                    tf("Its emulator ({service}) runs on the database {database}.", &[("service", develop::SERVICE), ("database", state.database.as_deref().unwrap_or("?"))])
+                } else {
+                    tf("Its emulator ({service}) is not running: apply again to start it.", &[("service", develop::SERVICE)])
+                },
+            ),
+            None => ui.detected(ResultKind::Info, t("There is no development server yet"), &tf("It will be in {root}.", &[("root", develop::ROOT)])),
+        }
+        Ok(state.address.is_some() && state.running)
+    }
+
+    async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
+        let (on, address, refresh, everything) = {
+            let form = self.form.lock();
+            (form.on, form.address.clone(), form.refresh, form.everything)
+        };
+        let log = ui.logger();
+        let server = server.as_ref();
+
+        if !on {
+            develop::remove(server, everything, &log).await?;
+            for _ in 0..7 {
+                ui.done(t("removed"));
+            }
+            *self.outcome.lock() = Outcome { removed: true, ..Outcome::default() };
+            return Ok(ui.succeeded(
+                t("The development server is removed"),
+                if everything { t("Its files and database are deleted too.") } else { t("Its files and database are kept: setting it up again uses them.") },
+            ));
+        }
+
+        log("> Checking the server ...");
+        let web = web_access::inspect(server).await?;
+        let Some(hotel) = web.configured else { fail!("{}", t("Run the Web access step first: the hotel's address and Traefik come from there.")) };
+        if let Some(problem) = develop::address_problem(&address, &hotel) {
+            fail!("{}", t(problem));
+        }
+        let emu = emulator::inspect(server).await?;
+        let Some(java_home) = emu.java_home.clone() else { fail!("{}", t("Java is not installed yet: run the Emulator step first.")) };
+        if !octane::inspect(server).await?.built {
+            fail!("{}", t("Octane is not built yet: run the Octane step first."));
+        }
+        let dev = develop::dev_site(&address, &hotel);
+        develop::check(server, &address, &hotel, &log).await?;
+        ui.done(&dev.url());
+
+        let jar = develop::clone_and_build_emulator(server, &java_home, &log).await?;
+        ui.done(jar.rsplit('/').next().unwrap_or(&jar));
+
+        let (database, copied) = develop::copy_database(server, refresh, &log).await?;
+        ui.done(&if copied { tf("{database} copied", &[("database", &database)]) } else { tf("{database} kept", &[("database", &database)]) });
+
+        develop::configure_emulator(server, &dev, &hotel, &database, refresh || copied, &log).await?;
+        ui.done(&tf("{service} runs", &[("service", develop::SERVICE)]));
+
+        develop::clone_client(server, &log).await?;
+        develop::configure_and_build_client(server, &dev, &hotel, &log).await?;
+        ui.done(&octane::socket_url(&dev));
+
+        develop::publish(server, &dev, &database, &log).await?;
+        ui.done(&develop::site_file());
+
+        let result = develop::test(server, &dev, &log).await?;
+        ui.done(if result.site && result.socket { t("OK") } else if result.socket { t("the site not yet") } else { t("the emulator does not answer") });
+        *self.outcome.lock() = Outcome { removed: false, url: Some(dev.url()), database: Some(database.clone()), site_ok: result.site };
+        if !result.socket {
+            fail!("{}", tf("The development emulator does not answer a websocket on port {port}: see {logs}/emulator.log.", &[("port", develop::WS_PORT), ("logs", &develop::log_directory())]));
+        }
+        if !result.site {
+            return Ok(ui.succeeded_with_warning(
+                &tf("The development server is set up on {url}", &[("url", &dev.url())]),
+                &tf("{address} does not answer through Traefik yet: check its DNS record; the certificate follows within a minute once it points here.", &[("address", &address)]),
+            ));
+        }
+        Ok(ui.succeeded(&tf("The development server runs on {url}", &[("url", &dev.url())]), &tf("With its own database {database}; the live hotel is not changed.", &[("database", &database)])))
+    }
+}
+
+pub fn wizard(shared: &Shared) -> Wizard {
+    let step = Arc::new(DevelopStep::new());
+    let finish_step = step.clone();
+    Wizard::new(
+        shared.runtime.clone(),
+        &shared.ctx,
+        &shared.dialogs,
+        vec![step as Arc<dyn crate::gui::step::InstallStep>],
+        false,
+        Arc::new(move |info| super::finished::develop(finish_step.outcome(), info.steps)),
+        t("Development server"),
+        t("Completed"),
+    )
+}

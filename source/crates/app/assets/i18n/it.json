@@ -4326,5 +4326,13 @@
   "{title} is installed: skipped.": "{title} è installato: saltato.",
   "... {n} earlier line (Copy log copies it too)": "... {n} riga precedente (Copia log copia anche quella)",
   "... {n} earlier lines (Copy log copies them too)": "... {n} righe precedenti (Copia log copia anche quelle)",
-  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Octane CMS, AtomCMS o il tuo CMS come sito web dell'hotel; Octane passa su /client."
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Octane CMS, AtomCMS o il tuo CMS come sito web dell'hotel; Octane passa su /client.",
+  "Nothing to refresh": "Niente da aggiornare",
+  "Octane is not installed on this server yet (it has no configuration): run the Octane step first.": "Octane non è ancora installato su questo server (non ha una configurazione): esegui prima il passaggio Octane.",
+  "Refresh client cache": "Aggiorna la cache del client",
+  "Sets gamedata.version in Octane's configuration to the current time: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Deploying assets and updating Octane or the emulator do this by themselves.": "Imposta gamedata.version nella configurazione di Octane all'ora attuale: il client di ogni giocatore ricarica i gamedata (furnidata, testi, figure map ...) al prossimo avvio. Distribuire asset e aggiornare Octane o l'emulatore lo fanno da soli.",
+  "The client cache is refreshed": "La cache del client è aggiornata",
+  "gamedata.version": "gamedata.version",
+  "gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.": "gamedata.version è {version}: il client di ogni giocatore ricarica i gamedata (furnidata, testi, figure map ...) al prossimo avvio. I giocatori già nell'hotel li ricevono ricaricando la pagina.",
+  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version impostato ad adesso: ogni client ricarica i gamedata al prossimo avvio"
 }

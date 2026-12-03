@@ -4326,5 +4326,13 @@
   "{title} is installed: skipped.": "{title} kurulu: atlandı.",
   "... {n} earlier line (Copy log copies it too)": "... {n} önceki satır (Log'u kopyala onu da kopyalar)",
   "... {n} earlier lines (Copy log copies them too)": "... {n} önceki satır (Log'u kopyala onları da kopyalar)",
-  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Otelin web sitesi olarak Octane CMS, AtomCMS veya kendi CMS'in; Octane /client'a taşınır."
+  "Octane CMS, AtomCMS or your own CMS as the hotel's website; Octane moves to /client.": "Otelin web sitesi olarak Octane CMS, AtomCMS veya kendi CMS'in; Octane /client'a taşınır.",
+  "Nothing to refresh": "Yenilenecek bir şey yok",
+  "Octane is not installed on this server yet (it has no configuration): run the Octane step first.": "Octane bu sunucuda henüz kurulu değil (yapılandırması yok): önce Octane adımını çalıştır.",
+  "Refresh client cache": "İstemci önbelleğini yenile",
+  "Sets gamedata.version in Octane's configuration to the current time: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Deploying assets and updating Octane or the emulator do this by themselves.": "Octane yapılandırmasındaki gamedata.version değerini şu anki zamana ayarlar: her oyuncunun istemcisi gamedata'yı (furnidata, metinler, figure map ...) bir sonraki açılışta yeniden yükler. Varlıkları yüklemek ve Octane'ı veya emülatörü güncellemek bunu kendiliğinden yapar.",
+  "The client cache is refreshed": "İstemci önbelleği yenilendi",
+  "gamedata.version": "gamedata.version",
+  "gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.": "gamedata.version {version}: her oyuncunun istemcisi gamedata'yı (furnidata, metinler, figure map ...) bir sonraki açılışta yeniden yükler. Şu anda oteldeki oyuncular sayfayı yenilediklerinde alır.",
+  "gamedata.version set to now: every client loads the gamedata again at its next start": "gamedata.version şimdiye ayarlandı: her istemci gamedata'yı bir sonraki açılışta yeniden yükler"
 }

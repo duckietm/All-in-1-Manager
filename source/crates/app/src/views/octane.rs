@@ -190,6 +190,8 @@ impl InstallStep for OctaneStep {
         ui.done(&if camera { format!("{url}/gamedata/camera/") } else { t("emulator not set up yet").into() });
 
         let assets = emulator_assets::install(server, &log).await?;
+        // A new or rebuilt client, new assets: every client loads the gamedata again at its next start.
+        octane::refresh_gamedata_version_after(server, &log).await;
         ui.done(&if assets > 0 { tf("{count} files", &[("count", &assets.to_string())]) } else { t("already there").into() });
 
         let gamedata = octane::gamedata();

@@ -69,6 +69,7 @@ enum Tool {
     UpdateEmulator,
     UpdateOctane,
     SyncOctaneConfig,
+    RefreshClientCache,
     UpdateAtomCms,
     UpdateOctaneCms,
     UpdateTraefik,
@@ -104,6 +105,7 @@ impl Tool {
             Tool::UpdateSystem => (n("Update system"), n("apt update, upgrade and dist-upgrade"), Icon::Cog),
             Tool::UpdateEmulator => (n("Update emulator"), n("git pull, build.sh, start the new version"), Icon::Server),
             Tool::UpdateOctane => (n("Update Octane"), n("Octane-Renderer first, then Octane: git pull, fresh yarn install, build"), Icon::Cube),
+            Tool::RefreshClientCache => (n("Refresh client cache"), n("gamedata.version set to now: every client loads the gamedata again at its next start"), Icon::History),
             Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
             Tool::UpdateAtomCms => (n("Update AtomCMS"), n("git pull, composer install, migrations, theme build"), Icon::Puzzle),
             Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm ci, build, restart the service"), Icon::Puzzle),
@@ -151,6 +153,7 @@ const SECTIONS: [(&str, &[Tool]); 8] = [
             Tool::UpdateEmulator,
             Tool::UpdateOctane,
             Tool::SyncOctaneConfig,
+            Tool::RefreshClientCache,
             Tool::UpdateAtomCms,
             Tool::UpdateOctaneCms,
             Tool::UpdateTraefik,
@@ -258,6 +261,12 @@ impl ToolsView {
     }
 
     /// Runs an update with its question and progress on this page.
+    /// Refresh client cache (the dashboard's button).
+    pub fn refresh_client_cache(&mut self, shared: &Shared) {
+        self.page = Page::Tools;
+        self.start_tool(Tool::RefreshClientCache, shared);
+    }
+
     pub fn update(&mut self, component: Component, shared: &Shared) {
         self.page = Page::Tools;
         self.start_tool(Tool::for_component(component), shared);

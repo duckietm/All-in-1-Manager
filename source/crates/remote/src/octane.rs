@@ -366,6 +366,24 @@ if [ "$n" -gt 0 ]; then
 fi
 echo "  $d: group www-data can read and write (also new files: default ACL), others can read ($n fixed)""#;
 
+/// Sets `gamedata.version` (Octane's config/server.jsonc) to the current Unix time, in public/configuration and in
+/// what the hotel serves: Octane asks for the gamedata with that version, so after a change every client loads it
+/// again at its next start, and otherwise gets a quick "not modified" from the browser cache. Returns the version
+/// (None when Octane is not installed or has no configuration file).
+pub async fn refresh_gamedata_version(server: &dyn Server, log: Log<'_>) -> Result<Option<String>> {
+    let body = fill(GAMEDATA_VERSION, &[("Environment", ENVIRONMENT), ("ConfigurationDirectory", &configuration_directory()), ("Served", &format!("{}/configuration", dist()))]);
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Refreshing the client cache failed", &["VERSION"], None).await?;
+    Ok(values.string("VERSION"))
+}
+
+/// [`refresh_gamedata_version`] after a step that changed gamedata or the client: a failure is only logged, the step
+/// itself went well.
+pub async fn refresh_gamedata_version_after(server: &dyn Server, log: Log<'_>) {
+    if let Err(error) = refresh_gamedata_version(server, log).await {
+        log(&format!("  ! The client cache was not refreshed: {error}. Use Refresh client cache on the dashboard."));
+    }
+}
+
 /// Restores www-data read/write access to gamedata; [`PERMISSIONS_SCRIPT`] holds it. Run it again after copying
 /// assets in.
 pub fn permissions_script_content() -> String {
@@ -389,6 +407,65 @@ const WELCOME_NEWS_TEMPLATE: &str = r#"{
         }
     ]
 }"#;
+
+const GAMEDATA_VERSION: &str = r#"{{Environment}}
+dir={{ConfigurationDirectory}}
+served={{Served}}
+if [ ! -d "$dir" ]; then
+  echo "> gamedata.version: Octane is not installed yet (no $dir), nothing to refresh"
+  exit 0
+fi
+command -v node >/dev/null 2>&1 || fail "Node.js is missing: run the Dev tools step first."
+version=$(date +%s)
+js=$(mktemp)
+trap 'rm -f "$js"' EXIT
+cat > "$js" <<'JS'
+const fs = require('fs');
+const path = require('path');
+const [dir, version] = process.argv.slice(2);
+// JSON, or JSONC (comments, trailing commas).
+const parse = text => {
+    try { return JSON.parse(text); } catch { }
+    return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s ?? '').replace(/,(\s*[}\]])/g, '$1'));
+};
+// Sets a top-level key in place, so the file's comments and layout stay (as the configure script does).
+const setJsonc = (text, key, value) => {
+    const name = JSON.stringify(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const literal = '"(?:[^"\\\\]|\\\\.)*"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?';
+    const pattern = new RegExp(`(${name}\\s*:\\s*)(?:${literal})`);
+    if (pattern.test(text)) return text.replace(pattern, (_, head) => head + JSON.stringify(value));
+    const close = text.lastIndexOf('}');
+    const before = text.slice(0, close).replace(/\s*$/, '');
+    const indent = (text.match(/\n([ \t]+)"/) || [null, '    '])[1];
+    const comma = /[{,]$/.test(before.replace(/\/\/[^\n]*$/, '').trimEnd()) ? '' : ',';
+    return `${before}${comma}\n${indent}${JSON.stringify(key)}: ${JSON.stringify(value)}\n${text.slice(close)}`;
+};
+// The files the client reads: those config.jsonc lists, else (an older Octane) renderer-config.json.
+let files = [];
+try { files = parse(fs.readFileSync(path.join(dir, 'config.jsonc'), 'utf8'))['config.files'] || []; } catch { }
+if (!files.length) files = ['renderer-config.json'];
+files = files.filter(f => fs.existsSync(path.join(dir, f)));
+const has = (f, key) => { try { return Object.prototype.hasOwnProperty.call(parse(fs.readFileSync(path.join(dir, f), 'utf8')), key); } catch { return false; } };
+// Where it is already, else next to socket.url (config/server.jsonc), else the first file.
+const target = files.find(f => has(f, 'gamedata.version')) || files.find(f => has(f, 'socket.url')) || files[0];
+if (!target) { console.log('NONE='); process.exit(0); }
+const file = path.join(dir, target);
+fs.writeFileSync(file, setJsonc(fs.readFileSync(file, 'utf8'), 'gamedata.version', version));
+console.log(`FILE=${target}`);
+JS
+out=$(node "$js" "$dir" "$version") || fail "Setting gamedata.version failed (see above)."
+file=$(echo "$out" | sed -n 's/^FILE=//p')
+if [ -z "$file" ]; then
+  echo "> gamedata.version: no configuration file of the client was found in $dir"
+  exit 0
+fi
+# What the hotel serves (dist/configuration, no-store): live at once, no build needed.
+if [ -d "$served" ]; then
+  install -d "$(dirname "$served/$file")"
+  cp -p "$dir/$file" "$served/$file"
+fi
+echo "> gamedata.version = $version ($file): every client loads the gamedata again at its next start"
+echo "VERSION=$version""#;
 
 const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');

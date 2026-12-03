@@ -107,6 +107,8 @@ pub enum Request {
     RestartForLook,
     /// Fetch GitHub again for the dashboard's card.
     CheckUpdates,
+    /// Refresh client cache on the Tools page (the dashboard's button).
+    RefreshClientCache,
     /// Read the installed versions again (after an update).
     ReloadVersions,
 }
@@ -1046,6 +1048,12 @@ impl App {
                     if !self.any_busy() && self.shared.session().is_some() {
                         self.go(Page::Tools);
                         self.tools.restart(component, &self.shared);
+                    }
+                }
+                Request::RefreshClientCache => {
+                    if !self.any_busy() && self.shared.session().is_some() {
+                        self.go(Page::Tools);
+                        self.tools.refresh_client_cache(&self.shared);
                     }
                 }
                 Request::CheckUpdates => {

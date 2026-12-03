@@ -49,6 +49,15 @@ against the branches chosen in **Settings → Repository branches**. A component
 Update AtomCMS or Update Octane CMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
 so both rows run Update Octane. AtomCMS and Octane CMS get a row of their own once they are installed.
 
+**Refresh client cache** (on the same card) sets `gamedata.version` in Octane's configuration (`config/server.jsonc`)
+to the current Unix time. Octane asks for the gamedata (FurnitureData, texts, figure map ...) with that version and
+`cache: 'no-cache'`, so a browser keeps its copy and gets a quick "not modified" while nothing changed; a new version
+makes every client load the gamedata again at its next start. The tool does this by itself after the steps that change
+gamedata or the client: Deploy assets, the Octane step, **Update Octane**, **Update emulator** (new images from its
+`Assets/`), the default catalogue, Import custom furniture, Fix offer IDs and Furniture language. The value is written
+in `public/configuration` (a new build keeps it) and in `dist/configuration` (what the hotel serves, live at once), in
+the file that has the key, else next to `socket.url`; its comments and layout stay.
+
 ## At a glance
 
 - **One program, nothing to install**: one `.exe` for Windows and one file for Linux, with fonts, translations and
@@ -2168,6 +2177,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed |
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
+| **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
 | **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
 | **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |

@@ -19,6 +19,8 @@ hub_digest() {
   done
   return 0
 }
+out=$(mktemp -d)
+(
 if docker inspect traefik >/dev/null 2>&1; then
   running=$(docker inspect -f '{{.State.Running}}' traefik 2>/dev/null)
   version=$(docker exec traefik traefik version 2>/dev/null | awk '/^Version/ {print $2}')
@@ -43,6 +45,8 @@ if docker inspect traefik >/dev/null 2>&1; then
   fi
   echo "image0 $running|$version|$newer|$restart|$newest|$problem"
 fi
+) > "$out/0" 2>/dev/null &
+(
 if docker inspect gitea >/dev/null 2>&1; then
   running=$(docker inspect -f '{{.State.Running}}' gitea 2>/dev/null)
   version=$(docker exec gitea gitea --version 2>/dev/null | awk '{print $3}')
@@ -67,6 +71,8 @@ if docker inspect gitea >/dev/null 2>&1; then
   fi
   echo "image1 $running|$version|$newer|$restart|$newest|$problem"
 fi
+) > "$out/1" 2>/dev/null &
+(
 if docker inspect crowdsec >/dev/null 2>&1; then
   running=$(docker inspect -f '{{.State.Running}}' crowdsec 2>/dev/null)
   version=$(docker exec crowdsec cscli version 2>&1 | awk '/^version:/ {print $2}' | cut -d- -f1)
@@ -91,6 +97,12 @@ if docker inspect crowdsec >/dev/null 2>&1; then
   fi
   echo "image2 $running|$version|$newer|$restart|$newest|$problem"
 fi
+) > "$out/2" 2>/dev/null &
+wait
+cat "$out/0"
+cat "$out/1"
+cat "$out/2"
+rm -rf "$out"
 true
 result: Traefik|traefik|traefik:v3|3.5.3|yes|yes|no|3.5.4|-
 result: CrowdSec|crowdsec|crowdsecurity/crowdsec:latest|1.6.3|no|no|no|-|Docker Hub did not answer

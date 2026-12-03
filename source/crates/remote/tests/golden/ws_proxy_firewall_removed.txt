@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,55 +110,13 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-url="https://www.hotel.example.com"
-# --noproxy because these requests are for this server itself, never for a proxy set in the environment.
-c() { curl -s --noproxy '*' --max-time 10 --resolve "www.hotel.example.com:443:127.0.0.1" --resolve "www.hotel.example.com:80:127.0.0.1" "$@"; }
-
-
-cert=no
-if [ "https" = https ]; then
-  echo "> Waiting for the Let's Encrypt certificate for www.hotel.example.com (up to 2 minutes)"
-  for i in $(seq 1 24); do
-    if c -o /dev/null "$url/"; then cert=yes; echo "  certificate is valid after $((i * 5)) seconds"; break; fi
-    if docker logs traefik 2>&1 | grep -qiE 'unable to obtain ACME certificate|acme: error'; then break; fi
-    sleep 5
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+  # The addon's earlier rules out first (highest number first, so the numbers of the others stay right).
+  for n in $(ufw status numbered | grep -F '# Websocket proxy' | sed -E 's/^\[ *([0-9]+)\].*/\1/' | sort -rn); do
+    ufw --force delete "$n" >/dev/null
   done
-  if [ $cert = no ]; then
-    problem=$(docker logs traefik 2>&1 | grep -iE 'acme|certificate' | grep -iE 'error|unable' | tail -1 \
-      | sed 's/.*error="//; s/" [A-Za-z][A-Za-z ]*=.*//; s/\\"/"/g' | cut -c1-300)
-    # No apostrophe inside ${...:-...}, because bash would take it as an open quote.
-    [ -n "$problem" ] || problem="no answer from Let's Encrypt yet"
-    echo "CERTPROBLEM=$problem"
-    echo "  No valid certificate yet: $problem"
-  fi
-  echo "CERT=$cert"
-  k=-k
+
+  ufw status | grep -F 'Websocket proxy' | sed 's/^/  /' || echo "  No websocket proxy rules: port 2096 is closed again"
 else
-  k=
+  echo "> The firewall (ufw) is not on: port 2096 can be reached by everyone. The Harden step turns it on and keeps the proxy's rule."
 fi
-
-echo "> $url/ (NGINX on port 85)"
-code=$(c $k -o /dev/null -w '%{http_code}' "$url/" || true)
-echo "  HTTP $code"
-# AtomCMS answers 302 on a new install to send visitors to its installer.
-case "$code" in 200|302|403) ;; *) fail "Traefik does not pass $url/ to NGINX (HTTP '$code'). See: docker logs traefik" ;; esac
-if [ "https" = https ]; then
-  code=$(c -o /dev/null -w '%{http_code}' "http://www.hotel.example.com/" || true)
-  case "$code" in
-    301|302|307|308) echo "  http://www.hotel.example.com/ redirects to https:// (HTTP $code)" ;;
-    *) echo "  http://www.hotel.example.com/ answers HTTP $code (expected a redirect to https://)" ;;
-  esac
-fi
-
-echo "> $url/api/health (Polaris on port 2096)"
-body=$(c $k -w ' HTTP %{http_code}' "$url/api/health" || true)
-echo "  $body"
-echo "$body" | grep -q 'HTTP 200' && echo "API=yes"
-
-echo "> $url/ws (websocket upgrade, Origin https://www.hotel.example.com)"
-status=$(c $k --http1.1 -o /dev/null -w '%{http_code}' --max-time 5 \
-  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H 'Sec-WebSocket-Key: SGVsbG8sIGhvdGVsIHRlc3Qh' -H 'Origin: https://www.hotel.example.com' "$url/ws" || true)
-echo "  HTTP $status"
-[ "$status" = 101 ] && echo "WS=yes"
-true

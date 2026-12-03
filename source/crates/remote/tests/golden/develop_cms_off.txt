@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,55 +110,9 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-t=/opt/traefik
-[ -d "$t/dynamic" ] || fail "Traefik is not set up in $t. Run the Web access step first."
-echo "> $t/dynamic/hotel.yml: https://www.hotel.example.com/ws and Polaris' /api paths to Polaris, /client, /gamedata and /custom to the hotel site, the rest to EpicNext CMS on port 88"
-cat > "$t/dynamic/hotel.yml" <<'EOF'
-# The hotel's routes (written by All-in-1 Manager).
-http:
-  routers:
-    polaris:
-      rule: "Host(`www.hotel.example.com`) && (PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathRegexp(`^/api/(auth|authx|badges|cms|emustats|health|housekeeping|maintenance|public|wired)(/|$)`))"
-      entryPoints: [websecure]
-      service: polaris
-      priority: 100
-      tls:
-        certResolver: letsencrypt
-    hotel:
-      rule: "Host(`www.hotel.example.com`) && (PathPrefix(`/client/`) || Path(`/gamedata`) || PathPrefix(`/gamedata/`) || Path(`/custom`) || PathPrefix(`/custom/`))"
-      entryPoints: [websecure]
-      service: nginx
-      priority: 50
-      tls:
-        certResolver: letsencrypt
-    cms:
-      rule: "Host(`www.hotel.example.com`)"
-      entryPoints: [websecure]
-      service: cms
-      priority: 1
-      tls:
-        certResolver: letsencrypt
-  services:
-    polaris:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:2096"
-    nginx:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:85"
-    cms:
-      loadBalancer:
-        servers:
-          - url: "http://127.0.0.1:88"
-EOF
-
-cat > "$t/hotel.env" <<'EOF'
-ADDRESS=www.hotel.example.com
-SCHEME=https
-CLOUDFLARE=yes
-CMS=epicnext
-CMS_NAME=
-CMS_PORT=88
-EOF
-rm -f "$t/dynamic/hotel-www.yml"
+if [ -f /etc/systemd/system/octane-cms-dev.service ]; then
+  echo "> octane-cms-dev: stopped and removed (the development server has no CMS now; /var/www/develop/octane-cms stays)"
+  systemctl disable --now octane-cms-dev >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/octane-cms-dev.service
+  systemctl daemon-reload
+fi

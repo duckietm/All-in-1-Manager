@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,21 +110,19 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-url="http://127.0.0.1"
-c() { curl -s --noproxy '*' -k --max-time 20 --resolve "127.0.0.1:80:127.0.0.1" "$@"; }
-echo "> $url/ (EpicNext)"
-code=$(c -o /dev/null -w '%{http_code}' "$url/" || true)
-echo "  HTTP $code"
-case "$code" in
-  2*|3*) ;;
-  000|"") fail "Nothing answers on $url/." ;;
-  502|504) fail "$url/ answers HTTP $code: NGINX does not reach EpicNext on http://127.0.0.1:3002." ;;
-  *) echo "  EpicNext answers HTTP $code: see its log (journalctl -u epicnext-cms)." ;;
-esac
-echo "> $url/client (EpicNext's client page)"
-echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/client" || true)"
-echo "> $url/client/ (Octane)"
-c "$url/client/" | grep -q 'configuration/bootstrap.js' || fail "$url/client/ does not serve Octane."
-echo "  index.html OK"
-echo "> $url/api/health (Polaris)"
-echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/api/health" || true)"
+[ -d /run/systemd/system ] || fail "The development server runs its emulator as the service emulator-dev: this server has no systemd."
+[ -f /var/www/emulator/Emulator/config.ini ] || fail "The emulator is not set up yet: run the Emulator step first."
+[ -f /var/www/Octane/package.json ] || fail "Octane is not cloned yet: run the Octane steps first."
+for p in 3010 3011 2097 ; do
+  if ss -Hltn "sport = :$p" 2>/dev/null | grep -q . && ! systemctl is-active --quiet emulator-dev; then
+    fail "Port $p, which the development emulator uses, is in use by another program: $(ss -Hltnp "sport = :$p" | grep -oE 'users:\(\("[^"]+"' | head -1 | cut -d'"' -f2)"
+  fi
+done
+free=$(df -Pm /var/www | awk 'NR == 2 {print $4}')
+echo "> /var/www: ${free} MB free"
+[ "${free:-0}" -ge 2048 ] || fail "Less than 2 GB is free on /var/www: the clones, builds and database copy need more."
+if getent ahosts dev.hotel.example.com >/dev/null 2>&1; then
+  echo "> dev.hotel.example.com: $(getent ahosts dev.hotel.example.com | awk '{print $1}' | sort -u | tr '\n' ' ')"
+else
+  echo "> dev.hotel.example.com has no DNS record yet: point it at this server (like www.example.com), or the certificate cannot be issued."
+fi

@@ -26,6 +26,7 @@ pub mod custom_cms;
 pub mod default_catalog;
 pub mod discount_rules;
 pub mod dev_tools;
+pub mod develop;
 pub mod doctor;
 pub mod emulator;
 pub mod emulator_assets;
@@ -69,5 +70,6 @@ pub mod sql_session;
 pub mod ssh_login;
 pub mod ui_texts;
 pub mod web_access;
+pub mod ws_proxy;
 
 pub use server::{CommandResult, Log, OsInfo, Result, Server, ServerError, ServerLogin};

@@ -18,6 +18,12 @@ pub struct WebAccessSettings {
     pub custom_cms: Option<String>,
     pub cms_port: i64,
     pub octane_cms: bool,
+    /// Addons → Websocket proxy: the game connection and Polaris' API go to this name (ws.example.com), which a proxy
+    /// of the owner's own serves with TLS and passes to Polaris' port 2096 over plain http. None: through Traefik.
+    pub ws_host: Option<String>,
+    /// The proxy's addresses (IPs or CIDR ranges): the only ones the firewall lets reach port 2096, and the ones
+    /// Polaris reads the visitor's address past (X-Forwarded-For).
+    pub ws_proxies: Vec<String>,
 }
 
 impl WebAccessSettings {
@@ -116,6 +122,8 @@ impl WebAccessSettings {
             },
             cms_port: values.int("conf_CMS_PORT"),
             octane_cms: cms == Some("octanecms"),
+            ws_host: values.string("conf_WS_HOST"),
+            ws_proxies: values.or_empty("conf_WS_PROXY").split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect(),
         })
     }
 }
@@ -182,11 +190,10 @@ pub fn compose_script() -> String {
 /// every player gets a Cloudflare address. Without Cloudflare nothing extra is trusted (127.0.0.1 always is).
 /// Cloudflare's ranges, comma separated, behind Cloudflare; "" otherwise. (PolarisTrustedProxiesAsync)
 pub async fn polaris_trusted_proxies(server: &dyn Server, settings: &WebAccessSettings) -> Result<String> {
-    if settings.cloudflare {
-        Ok(cloudflare_ranges(server).await?.join(","))
-    } else {
-        Ok(String::new())
-    }
+    let mut trusted = if settings.cloudflare { cloudflare_ranges(server).await? } else { Vec::new() };
+    // A websocket proxy of the owner's own passes the visitor's address in X-Forwarded-For too.
+    trusted.extend(settings.ws_proxies.iter().cloned());
+    Ok(trusted.join(","))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -516,6 +523,8 @@ CLOUDFLARE={{cloudflare}}
 CMS={{cms}}
 CMS_NAME={{cmsName}}
 CMS_PORT={{cmsPort}}
+WS_HOST={{wsHost}}
+WS_PROXY={{wsProxy}}
 EOF{{www}}"#;
 
 // The hotel's second name (www.example.com, or example.com for www.example.com): its own router that redirects to the
@@ -649,6 +658,8 @@ fn routes_script(settings: &WebAccessSettings) -> String {
             ("cms", cms),
             ("cmsName", settings.custom_cms.as_deref().unwrap_or("")),
             ("cmsPort", &if own { settings.cms_port.to_string() } else { String::new() }),
+            ("wsHost", settings.ws_host.as_deref().unwrap_or("")),
+            ("wsProxy", &settings.ws_proxies.join(",")),
             ("www", &www_route_script(settings, entry_point, tls)),
         ],
     )
@@ -746,6 +757,9 @@ log={{EmulatorLogDirectory}}/emulator.log
 db=$(grep -sE '^db.database=' "$d/config.ini" | cut -d= -f2)
 if [ -n "$db" ]; then
   want=$(echo "$ranges" | paste -sd, -)
+  # A websocket proxy of the owner's own (Addons → Websocket proxy) stays trusted too.
+  proxy=$(grep -sE '^WS_PROXY=' {{TraefikDirectory}}/hotel.env | cut -d= -f2 | tr -d '[:space:]')
+  want="$want${proxy:+,$proxy}"
   current=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header.trusted'" 2>/dev/null)
   if [ -z "$current" ]; then
     echo "  Polaris: not set up for Cloudflare (Tools → Fix visitor IPs does that)"

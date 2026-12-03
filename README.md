@@ -46,8 +46,17 @@ its clone, and whether GitHub has something new. That comes from the same `git f
 updates** (right after logging in, and again after every update; **Check again** fetches once more), counted
 against the branches chosen in **Settings → Repository branches**. A component that is behind gets
 **N NEW COMMITS** and an **Update** button, which opens Tools and runs that update (Update emulator, Update Octane,
-or Update AtomCMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
-so both rows run Update Octane. AtomCMS gets a row of its own once it is installed.
+Update AtomCMS or Update Octane CMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
+so both rows run Update Octane. AtomCMS and Octane CMS get a row of their own once they are installed.
+
+**Refresh client cache** (on the same card) sets `gamedata.version` in Octane's configuration (`config/server.jsonc`)
+to the current Unix time. Octane asks for the gamedata (FurnitureData, texts, figure map ...) with that version and
+`cache: 'no-cache'`, so a browser keeps its copy and gets a quick "not modified" while nothing changed; a new version
+makes every client load the gamedata again at its next start. The tool does this by itself after the steps that change
+gamedata or the client: Deploy assets, the Octane step, **Update Octane**, **Update emulator** (new images from its
+`Assets/`), the default catalogue, Import custom furniture, Fix offer IDs and Furniture language. The value is written
+in `public/configuration` (a new build keeps it) and in `dist/configuration` (what the hotel serves, live at once), in
+the file that has the key, else next to `socket.url`; its comments and layout stay.
 
 ## At a glance
 
@@ -56,7 +65,7 @@ so both rows run Update Octane. AtomCMS gets a row of its own once it is install
 - **The whole server in one wizard**: SSH key, NGINX, PHP 8.5, MariaDB 12.3, Node.js, the Polaris / Octane clones,
   the emulator as a service, Traefik with Let's Encrypt (and Cloudflare), the Octane client, hardening and SSH keys
   only. Every step says what it will do first, and can be run again.
-- **Addons**: AtomCMS, EpicNext or your own CMS, Gitea, Fail2Ban, CrowdSec, the default catalogue and a SQL Editor over the SSH
+- **Addons**: AtomCMS, Octane CMS or your own CMS, Gitea, Fail2Ban, CrowdSec, the default catalogue and a SQL Editor over the SSH
   tunnel.
 - **Assets** (its own section in the sidebar): Habbo assets (Habbo's own furniture, clothes, effects, badges and
   game data as .hab and JSON), Nitro retro (a retro's custom furniture and clothes), Asset tools (decompile and
@@ -133,6 +142,14 @@ root or as a user with sudo rights. Everything else (NGINX, PHP, MariaDB, Java, 
 by the wizard.
 
 ## Install New Server, step by step
+
+**Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
+installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
+(such as `/var/www/Octane`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a
+run of Install New Server only stops at what has to come back. You still press its install button (its settings are
+shown first); after a step that ran well the next one opens. Without the box, every step waits for **Skip** or
+install. Octane is only rebuilt when something it is built from changed: Octane, Octane-Renderer (their commits and
+local changes), the configuration, `package.json`, Node.js or the client path, or when `dist/` is gone.
 
 ### Logging in (before the steps)
 
@@ -595,6 +612,11 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
      `dist/` too;
+   - **adds the settings a newer Octane brought**: every setting `config.example/<file>.jsonc` has and your
+     `config/<file>.jsonc` lacks comes in with its comment and the example's value, right after the setting it follows in
+     the example (your values, comments and own settings stay; the file is kept as `.bak-<time>`). A file
+     `config.example.jsonc` lists that your `config.jsonc` lacks is added to it, and made from its example.
+     **Tools → Sync Octane configuration** does this at any time with the newest examples of the branch;
    - prints Octane's `yarn config:sync` report (missing install addresses, keys set to the default anyway, old
      names, keys no code reads). It only reports; the full list: `cd /var/www/Octane && yarn config:sync`.
 
@@ -782,8 +804,8 @@ returns to the dashboard and keeps the login (and the SQL Editor's database conn
 
 ### CMS
 
-**Addons → CMS** first asks **Would you like another CMS?**: **AtomCMS** (set up completely, below), **EpicNext
-CMS** (set up completely, see [EpicNext CMS](#epicnext-cms)), **My own CMS** (from a GitHub link or a ZIP file, see
+**Addons → CMS** first asks **Would you like another CMS?**: **Octane CMS** (our own CMS, set up completely and
+recommended, see [Octane CMS](#octane-cms)), **AtomCMS** (set up completely, below), **My own CMS** (from a GitHub link or a ZIP file, see
 [Your own CMS](#your-own-cms)) or **Remove the CMS** (see [Removing the CMS](#removing-the-cms)). They work the same
 way for the hotel: the CMS is the website and Octane moves to **/client**, and all need a finished server installation. One CMS is the
 website at a time; switching keeps the other one's files.
@@ -856,58 +878,74 @@ settings above, which the installer already has filled in. Register your account
 administrator (``UPDATE users SET `rank` = 7 WHERE username = 'YourName';``); the housekeeping is on `/housekeeping`.
 Captcha keys (Turnstile / reCAPTCHA) go in `/var/www/atomcms/.env`. To update AtomCMS later, run the addon again.
 
-### EpicNext CMS
+### Octane CMS
 
-**Addons → CMS → EpicNext CMS** makes [EpicNext CMS](https://gitea.epicnabbo.nl/Remco/EpicNext-Cms) (Next.js, no PHP)
-the hotel's website, like AtomCMS. It runs on the server itself, **not in Docker**. It asks for the hotel's name and where to get EpicNext:
-a repository link, a branch (empty: the default branch) and the folder in the repository with EpicNext's
-`package.json`. By default that is EpicNext's own repository (`https://gitea.epicnabbo.nl/Remco/EpicNext-Cms.git`),
-its top folder. For a folder, the step keeps a sparse checkout of just that folder in
-`/var/www/epicnext-src` and copies it to `/var/www/epicnext`, keeping `.env`, `node_modules`, the build, `storage` and
-imported assets; with an empty folder it clones the repository into `/var/www/epicnext` itself. Then:
+**Addons → CMS → Octane CMS** makes [Octane CMS](https://github.com/duckietm/Octane-CMS) (SvelteKit on Node.js, no
+PHP) the hotel's website, like AtomCMS. It runs on the server itself as a **systemd service**, **not in Docker**. It
+asks for the hotel's name and the branch: **main** (stable) or **dev** (the newest changes), the same choice as
+**Settings → Repository branches**; a change in the step is saved back there, so the dashboard and **Tools → Update
+Octane CMS** follow it. Then:
 
-![EpicNext CMS](public/docs/screenshots/epicnext-step.png)
+![Octane CMS](public/docs/screenshots/octane-cms-step.png)
 
-1. **Get or update** EpicNext in `/var/www/epicnext` (see above; a re-run fetches the newest commit).
-2. **Node.js and pnpm**: EpicNext needs Node.js 26.12.1 or newer (an older Node.js 26 from the Dev tools step is
-   upgraded with apt) and the pnpm version its `package.json` pins, through corepack.
-3. **.env** from `.env.example` (the old one is kept as `.env.bak-<time>`): `DATABASE_URL` to the hotel database
-   (EpicNext reads the emulator's tables) with the first login that works: the `cms` login saved on this computer,
-   the one already in `.env`, AtomCMS' `cms` login, or else a MariaDB account of its own, `epicnext` (made with root,
-   with the cms account's rights on the hotel database only). `REDIS_URL` is left unset when no Valkey/Redis runs, and empty settings from `.env.example` (such as
-   `DISCORD_WEBHOOK_URL=`) are commented out: EpicNext's settings check refuses empty values. Before the migrations
-   the step runs that check (`src/env.ts`) itself, so a wrong setting shows in seconds instead of after the build. `HOTEL_NAME`, `APP_URL`, `NEXT_PUBLIC_APP_URL` and `AUTH_URL` (the site's
-   address), `AUTH_TRUST_HOST=true` (behind Traefik), a random `AUTH_SECRET` (made once, so logins stay valid), and
-   `RCON_HOST`/`RCON_PORT` from the emulator's `config.ini`.
-4. **Build**: `pnpm install --frozen-lockfile` (when EpicNext's lockfile pins versions younger than pnpm's minimum
-   release age, such as a Next.js release of yesterday, the step names them and when the newest was published: run it
-   again once they are old enough; the check is never turned off), the base tables (EpicNext was built on an AtomCMS database and its migrations
-   expect AtomCMS' tables, such as `website_housekeeping_permissions`: the ones the hotel database lacks are made
-   from its own `drizzle/drafts/0000_premium_spirit.sql`, the emulator's tables are not touched),
-   `users.password` widened to `VARCHAR(255)` when it is shorter (Polaris makes it `VARCHAR(64)`, too short for
-   EpicNext's Argon2id hashes; the emulator never reads it), `pnpm db:migrate` (only EpicNext's own tables: `website_*`, `radio_*`, `acl_*`
-   ...; the emulator's stay as they are) and `pnpm build`. The build runs under EpicNext's own memory cap
-   (`scripts/with-memory-cap.sh`, with 1 GB left for MariaDB, the emulator and NGINX) and needs about 3 GB of free
-   memory. The CMS is stopped during the build. It also needs disk space: the step checks for 3 GB free before
-   `pnpm install` and 5 GB before the build (after removing the old build), and else stops with what uses the disk.
-   The build cache is removed again when under 3 GB stays free.
-5. **Octane on /client**, as for AtomCMS.
-6. **Service, NGINX and Traefik**: the systemd service `epicnext-cms` runs `next start` as `www-data` on
-   `127.0.0.1:3002` and starts at boot. EpicNext's NGINX site (see Ports above) passes every request to it,
-   websockets and Server-Sent Events (the radio) included. EpicNext has a page of its own on `/client` that opens
-   Octane, so Traefik sends only `/client/` (with the slash) to the hotel site. `hotel.env` gets `CMS=epicnext`.
-7. **Test** through Traefik: EpicNext on `/` and `/client`, Octane on `/client/` and Polaris' `/api/health`.
+1. **Get or update** Octane CMS in `/var/www/octane-cms` (Settings → Server layout) on the chosen branch; a clone on
+   the other branch is switched over. A folder there that is not a clone of Octane CMS is moved aside after you
+   agree (`.bak-<date>`), never deleted.
+2. **EpicNext CMS of an earlier version** is taken away, if it is there: the `epicnext-cms` service is stopped and its
+   unit deleted, its NGINX site `cms-epicnext` and its git checkout `/var/www/epicnext-src` deleted. Its folder
+   `/var/www/epicnext` (with its `.env` and uploads) stays; delete it yourself when you no longer need it.
+3. **Node.js 22 or newer and npm** (from the Dev tools step).
+4. **.env** from `.env.example` (the old one is kept as `.env.bak-<time>`), with this server's standard values:
+   `ORIGIN` (the site's address), `HOST=127.0.0.1`, `PORT=3003`, `ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1`
+   (behind Traefik, so the visitors' own IPs are seen), `BODY_SIZE_LIMIT=6M`, `SHUTDOWN_TIMEOUT=5`, the hotel
+   database (`DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`) with the first login that works: the
+   `cms` login saved on this computer, the one already in `.env`, AtomCMS' login, or else a MariaDB account of its own,
+   `octanecms` (made with root, with rights on the hotel database only); `APP_KEY` (kept when set, else AtomCMS', else
+   a new random one, so logins stay valid), `RCON_SECRET` from the emulator's `config.ini`, and the gamedata paths:
+   `DRAWN_BADGES_DIR` (the badges folder), `NITRO_EXTERNAL_TEXTS_FILE` (`ExternalTexts.json`) and `ROOM_ADS_DIR`
+   (`<gamedata>/custom`), and `CLIENT_PRELOAD` (while a visitor is on the site, the client and its gamedata are fetched
+   in the background, so entering the hotel is faster): `1`, or `0` when **Settings → Octane CMS → Preload the client**
+   is off. That setting is written on every install and update; changed while logged in, it is written to the server
+   at once and Octane CMS is restarted. Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
+   them, such as the avatar generation's `AVATAR_FIGUREDATA` (`FigureData.json`), `AVATAR_FIGUREMAP`
+   (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`), `AVATAR_CLOTHES` (the clothes folder), `AVATAR_EFFECTMAP`
+   (`EffectMap.json`) and `AVATAR_EFFECTS` (the effects folder, `/var/www/gamedata/effect`), all
+   from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
+   value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
+   step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).
+5. **Build**: `npm ci` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+6. **Octane on /client**, as for AtomCMS.
+7. **Service, NGINX and Traefik**: the systemd service `octane-cms` runs `node --env-file=.env build` as `www-data`
+   on `127.0.0.1:3003` and starts at boot. Like the emulator it never hangs a stop or shutdown: `KillMode=mixed`,
+   `TimeoutStopSec=20` and `SuccessExitStatus=143`. Octane CMS makes its own `website_*` tables on its first start;
+   the step then fills its website settings: the hotel name, `nitro_path` `/client`, the same gamedata paths as
+   AtomCMS and the RCON port. Its NGINX site (see Ports above) passes the site to it and serves the built files
+   (`/_app/immutable/`, cached for a year) itself. Traefik sends `/client` and `/client/` to the hotel site.
+   `hotel.env` gets `CMS=octanecms`.
+8. **No PHP**: Octane CMS runs on Node.js, so PHP is not needed. With **Remove PHP from the server (recommended)**
+   ticked (the default), PHP-FPM is stopped and every PHP package and Composer is purged: less memory in use, and
+   nothing on the server that can run a PHP script someone manages to upload. PHP stays while another enabled NGINX
+   site still passes requests to it (the log names it). Choosing AtomCMS or a PHP CMS of your own later: run the PHP
+   step again first. Whether ticked or not, NGINX refuses (404) every request for a PHP script (`.php`, `.php7`,
+   `.phtml`, `.phar`, also `/x.php/...`) on the hotel site and the Octane CMS site, before any location, so a script
+   in gamedata or an upload folder is neither run nor handed out. Only a PHP CMS's own site keeps PHP.
+9. **Test** through Traefik: Octane CMS on `/`, Octane on `/client/` and Polaris' `/api/health`.
+
+Deleted `/var/www/octane-cms` (or it is broken)? Run the addon again: it clones and builds Octane CMS again, keeps
+Octane's build when nothing changed for it, and stops the Octane CMS that still runs from the deleted folder before it
+starts the new one. Only another program on port 3003 stops the step.
 
 Then register on `/register` (or log in with an account the hotel already has), make it admin in the SQL Editor
-(`UPDATE users SET rank = 7 WHERE username = 'yourname';`). The step sets `nitro_client_url` (`/admin` → **CMS
-Settings**) to `/client/index.html` and `gamedata_root` to the hotel's gamedata folder (`/var/www/gamedata`) when they
-are empty, so EpicNext's `/client` page opens Octane on this site with the
-player's SSO ticket (`/client/index.html?sso=<ticket>`). More settings (mail, Valkey, Turnstile, OAuth) go in `/var/www/epicnext/.env`, followed by
-`systemctl restart epicnext-cms`; its log is `journalctl -u epicnext-cms`. To update EpicNext, run the addon again.
-
-EpicNext and AtomCMS both use `website_*` tables. On a hotel database where AtomCMS was installed, tables with the
-same name keep AtomCMS' layout; the step warns about that. Choosing another CMS later stops and disables
-`epicnext-cms`; its files stay.
+(`UPDATE users SET rank = 7 WHERE username = 'yourname';`), log in again and open `/housekeeping` (rank 7 or higher).
+More settings (mail, PayPal, Turnstile) go in `/var/www/octane-cms/.env`, followed by `systemctl restart octane-cms`;
+its log is `journalctl -u octane-cms`. Once installed it has a row on the dashboard with its branch, commit and
+version, and **N NEW COMMITS** with an **Update** button when its branch has something new; **Tools → Update Octane
+CMS** does `git pull`, then brings `.env` in line with the new push: settings the new `.env.example` has and `.env`
+lacks are added, this server's settings (the paths above, `AVATAR_*` included) are filled in where they are empty
+(values you changed stay), and `.env` is checked as in step 4; a required setting that is empty stops the update
+before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm ci`, the
+build and a restart (the website is away for a few seconds). Choosing another CMS
+later stops and disables `octane-cms`; its files stay.
 
 ### Your own CMS
 
@@ -948,12 +986,12 @@ CMS needs (`composer install`, `npm run build`) run in **Tools → SSH terminal*
    `habbicons.asset.root` back to `/habbicons`, Octane's own **login screen on** again (with a CMS the CMS logs
    players in, so it was off), and a rebuild. The hotel is unavailable for about a minute while it builds.
 2. **NGINX**: the hotel site on 127.0.0.1:85 serves Octane on `/` again, and every CMS site (`cms-*`) is disabled.
-   For EpicNext the `epicnext-cms` service is stopped and disabled too.
+   For Octane CMS the `octane-cms` service is stopped and disabled too.
 3. **Traefik**: `/ws` and all of `/api` go to Polaris again, the rest to the hotel site; `hotel.env` gets `CMS=none`.
 4. **Test** through Traefik: the site, Polaris' `/api/health` and the websocket.
 
-The CMS' files stay, unless you tick **Also delete the CMS' folder and its NGINX site file** (for EpicNext also its
-service file and its git checkout). Its database tables
+The CMS' files stay, unless you tick **Also delete the CMS' folder and its NGINX site file** (for Octane CMS also its
+service file). Its database tables
 (such as AtomCMS' `website_*` tables) and the users stay in the hotel database. A CMS again: **Addons → CMS**.
 
 ### Gitea
@@ -1001,6 +1039,86 @@ longer reaches Gitea and its port is free again; the hotel, Traefik and NGINX ke
 and settings stay in `/opt/gitea` (installing again brings them back, with the same admin), unless you tick **Also
 delete the repositories, accounts and settings**: then `/opt/gitea`, the image and the saved admin password
 (`gitea.txt`) are deleted too. Remove the domain's A record yourself when you no longer need it.
+
+### Websocket proxy
+
+**Addons → Websocket proxy** lets the game connection go through a proxy server of your own instead of Traefik. The
+website and gamedata stay with Traefik on the hotel's address (`example.com`); only the websocket and Polaris' API go
+to a name of their own, such as `ws.example.com`, which your proxy serves with its own TLS certificate and passes to
+Polaris on this server's port **2096** over plain http (the proxy does the WSS). Fill in that name and your proxy's
+IP addresses (IPv4/IPv6 addresses or ranges); then:
+
+1. **hotel.env** gets `WS_HOST` and `WS_PROXY`, so Web access, Octane and the weekly Cloudflare refresh keep them.
+2. **Firewall**: port 2096 is opened only for your proxy's addresses (ufw rules with the comment `Websocket proxy`;
+   applying again replaces them). The Harden step puts them back after it rebuilds the firewall. Without ufw the port
+   is reachable for everyone (the step says so).
+3. **Polaris**: `ws.ip.header.trusted` gets your proxy's addresses (and Cloudflare's ranges when the site uses
+   Cloudflare), so Polaris reads the visitor's real address in `X-Forwarded-For`; the hotel's own address stays in
+   `ws.whitelist`, so the client on `example.com` may connect (and call the API: CORS).
+4. **Octane**: `socket.url` becomes `wss://ws.example.com` and `api.url` (and `apiBaseUrl`) `https://ws.example.com`,
+   copied to `dist/configuration` at once (no build); players get it when they reload the hotel.
+5. **Test**: a websocket upgrade on `127.0.0.1:2096` (what your proxy reaches), and, best effort, `wss://ws.example.com`
+   through your proxy. When the proxy is not set up yet, the step says so; the finish page has an NGINX example:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name ws.example.com;
+    location / {
+        proxy_pass http://<this server>:2096;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+**Through Traefik again** (the other choice on the page) removes the firewall rules and the settings: the client
+connects to `wss://example.com/ws` again.
+
+### Development server
+
+**Addons → Development server** sets up a second hotel next to the live one, on a name of its own (such as
+`dev.example.com`, with a DNS record that points at this server), to try out emulator, client and catalogue changes
+without touching the live hotel. Everything lives in **`/var/www/develop`**:
+
+| Part | Development server | Live hotel |
+|------|--------------------|------------|
+| Emulator | `/var/www/develop/emulator` (its own clone and build), service `emulator-dev` | `/var/www/emulator`, service `emulator` |
+| Ports | game 3010, RCON 3011, websocket/API **2097** | 3000, 3001, 2096 |
+| Database | `<database>_dev`, a copy of the hotel's | `<database>` |
+| Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane`, `/var/www/Octane-Renderer` |
+| Logs | `/var/www/develop/logs/emulator.log` | `/var/log/emu/emulator.log` |
+| Website | NGINX site `hotel-develop` on 127.0.0.1 (85-95), Traefik `dynamic/develop.yml` | `hotel`, `dynamic/hotel.yml` |
+
+- **Gamedata is shared** to save space: the dev site serves `/var/www/develop/gamedata` first and the hotel's
+  `/var/www/gamedata` for everything not there. Everything the dev emulator **writes** goes to
+  `/var/www/develop/gamedata`: camera photos and thumbnails, badges (`imager.location.output.*`, custom badges'
+  `badge_path`), profile images, and the furniture editor's furnidata (`items.furnidata.path`, a copy of the hotel's
+  `FurnitureData.json`; `furni.editor.renderer.config.path` points at the dev Octane). The live hotel's files are never
+  changed.
+- **The dev database's settings** point at the dev name: every `emulator_settings` value with the hotel's URL gets the
+  dev URL (`camera.url`, ...), `ws.whitelist` is the dev name, and `ws.port` is 2097.
+- **The dev client** starts from the hotel's configuration (copied once, with the dev name instead of the hotel's
+  address), with Octane's own login screen (no CMS) and `socket.url` `wss://dev.example.com/ws`.
+- Applying again keeps the clones, the database and the configuration and restarts `emulator-dev`. Tick **Copy the
+  hotel's database and furnidata again** for a fresh copy (the dev database is replaced).
+- Working on it: `cd /var/www/develop/emulator/Emulator && ./build.sh && systemctl restart emulator-dev`, and
+  `cd /var/www/develop/Octane && ./build.sh` for the client. The dev clones have the hotel's `origin`, so `git pull`
+  and your own branches work as usual.
+- **Remove the development server** stops and removes `emulator-dev`, the NGINX site and the Traefik route; tick
+  **Also delete** to remove `/var/www/develop` and the dev database too.
+- **With Octane CMS** (when the hotel runs Octane CMS; on by default for a new development server): a copy of the
+  hotel's CMS in `/var/www/develop/octane-cms` (its `.env` copied once, with `ORIGIN` the dev name, `PORT=3013`,
+  `DB_DATABASE` the dev database, `RCON_PORT` 3011, and `DRAWN_BADGES_DIR`/`ROOM_ADS_DIR` in the dev gamedata), its own
+  build and service `octane-cms-dev`. Its database login gets the same rights on the dev database, and the dev
+  database's `website_settings` get the dev name, gamedata and RCON port. The dev site then serves the CMS on `/` and
+  Octane on `/client/` (built with `--base=/client/`, without its own login screen), and only Polaris' `/api` paths go
+  to the dev emulator, as on the hotel. Untick it to go back to Octane on `/` (the service `octane-cms-dev` is removed,
+  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm ci && npm run build && systemctl restart octane-cms-dev`.
 
 ### Fail2Ban
 
@@ -1107,10 +1225,16 @@ emulator and Octane); the furniture files and catalogue icons come from [Deploy 
    folder.
 3. **Stop the emulator**, once, for everything below (players are disconnected). Another furniture language is
    downloaded before this, while the hotel still runs, so a failed download changes nothing.
-4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), the SQL drops and
-   recreates the catalogue tables and `items_base` (and sets the catalogue's item ids in `emulator_settings`), and
-   `FurnitureData.json` goes to `gamedata/config` (an existing one is kept as `.bak-<time>`). A failed import puts the
-   database back.
+4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), then the catalogue
+   (the catalogue tables and `items_base`, and the catalogue's item ids in `emulator_settings`) and
+   `FurnitureData.json` to `gamedata/config` (an existing one is kept as `.bak-<time>`). The SQL is loaded into a
+   staging database (`<db>_aio_catalog`, removed afterwards) and only its rows go into the hotel's own tables, so their
+   layout stays the emulator's: a column the emulator's migrations added since (such as `recycler_prizes.chat_style_id`)
+   stays with its default, a column of the catalogue the emulator lacks is left out, and a table the hotel lacks is made
+   as in the catalogue; the log lists them. (Recreating the tables as the SQL has them made Polaris refuse to start:
+   "missing column ...".) Only the tables the export recreates (`DROP TABLE`) are replaced. A table it only adds rows
+   to, `emulator_settings`, is merged: its catalogue settings are added or updated, and every other setting (with its
+   comment) stays as it is. A failed import puts the database back; SQL that cannot be read changes nothing.
 5. **Furniture language** (see below).
 6. **Start the emulator**, once, and wait until it has loaded. It also starts when a step above failed. When it does
    not load with the new catalogue, the database (from the backup of step 4) and the old `FurnitureData.json` go back
@@ -2026,7 +2150,7 @@ afterwards so the row shows the new version.
   | NGINX hotel site (file; a file in `sites-available` is linked into `sites-enabled`, one elsewhere such as `conf.d` is read as it is) | `/etc/nginx/sites-available/hotel` |
   | NGINX hotel logs | `/var/log/nginx/hotel` |
   | Traefik (compose, `dynamic/` routes, certificates) / Traefik logs | `/opt/traefik`, `/var/log/traefik` |
-  | EpicNext CMS / EpicNext source | `/var/www/epicnext`, `/var/www/epicnext-src` |
+  | Octane CMS | `/var/www/octane-cms` |
   | Gitea | `/opt/gitea` |
   | CrowdSec | `/opt/crowdsec` |
 
@@ -2037,7 +2161,7 @@ afterwards so the row shows the new version.
   |---|---|
   | FurnitureData.json, ProductData.json, FigureData.json, FigureMap.json, EffectMap.json, ExternalTexts.json, HabboAvatarActions.json | `config/<name>` |
   | UITexts.jsonc | `config/UITexts.jsonc` |
-  | Furniture, furniture icons, clothes, pets, effects, sounds | `furniture`, `icons`, `clothes`, `pets`, `effects`, `sounds` |
+  | Furniture, furniture icons, clothes, pets, effects, sounds | `furniture`, `icons`, `clothes`, `pets`, `effect`, `sounds` |
   | Images, badges | `c_images`, `c_images/album1584` |
 
   The editors (gamedata, catalogue images), the imports (custom furniture, default catalogue), the language switches,
@@ -2069,7 +2193,7 @@ afterwards so the row shows the new version.
   server you are logged in to another profile, applies at once: the next step or tool uses the new paths, no restart
   needed. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
   `LayoutProfiles` (name and paths) and `ServerLayouts` (server → profile); the settings backup includes them.
-- **Repository branches**: the branch for Polaris, Octane and Octane-Renderer: **main** or **dev**. This is the
+- **Repository branches**: the branch for Polaris, Octane, Octane-Renderer and Octane CMS: **main** or **dev**. This is the
   one choice the whole program follows: the clone steps of Install New Server, **Tools → Update emulator** and
   **Tools → Update Octane**, and the update check that counts new commits. A clone that is on another branch is
   switched over (`git fetch` + `git checkout`) the next time it is updated, never silently: the clone step and the
@@ -2132,10 +2256,13 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Import Plus database** | a PlusEMU dump (such as Plus' fresh install) into the Polaris hotel database: the reverse of [plus-migrator](https://github.com/plus-emulator/plus-migrator). Choose **Furniture and catalog** or **Furniture only**. It uploads the `.sql` / `.sql.gz`, makes a safety backup (`<db>-before-plus-import-<time>.sql.gz`), stops the emulator, loads the dump into a staging database `plus_import` next to the hotel's, converts, drops the staging database and starts the emulator. See [Import Plus database](#import-plus-database) |
 | **Check multiheight** | compares every floor and wall furni in `items_base` that has a `multiheight` with the states of its `.hab` in `gamedata/furniture` (counted as the converter counts interaction modes: the first visualization with animations, its highest animation id + 1). It lists furni with **too many heights** (the last ones show no graphic, e.g. `0.8;2.0;3.0;4.0;5.0` for 4 states), a wrong `interaction_modes_count`, **too few heights** (states that cannot be reached; add the heights by hand, they are not in the `.hab`) and furni without a readable `.hab`. After a yes, too many heights are cut to one per state (the first heights stay) and `interaction_modes_count` is set to match, in one transaction that only changes rows still as they were read; then the emulator restarts. Needs Node.js on the server (installed with Octane) |
 | **Recover SQL password** | gives MariaDB's root a new random 32-character password (asks first) and saves it in `configuration/database/<server>/mariadb.txt`; a changed file is kept as `mariadb.txt.bak-<time>`. Changes `root@localhost` (its socket login stays) and `root@'%'` when it exists. When root cannot log in through the socket any more, MariaDB is restarted for a moment with `--skip-grant-tables --skip-networking` to change it and then started normally. Then it tests the new password over 127.0.0.1 and the socket. Without a saved file, the CMS and emulator accounts are read from AtomCMS' `.env` and the emulator's `config.ini`, so the new file is complete. The emulator and AtomCMS use their own accounts and are not affected |
-| **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
+| **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer, Octane CMS and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
 | **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed |
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings |
-| **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first |
+| **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
+| **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
+| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
+| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
 | **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:1`); the repositories and accounts stay |
@@ -2236,16 +2363,25 @@ menu, or run it in a terminal; on Linux use `./build.sh`:
 
 ```
 build release      ./build.sh release     # the program to hand out -> public/release/ (with Assets/ next to it)
+build fast         ./build.sh fast        # the same, quick to rebuild while you work on it -> public/release/
 build dev          ./build.sh dev         # debug build             -> public/dev/
 build run          ./build.sh run         # debug build, and start it
 build test         ./build.sh test        # all tests
 ```
+
+`build release` optimises the whole program at once (thin LTO, one codegen unit): the smallest and quickest program,
+but after any change it takes about 4 minutes again. `build fast` (`[profile.fast]` in `Cargo.toml`) is just as
+optimised per crate but without LTO and with incremental compilation: the first time it builds everything once, after
+that a change takes about a minute. Use it while you work on the program, and `build release` for the copy you hand
+out. On Windows a Microsoft Defender exclusion for the repository folder (or putting it on a Dev Drive) saves a good
+part of every build: Defender otherwise scans each of the thousands of files the build writes in `target\`.
 
 On Windows it needs Visual Studio's "Desktop development with C++" (Rust uses its linker). The same with Python:
 
 ```bash
 python source/tools/build.py dev               # debug build    -> public/dev/all-in-1-manager(.exe)
 python source/tools/build.py release           # release build  -> public/release/ (with Assets/ next to it)
+python source/tools/build.py fast              # the same, quick to rebuild -> public/release/
 python source/tools/build.py dev --run         # and start it
 cargo test --workspace                         # all tests, including the parity tests
 ```
@@ -2271,7 +2407,7 @@ no output, so the steps take the path of a fresh server. Use it to read exactly 
 ### Screenshots
 
 `AIO_SCREENSHOT=<file.png>` saves one screenshot of the window and closes it; `AIO_SCREENSHOT_PAGE` picks the page
-(`dashboard`, `install`, `cms`, `customcms`, `epicnext`, `gitea`, `fail2ban`, `crowdsec`, `deploy`, `explorer`, `sql`,
+(`dashboard`, `install`, `cms`, `customcms`, `octanecms`, `gitea`, `fail2ban`, `crowdsec`, `deploy`, `explorer`, `sql`,
 `debug`, `tools`, `status`, `doctor`, `history`, `monitor`, `terminal`, `settings`, `about`, `login`),
 `AIO_SCREENSHOT_STEP=<n>` the n-th step of that page's wizard, `AIO_SCREENSHOT_LANGUAGES=1` opens the language list, `AIO_SCREENSHOT_CONNECT=1` logs in to the dry run
 first (the health check then finds a sample server), and `AIO_SCREENSHOT_THEME=dark|light`,
@@ -2345,7 +2481,7 @@ source/                          The code
     src/script.rs, prelude.sh    The script runner and the prelude every install script starts with
     src/nginx.rs, php.rs, mariadb.rs, dev_tools.rs, git_clone.rs, emulator.rs, web_access.rs, hotel_site.rs,
     src/octane.rs, harden.rs, ssh_login.rs, root_authorized_keys.rs    The install steps
-    src/atom_cms.rs, custom_cms.rs, epicnext.rs, cms_site.rs, local_ports.rs, gitea.rs, fail2ban.rs, crowdsec.rs
+    src/atom_cms.rs, custom_cms.rs, octane_cms.rs, cms_site.rs, local_ports.rs, gitea.rs, fail2ban.rs, crowdsec.rs
                                  The addons
     src/asset_sync.rs, ui_texts.rs, emulator_assets.rs, gamedata_files.rs   Deploy Assets and the Asset Explorer
     src/sql_session.rs, sql_script.rs  SQL Editor: MariaDB over the SSH tunnel, statements like the mariadb client

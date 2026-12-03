@@ -1,0 +1,610 @@
+=== stream
+set -e
+export DEBIAN_FRONTEND=noninteractive
+. /etc/os-release
+codename="${VERSION_CODENAME:-$(lsb_release -cs 2>/dev/null)}"
+fail() { echo "ERROR: $*"; exit 1; }
+# docker compose in a folder, with the owner's own compose.override.yaml when there is one (it survives reruns).
+compose_in() {
+  if [ -f "$1/compose.override.yaml" ]; then docker compose -f "$1/compose.yaml" -f "$1/compose.override.yaml" "${@:2}"
+  else docker compose -f "$1/compose.yaml" "${@:2}"; fi
+}
+
+# apt refuses repository files dated in the future ("Release file ... is not valid yet"), so a server
+# clock that runs behind breaks every apt-get update. Compare it with the Date header of a trusted
+# HTTPS server and correct it once, before the first update.
+clock_checked=
+fix_clock() {
+  [ -n "$clock_checked" ] && return 0
+  clock_checked=1
+  remote=""
+  for url in https://deb.debian.org/ https://archive.ubuntu.com/; do
+    if command -v curl >/dev/null 2>&1; then
+      remote=$(curl -fsSI --max-time 10 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    elif command -v wget >/dev/null 2>&1; then
+      remote=$(wget -qS --spider -T 10 "$url" 2>&1 | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    fi
+    [ -n "$remote" ] && break
+  done
+  [ -n "$remote" ] || { echo "  (could not check the server clock: no curl/wget or no internet)"; return 0; }
+  real=$(date -d "$remote" +%s 2>/dev/null) || return 0
+  skew=$((real - $(date +%s)))
+  if [ "${skew#-}" -gt 120 ]; then
+    echo "  The server clock is off by $skew seconds: setting it to $remote"
+    date -u -s "@$real" >/dev/null || fail "The server clock is off by $skew seconds and could not be corrected. Set the right time, then try again."
+    hwclock --systohc >/dev/null 2>&1 || true
+    if command -v timedatectl >/dev/null 2>&1 && [ -d /run/systemd/system ] && timedatectl set-ntp true >/dev/null 2>&1; then
+      echo "  Automatic time sync (NTP) is on"
+    else
+      echo "  Automatic time sync could not be switched on: install systemd-timesyncd or chrony to keep the time right"
+    fi
+  fi
+}
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
+
+# Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
+# without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
+# /proc/locks (by inode), not guessed from process names. DPkg::Lock::Timeout covers one starting just after the check.
+apt_locked() {
+  for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
+    [ -e "$lock" ] || continue
+    awk -v inode="$(stat -c %i "$lock")" '{ split($6, id, ":"); if (id[3] == inode) found = 1 } END { exit !found }' /proc/locks 2>/dev/null && return 0
+  done
+  return 1
+}
+wait_for_apt() {
+  apt_locked || return 0
+  echo "  Another apt is busy (often Ubuntu's automatic updates after a boot): waiting until it is done ..."
+  waited=0
+  while apt_locked; do
+    [ "$waited" -ge 1800 ] && fail "apt is still busy after 30 minutes (another process holds its lock). Wait until it is done, or reboot the server, then try again."
+    sleep 5
+    waited=$((waited + 5))
+    [ $((waited % 60)) -eq 0 ] && echo "  still waiting ($((waited / 60)) min)"
+  done
+  echo "  apt is free again"
+}
+apt-get() { wait_for_apt; command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
+dpkg() {
+  case "$1" in -i|--install|--configure|-r|--remove|-P|--purge|--unpack) wait_for_apt ;; esac
+  command dpkg "$@"
+}
+
+# download URL FILE, with timeouts and retries and a last attempt over IPv4. Tools that download by
+# themselves (composer-setup.php, mvnw) have no timeout and hang forever on a broken IPv6 route.
+download() {
+  curl -fsSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1" && return 0
+  echo "  Trying again over IPv4 ..."
+  curl -fsSL -4 --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1"
+}
+
+# Opens ports when ufw is active, unless the harden step manages the firewall.
+ufw_allow() {
+  if [ -f /etc/ufw/all-in-1-hardened ]; then
+    echo "  The firewall is managed by the Harden step: no port opened (run that step again to change it)"
+    return 0
+  fi
+  command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active' || return 0
+  echo "> ufw is active: allowing $*"
+  for port in "$@"; do ufw allow "$port"; done
+}
+
+# Sets $ranges to Cloudflare's published IP ranges, one per line. $1 is added to the error message.
+load_cloudflare_ranges() {
+  fix_clock
+  echo "> Downloading Cloudflare's IP ranges (www.cloudflare.com/ips-v4, ips-v6)"
+  ranges=$( (curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6) \
+    | grep -E '^[0-9a-f.:]+/[0-9]+$' ) || true
+  [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
+  echo "  $(echo "$ranges" | grep -c .) ranges"
+}
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
+# The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
+# An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
+# ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
+tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' /var/www/emulator/Emulator/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+echo "> /var/www/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
+EXAMPLE_DIR="" SITE_URL='https://www.example.com' CLIENT_URL='https://www.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://ws.hotel.example.com' API_URL='https://ws.hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' \
+  FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { pathToFileURL } = require('url');
+const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+// Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
+const examples = process.env.EXAMPLE_DIR || dir;
+// An example file: the fetched one when there is one, else the one in public/configuration.
+// A file's name for the log, the fetched examples' relative to their folder.
+const label = f => path.relative(f.startsWith(dir) ? dir : examples, f);
+const exampleFile = name => [path.join(examples, name), path.join(dir, name)].find(f => fs.existsSync(f)) ?? path.join(dir, name);
+
+// Always set: the hotel's URLs. Only in a file created from the .example: the folder layout and modes.
+const urls = {
+    'renderer-config': {
+        'socket.url': socket,
+        // Polaris' API: the site, or the websocket proxy's name (Addons → Websocket proxy).
+        'api.url': api,
+        'asset.url': `${site}/gamedata`,
+        'image.library.url': `${site}/gamedata/c_images/`,
+        'hof.furni.url': site,
+        'furni.asset.icon.url': `${site}/gamedata/icons/%libname%%param%_icon.png`,
+        'badge.asset.group.url': `${site}/gamedata/c_images/groupbadge/badge/%badgedata%`,
+        'badge.asset.grouparts.url': `${site}/gamedata/c_images/groupbadge/badgeparts/badgepart_%part%.png`,
+        'group.badge.url': '%imagerdata%',
+        // Octane's own public/habbicons, so under /client/ with AtomCMS.
+        'habbicons.asset.root': `${clientPath}habbicons`,
+        // With a CMS the CMS logs in and opens the client with an SSO ticket. Without one again (the CMS was
+        // removed), Octane's own login screen comes back.
+        ...(atom ? { 'login.screen.enabled': false } : loginScreen ? { 'login.screen.enabled': true } : {})
+    },
+    'ui-config': {
+        'camera.url': `${site}/gamedata/camera`,
+        'thumbnails.url': `${site}/gamedata/camera/thumb/%thumbnail%.png`,
+        'camera.render.mode': 'upload'
+    },
+    'client-mode': {
+        'apiBaseUrl': api,
+        'plainConfigBaseUrl': `${client}configuration/`,
+        'plainGamedataBaseUrl': `${site}/gamedata/`
+    }
+};
+const defaults = {
+    'renderer-config': {
+        ...(timezone ? { 'timezone.settings': timezone } : {})
+    },
+    'client-mode': { 'distObfuscationEnabled': false, 'secureAssetsEnabled': false, 'secureApiEnabled': false }
+};
+
+// JSON, or JSONC (comments, trailing commas) when the file was edited that way.
+const parse = (file, text) => {
+    try { return JSON.parse(text); } catch { }
+    const stripped = text
+        .replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s ?? '')
+        .replace(/,(\s*[}\]])/g, '$1');
+    try { return JSON.parse(stripped); } catch (e) { throw new Error(`${file} is not valid JSON(C): ${e.message}`); }
+};
+// A report line with a long list ("...: a (f), b (f), ...") keeps its first items.
+const short = line => {
+    const at = line.indexOf(': ');
+    const items = at < 0 ? [] : line.slice(at + 2).split(', ');
+    return items.length <= 8 ? line : `${line.slice(0, at + 2)}${items.slice(0, 6).join(', ')}, ... (${items.length - 6} more)`;
+};
+const read = file => fs.readFileSync(file, 'utf8');
+const stamp = () => new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+
+// A file's example, by the names Octane has used: ui-config.example, client-mode.example.json, x.example.jsonc.
+const exampleOf = name => [`${name}.example`, `${name}.example.json`, `${name}.example.jsonc`].map(exampleFile).find(f => fs.existsSync(f));
+
+// Sets a top-level key of a JSONC text in place, so its comments and layout stay: the value after an existing key is
+// replaced, a key that is not there goes in before the closing brace, at the indent of the keys above it.
+const setJsonc = (text, key, value) => {
+    const name = JSON.stringify(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const literal = '"(?:[^"\\\\]|\\\\.)*"|true|false|null|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?';
+    const pattern = new RegExp(`(${name}\\s*:\\s*)(?:${literal})`);
+    if (pattern.test(text)) return text.replace(pattern, (_, head) => head + JSON.stringify(value));
+    const close = text.lastIndexOf('}');
+    const before = text.slice(0, close).replace(/\s*$/, '');
+    const indent = (text.match(/\n([ \t]+)"/) || [null, '    '])[1];
+    const comma = /[{,]$/.test(before.replace(/\/\/[^\n]*$/, '').trimEnd()) ? '' : ',';
+    return `${before}${comma}\n${indent}${JSON.stringify(key)}: ${JSON.stringify(value)}\n${text.slice(close)}`;
+};
+
+// Every folder the asset URLs point to, e.g. ${asset.url}/furniture/%libname%.hab -> furniture.
+const makeAssetFolders = settings => {
+    const expand = (value, depth = 0) => depth > 8 ? value
+        : value.replace(/\$\{([^}]+)\}/g, (m, key) => typeof settings[key] === 'string' ? expand(settings[key], depth + 1) : m);
+    const folders = new Set();
+    const visit = value => {
+        if (Array.isArray(value)) return value.forEach(visit);
+        if (value && typeof value === 'object') return Object.values(value).forEach(visit);
+        if (typeof value !== 'string' || !value) return;
+        let url = expand(value);
+        for (const prefix of [`${site}/gamedata/`, '/gamedata/']) {
+            if (!url.startsWith(prefix)) continue;
+            const parts = url.slice(prefix.length).split(/[?#]/)[0].split('/').filter(Boolean);
+            const cut = parts.findIndex(p => p.includes('%') || p.includes('${'));
+            const kept = cut < 0 ? parts : parts.slice(0, cut);
+            if (cut < 0 && kept.length && kept[kept.length - 1].includes('.')) kept.pop();
+            if (kept.length) folders.add(kept.join('/'));
+            break;
+        }
+    };
+    visit(settings);
+    let made = 0;
+    for (const folder of [...folders].sort()) {
+        const full = path.join(gamedata, folder);
+        if (!full.startsWith(gamedata + '/')) continue;
+        if (!fs.existsSync(full)) { fs.mkdirSync(full, { recursive: true }); made++; }
+    }
+    fs.mkdirSync(gamedata, { recursive: true });
+    console.log(`> ${gamedata}: ${folders.size} asset folders (${made} new): ${[...folders].sort().join(', ')}`);
+};
+
+// The settings files follow their .example: keys a newer Octane (or you, in the .example) added come in with the
+// example's value, in the example's order; keys only the .json has stay after them. A value already in the .json is
+// never changed, and a list stays as it is. The data files (news, hotlooks, ...) are left alone: their entries
+// are the hotel's own.
+const FOLLOW_EXAMPLE = new Set(['renderer-config', 'ui-config', 'client-mode']);
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const followExample = (example, current, added, prefix = '') => {
+    if (!isObject(example) || !isObject(current)) return current;
+    const out = {};
+    for (const [key, value] of Object.entries(example)) {
+        if (Object.prototype.hasOwnProperty.call(current, key)) {
+            out[key] = isObject(value) && isObject(current[key]) ? followExample(value, current[key], added, `${prefix}${key}.`) : current[key];
+        } else {
+            out[key] = value;
+            added.push(`${prefix}${key}`);
+        }
+    }
+    for (const [key, value] of Object.entries(current)) if (!(key in out)) out[key] = value;
+    return out;
+};
+
+// The old layout: one .json per file, made from its example, with the URL keys set.
+const oneFile = (name, configs) => {
+    const file = path.join(dir, `${name}.json`);
+    const example = exampleOf(name);
+    let created = false, config;
+    if (fs.existsSync(file)) config = parse(file, read(file));
+    else if (example) { config = parse(example, read(example)); created = true; }
+    else { console.log(`  ${name}.json: no example of it in this Octane version, skipped`); return; }
+
+    const changes = [];
+    let layout = false;
+    if (!created && FOLLOW_EXAMPLE.has(name) && example) {
+        const added = [];
+        const before = JSON.stringify(config);
+        config = followExample(parse(example, read(example)), config, added);
+        for (const key of added) changes.push(`${key} added from ${path.basename(example)}`);
+        layout = added.length === 0 && JSON.stringify(config) !== before;
+    }
+    for (const [key, value] of Object.entries({ ...(created ? defaults[name] : {}), ...urls[name] })) {
+        if (config[key] !== value) { changes.push(`${key} = ${JSON.stringify(value)}`); config[key] = value; }
+    }
+    if (layout) changes.push(`keys put in the order of ${path.basename(example)}`);
+    if (created || changes.length > 0) {
+        if (!created) fs.copyFileSync(file, `${file}.bak-${stamp()}`);
+        fs.writeFileSync(file, JSON.stringify(config, null, 4) + '\n');
+    }
+    console.log(`  ${name}.json: ${created ? `created from ${path.basename(example)}` : changes.length ? 'updated (old file kept as .bak-<time>)' : 'already up to date'}`);
+    for (const change of changes) console.log(`    ${change}`);
+    configs[name] = config;
+};
+
+// The new layout (Octane with config.example.jsonc): config.jsonc lists config/server.jsonc, hotel, features and
+// data, loaded in that order. A hotel still on renderer-config.json + ui-config.json is moved over by Octane's own
+// yarn config:split (the old files, which no longer load, are then renamed to .old); a new hotel gets the examples. Every file
+// config.jsonc lists must be there, and the hotel's URL keys are set in the file that holds each one, comments kept.
+// The top-level entries of a JSONC object, in order: key, where its block starts (its own comment lines right above
+// it), where its value ends, and whether a comma follows. Strings, // and /* */ comments are skipped over.
+const jsoncEntries = text => {
+    const entries = [];
+    let i = text.indexOf('{');
+    if (i < 0) return { entries, close: -1 };
+    i++;
+    let depth = 1, close = -1;
+    let pendingKey = null, keyStart = -1, valueStart = -1;
+    const skipString = at => {
+        let j = at + 1;
+        while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+        return j + 1;
+    };
+    const finish = (end, comma) => {
+        if (pendingKey !== null && valueStart >= 0) entries.push({ key: pendingKey, keyStart, end, comma });
+        pendingKey = null; valueStart = -1;
+    };
+    while (i < text.length) {
+        const c = text[i];
+        if (c === '/' && text[i + 1] === '/') { const n = text.indexOf('\n', i); i = n < 0 ? text.length : n; continue; }
+        if (c === '/' && text[i + 1] === '*') { const n = text.indexOf('*/', i + 2); i = n < 0 ? text.length : n + 2; continue; }
+        if (c === '"') {
+            const end = skipString(i);
+            if (depth === 1 && pendingKey === null) {
+                let j = end;
+                while (/\s/.test(text[j] || '')) j++;
+                if (text[j] === ':') { pendingKey = JSON.parse(text.slice(i, end)); keyStart = i; i = j + 1; valueStart = i; continue; }
+            }
+            i = end; continue;
+        }
+        if (c === '{' || c === '[') depth++;
+        else if (c === '}' || c === ']') {
+            depth--;
+            if (depth === 0) {
+                // The value ends at its last non-space character before the closing brace.
+                let end = i;
+                while (end > 0 && /\s/.test(text[end - 1])) end--;
+                finish(end, false);
+                close = i;
+                break;
+            }
+        } else if (c === ',' && depth === 1) { finish(i, true); }
+        i++;
+    }
+    // Each entry's block starts at the comment lines right above its key (no blank line between).
+    for (const entry of entries) {
+        let start = text.lastIndexOf('\n', entry.keyStart - 1) + 1;
+        for (;;) {
+            if (start === 0) break;
+            const prevStart = text.lastIndexOf('\n', start - 2) + 1;
+            const line = text.slice(prevStart, start - 1).trim();
+            if (line.startsWith('//') && !/^\/\/\s*====/.test(line)) start = prevStart; else break;
+        }
+        entry.start = start;
+        // Without the trailing comma: the key, its value, and comments on the same line.
+        entry.block = text.slice(start, entry.end);
+    }
+    return { entries, close };
+};
+
+// Adds the keys of `example` that `text` lacks, each with its comment, after the key it follows in the example (else
+// before the first entry, else before the closing brace). Nothing of `text` changes otherwise. Returns the new text
+// and the keys added.
+const addMissingKeys = (text, example) => {
+    const theirs = jsoncEntries(example).entries;
+    const added = [];
+    for (let n = 0; n < theirs.length; n++) {
+        const entry = theirs[n];
+        const mine = jsoncEntries(text);
+        if (mine.close < 0) break;
+        if (mine.entries.some(e => e.key === entry.key)) continue;
+        const block = entry.block.replace(/^\n+/, '');
+        let previous = null;
+        for (let p = n - 1; p >= 0 && !previous; p--) previous = mine.entries.find(e => e.key === theirs[p].key) || null;
+        if (previous) {
+            if (previous.comma) {
+                const at = text.indexOf(',', previous.end) + 1;
+                // A comma after it: another entry follows, or the file ends its last entry with one too.
+                text = `${text.slice(0, at)}\n\n${block},${text.slice(at)}`;
+            } else {
+                text = `${text.slice(0, previous.end)},\n\n${block}${text.slice(previous.end)}`;
+            }
+        } else if (mine.entries.length) {
+            const first = mine.entries[0];
+            text = `${text.slice(0, first.start)}${block},\n\n${text.slice(first.start)}`;
+        } else {
+            let at = mine.close;
+            while (at > 0 && /\s/.test(text[at - 1])) at--;
+            text = `${text.slice(0, at)}\n${block}\n${text.slice(at)}`;
+        }
+        added.push(entry.key);
+    }
+    return { text, added };
+};
+
+// The files config.example.jsonc lists that config.jsonc lacks (a newer Octane added one): added to config.jsonc in the
+// example's order, a backup kept. Returns the names added.
+const addListedFiles = base => {
+    const exampleBase = exampleFile('config.example.jsonc');
+    if (!fs.existsSync(exampleBase)) return [];
+    const theirs = parse(exampleBase, read(exampleBase))['config.files'];
+    const text = read(base);
+    const mine = parse(base, text)['config.files'];
+    if (!Array.isArray(theirs) || !Array.isArray(mine)) return [];
+    const missing = theirs.filter(f => typeof f === 'string' && !mine.includes(f));
+    if (!missing.length) return [];
+    const list = [...mine];
+    for (const file of missing) {
+        const after = theirs.slice(0, theirs.indexOf(file)).reverse().find(f => list.includes(f));
+        list.splice(after === undefined ? 0 : list.indexOf(after) + 1, 0, file);
+    }
+    const array = `[\n${list.map(f => `        ${JSON.stringify(f)}`).join(',\n')}\n    ]`;
+    const updated = text.replace(/("config\.files"\s*:\s*)\[[^\]]*\]/, (_, head) => head + array);
+    if (updated === text) return [];
+    parse(base, updated);
+    fs.copyFileSync(base, `${base}.bak-${stamp()}`);
+    fs.writeFileSync(base, updated);
+    return missing;
+};
+
+const layered = async () => {
+    const base = path.join(dir, 'config.jsonc');
+    let fresh = false, split = false;
+    if (!fs.existsSync(base)) {
+        const old = ['renderer-config.json', 'ui-config.json'].filter(f => fs.existsSync(path.join(dir, f)));
+        if (old.length) {
+            console.log(`  config.jsonc: this Octane loads config.jsonc + config/; moving ${old.join(' + ')} into it (yarn config:split)`);
+            const result = spawnSync('node', ['scripts/config-split.mjs'], { cwd: octaneDir, encoding: 'utf8' });
+            for (const line of `${result.stdout || ''}${result.stderr || ''}`.split('\n').filter(Boolean)) console.log(`    ${short(line)}`);
+            if (result.status !== 0 || !fs.existsSync(base)) throw new Error('yarn config:split did not finish (see above): the old renderer-config.json and ui-config.json are as they were.');
+            split = true;
+        } else {
+            fs.copyFileSync(exampleFile('config.example.jsonc'), base);
+            fresh = true;
+            console.log('  config.jsonc: created from config.example.jsonc');
+        }
+    }
+    if (!fresh && !split) {
+        const added = addListedFiles(base);
+        if (added.length) console.log(`  config.jsonc: ${added.join(', ')} added to the files it loads, as config.example.jsonc lists them (old file kept as .bak-<time>)`);
+    }
+    const listed = parse(base, read(base))['config.files'];
+    const files = (Array.isArray(listed) ? listed : []).filter(f => typeof f === 'string' && /^[A-Za-z0-9_./-]+\.jsonc?$/.test(f) && !f.split('/').includes('..'));
+    if (!files.length) throw new Error(`${base} lists no configuration files ("config.files").`);
+    // Files the split just wrote need no .bak copy.
+    const created = new Set(split ? files : []);
+    for (const file of files) {
+        const target = path.join(dir, file);
+        if (fs.existsSync(target)) continue;
+        const example = exampleFile(file.replace(/^config\//, 'config.example/'));
+        if (!fs.existsSync(example)) throw new Error(`${file} is listed in config.jsonc but missing, and Octane has no example of it: the client would not load its configuration.`);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.copyFileSync(example, target);
+        created.add(file);
+        console.log(`  ${file}: created from ${label(example)}`);
+    }
+
+    // Where a key goes: the last listed file that sets it (it wins), else the file of its section in Octane's
+    // configuration-keys.json, else config/server.jsonc.
+    let fileOfKey = () => null, known = () => true;
+    try {
+        const registry = await import(pathToFileURL(path.join(octaneDir, 'scripts/config-registry.mjs')).href);
+        const sections = registry.loadRegistry();
+        const owner = new Map();
+        for (const [category, entries] of Object.entries(sections)) {
+            const spec = registry.fileOfCategory(category);
+            if (!spec) continue;
+            for (const entry of entries) if (entry && entry.key) owner.set(entry.key, registry.configFilePath(spec));
+        }
+        fileOfKey = key => owner.get(key) ?? null;
+        known = key => owner.has(key);
+    } catch (e) { console.log(`  (configuration-keys.json not read: ${e.message}; new keys go to config/server.jsonc)`); }
+
+    const texts = new Map(files.map(file => [file, read(path.join(dir, file))]));
+    const changes = new Map();
+    // The settings a newer Octane added to config.example/ come in, with their comment and the example's value, after
+    // the setting they follow there. The hotel's own values, comments and settings stay as they are.
+    for (const file of files) {
+        if (created.has(file)) continue;
+        const example = exampleFile(file.replace(/^config\//, 'config.example/'));
+        if (example === path.join(dir, file) || !fs.existsSync(example)) continue;
+        const { text, added } = addMissingKeys(texts.get(file), read(example));
+        if (!added.length) continue;
+        parse(file, text);
+        texts.set(file, text);
+        changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
+    }
+    const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
+    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'] };
+    const unread = Object.keys(wanted).filter(key => !known(key));
+    if (unread.length) console.log(`  not set, this client does not read them: ${unread.join(', ')}`);
+    for (const [key, value] of Object.entries(wanted)) {
+        if (!known(key)) continue;
+        const holder = [...files].reverse().find(file => Object.prototype.hasOwnProperty.call(values.get(file), key));
+        const target = holder ?? (files.includes(fileOfKey(key)) ? fileOfKey(key) : files.find(f => f.endsWith('server.jsonc')) ?? files[0]);
+        if (values.get(target)[key] === value) continue;
+        texts.set(target, setJsonc(texts.get(target), key, value));
+        values.get(target)[key] = value;
+        if (!changes.has(target)) changes.set(target, []);
+        changes.get(target).push(`${key} = ${JSON.stringify(value)}`);
+    }
+    for (const file of files) {
+        const list = changes.get(file);
+        if (!list) { if (!created.has(file)) console.log(`  ${file}: already up to date`); continue; }
+        const full = path.join(dir, file);
+        parse(file, texts.get(file));
+        if (!created.has(file)) fs.copyFileSync(full, `${full}.bak-${stamp()}`);
+        fs.writeFileSync(full, texts.get(file));
+        console.log(`  ${file}: ${created.has(file) ? 'URLs set' : 'updated (old file kept as .bak-<time>)'}`);
+        for (const change of list) console.log(`    ${change}`);
+    }
+
+    // Octane's own check (yarn config:sync): it only reports.
+    if (fs.existsSync(path.join(octaneDir, 'scripts/sync-config.mjs'))) {
+        const sync = spawnSync('node', ['scripts/sync-config.mjs'], { cwd: octaneDir, encoding: 'utf8' });
+        const lines = `${sync.stdout || ''}${sync.stderr || ''}`.split('\n').filter(Boolean);
+        if (lines.length) {
+            console.log('> yarn config:sync (what Octane says about this configuration; it changes nothing)');
+            for (const line of lines) console.log(`    ${short(line)}`);
+            console.log(`    (the full list: cd ${octaneDir} && yarn config:sync)`);
+        }
+    }
+    // The old files no longer load: once everything above went well they are renamed to .old (an older .old is kept
+    // too, as .old-<time>), so nobody edits a file the client does not read.
+    for (const name of ['renderer-config.json', 'ui-config.json', 'renderer-config.jsonc', 'ui-config.jsonc']) {
+        const file = path.join(dir, name);
+        if (!fs.existsSync(file)) continue;
+        const target = fs.existsSync(`${file}.old`) ? `${file}.old-${stamp()}` : `${file}.old`;
+        fs.renameSync(file, target);
+        console.log(`  ${name}: no longer loaded (its values are in config/), renamed to ${path.basename(target)}`);
+    }
+    const merged = {};
+    for (const file of files) Object.assign(merged, values.get(file));
+    return merged;
+};
+
+(async () => {
+    const configs = {};
+    const newLayout = fs.existsSync(path.join(dir, 'config.example.jsonc'));
+    let settings;
+    if (newLayout) {
+        console.log('> config.jsonc + config/ (this Octane splits renderer-config and ui-config into four files)');
+        settings = await layered();
+        for (const name of process.env.FILES.split(' ').filter(n => n !== 'renderer-config' && n !== 'ui-config')) oneFile(name, configs);
+    } else {
+        for (const name of process.env.FILES.split(' ')) oneFile(name, configs);
+        settings = { ...configs['renderer-config'], ...configs['ui-config'] };
+    }
+    makeAssetFolders(settings);
+})().catch(e => { console.error(`ERROR: ${e.message}`); process.exit(1); });
+JS
+echo "> /var/www/Octane/package.json: vite --base=/client/ (Octane on /client/)"
+cd /var/www/Octane
+sed -i -E -e 's#("(start|build)": "vite) --base=[^ "]+#\1#' -e 's#("(start|build)": "vite)( |")#\1 --base=/client/\3#' package.json
+grep -E '"(start|build)": ' package.json | sed 's/^ */  /'
+# The emulator, in group www-data, writes custom badges to c_images/album1584 and edits config/*.json.
+# Default ACLs keep files copied in later, by the download tool or WinSCP, writable for it too.
+command -v setfacl >/dev/null 2>&1 || { echo "> Installing acl (setfacl)"; apt_update >/dev/null; apt-get install -y acl >/dev/null; }
+cat > /usr/local/sbin/gamedata-permissions <<'PERMS'
+#!/bin/sh
+# Read/write access to /var/www/gamedata for the www-data group (written by All-in-1 Manager).
+# The emulator (a member of www-data) writes custom badges to c_images/album1584 and edits config/*.json;
+# NGINX reads everything. The default ACLs give files and folders created later the same rights, also when
+# they are copied in as root or another user. Run this again when an upload changed the permissions.
+# Only what is not right yet is changed: one read-only walk finds it, so after an upload of a few files this takes a
+# moment instead of rewriting every one of the (often 100 000+) files. The first run, or one without the default ACL
+# on the folder itself, sets everything.
+set -e
+d=/var/www/gamedata
+[ -d "$d" ] || exit 0
+acl="-m g:www-data:rwX -m d:g:www-data:rwX -m d:u::rwX -m d:o::rX"
+if ! getfacl -p "$d" 2>/dev/null | grep -q '^default:group:www-data:rwx'; then
+  chgrp -R www-data "$d"
+  find "$d" -type d -exec chmod 2775 {} +
+  find "$d" -type f -exec chmod ug+rw,o+r {} +
+  setfacl -R $acl "$d"
+  echo "  $d: group www-data can read and write (also new files: default ACL), others can read"
+  exit 0
+fi
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+find "$d" \( ! -group www-data -o \( -type d ! -perm 2775 \) -o \( -type f ! -perm -664 \) \) -print0 > "$list"
+n=$(tr -cd '\0' < "$list" | wc -c)
+if [ "$n" -gt 0 ]; then
+  xargs -0 -r chgrp www-data < "$list"
+  # Folders: their own rights and the default ACL; files: their rights and the ACL.
+  find "$d" -type d ! -perm 2775 -exec chmod 2775 {} +
+  xargs -0 -r chmod ug+rw,o+r < "$list"
+  xargs -0 -r setfacl $acl < "$list" 2>/dev/null || true
+fi
+echo "  $d: group www-data can read and write (also new files: default ACL), others can read ($n fixed)"
+PERMS
+chmod 755 /usr/local/sbin/gamedata-permissions
+echo "> /usr/local/sbin/gamedata-permissions"
+/usr/local/sbin/gamedata-permissions
+
+# A welcome message for the login screen news (login.news.url). Existing news is never overwritten.
+install -d -m 2775 -o www-data -g www-data /var/www/gamedata/news
+if [ -f /var/www/gamedata/news/news.json ]; then
+  echo "> /var/www/gamedata/news/news.json: already there, kept"
+else
+  cat > /var/www/gamedata/news/news.json <<'NEWS'
+{
+    "news": [
+        {
+            "id": 1,
+            "title": "Welcome to www.example.com!",
+            "body": "The doors are open! Octane is the brand-new client of this hotel: create your avatar, decorate your own room, meet new friends and explore everything the hotel has to offer. Grab a drink in the lobby, say hello and make yourself at home. Have fun, and see you in the hotel!",
+            "image": "",
+            "link": "",
+            "linkText": "Read more"
+        }
+    ]
+}
+NEWS
+  chown www-data:www-data /var/www/gamedata/news/news.json
+  chmod 664 /var/www/gamedata/news/news.json
+  echo "> /var/www/gamedata/news/news.json: welcome message created"
+fi

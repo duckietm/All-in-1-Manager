@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,15 +110,29 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-if [ -d /run/systemd/system ]; then systemctl stop epicnext-cms 2>/dev/null || true
-else pkill -u www-data -f '/var/www/epicnext/node_modules/next/' 2>/dev/null || true; fi
-if [ -d /run/systemd/system ]; then systemctl disable epicnext-cms >/dev/null 2>&1 || true; fi
-echo "> epicnext-cms stopped and off at boot"
-if [ no = yes ]; then
-  rm -f /etc/systemd/system/epicnext-cms.service
-  [ -d /run/systemd/system ] && systemctl daemon-reload
-  echo "  /etc/systemd/system/epicnext-cms.service deleted"
-  [ -L /var/www/Gamedata ] && rm -f /var/www/Gamedata && echo "  /var/www/Gamedata link deleted (the gamedata stays)"
-  [ -d /var/www/epicnext-src ] && rm -rf /var/www/epicnext-src && echo "  /var/www/epicnext-src (the git checkout) deleted"
+for s in emulator-dev octane-cms-dev; do
+  if [ -f /etc/systemd/system/$s.service ]; then
+    echo "> Stopping and removing $s"
+    systemctl disable --now $s >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/$s.service
+    systemctl daemon-reload
+  fi
+done
+f=/etc/nginx/sites-available/hotel-develop
+if [ -f "$f" ]; then
+  echo "> Removing $f"
+  rm -f "$f" "/etc/nginx/sites-enabled/$(basename "$f")"
+  nginx -t >/dev/null 2>&1 && { systemctl reload nginx || true; }
 fi
-true
+[ -f /opt/traefik/dynamic/develop.yml ] && echo "> Removing /opt/traefik/dynamic/develop.yml" && rm -f /opt/traefik/dynamic/develop.yml
+if [ yes = yes ]; then
+  db=$(grep -sE '^DATABASE=' /var/www/develop/develop.env | cut -d= -f2)
+  case "$db" in *_dev)
+    echo "> Deleting the database $db"
+    mariadb -e "DROP DATABASE IF EXISTS \`$db\`" ;;
+  esac
+  echo "> Deleting /var/www/develop"
+  rm -rf /var/www/develop
+else
+  echo "  /var/www/develop and the dev database are kept: setting the development server up again uses them."
+fi

@@ -171,6 +171,16 @@ async fn octane_scripts() {
     })
     .await;
     check("octane_build_plain", None, |s| async move { octane::build(&*s, &https_domain(), &log).await }).await;
+    check(
+        "octane_refresh_gamedata_version",
+        Some(Box::new(|_: &str, _: &str, _: Option<&str>| CommandResult::ok("> gamedata.version = 1796279676 (config/server.jsonc)\nVERSION=1796279676\n"))),
+        |s| async move {
+            let version = octane::refresh_gamedata_version(&*s, &log).await?;
+            s.note(&format!("result: {version:?}"));
+            Ok(())
+        },
+    )
+    .await;
     check("octane_build_cms", None, |s| async move { octane::build(&*s, &octane_cms(), &log).await }).await;
     for (name, site) in sites() {
         check(&format!("octane_publish_{name}"), None, |s| async move { octane::publish(&*s, &site, &log).await }).await;

@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -98,25 +110,25 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 NEXT_TELEMETRY_DISABLED=1
-# sort -V puts the lower version first.
-older() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" != "$2" ]; }
-v=$(node -v 2>/dev/null | tr -d v)
-[ -n "$v" ] || fail "Node.js is missing: run the Dev tools step first."
-case "$v" in 26.*) ;; *) fail "Node.js $v is installed; EpicNext needs Node.js 26 (26.12.1 or newer). Run the Dev tools step first." ;; esac
-if older "$v" 26.12.1; then
-  echo "> Node.js $v is older than 26.12.1: apt-get install --only-upgrade nodejs"
-  apt_update >/dev/null
-  apt-get install -y --only-upgrade nodejs >/dev/null
-  v=$(node -v | tr -d v)
-  older "$v" 26.12.1 && fail "Node.js is still $v after the upgrade; EpicNext needs 26.12.1 or newer."
-fi
-echo "  Node.js $v"
-if ! command -v corepack >/dev/null 2>&1; then
-  echo "> npm install -g corepack"
-  npm install -g --no-fund --no-audit corepack >/dev/null
-fi
-cd /var/www/epicnext
-# The version in package.json's packageManager.
-p=$(corepack pnpm --version 2>&1) || { echo "$p" | tail -5; fail "corepack could not get pnpm (see above)."; }
-echo "  pnpm $p (corepack)"
+c() { curl -s --noproxy '*' -k --max-time 15 --resolve "dev.hotel.example.com:443:127.0.0.1" "$@"; }
+url=https://dev.hotel.example.com
+echo "> $url/ (the development Octane CMS)"
+code=$(c -o /dev/null -w '%{http_code}' "$url/" || true)
+echo "  HTTP $code"
+case "$code" in 2*|3*) echo "CMS=yes" ;; esac
+echo "> $url/client/ (Octane, through Traefik)"
+ok=
+for i in $(seq 1 15); do
+  page=$(c "$url/client/" || true)
+  echo "$page" | grep -q 'configuration/bootstrap.js' && { ok=yes; break; }
+  sleep 2
+done
+[ -n "$ok" ] && echo "  index.html OK" && echo "SITE=yes" || echo "  Not yet (a new certificate can take a minute; is dev.hotel.example.com's DNS record there?)"
+echo "> $url/gamedata/config/FurnitureData.json"
+echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/gamedata/config/FurnitureData.json" || true)"
+echo "> The development emulator on 127.0.0.1:2097 (websocket upgrade)"
+status=$(curl -s --noproxy '*' --http1.1 -o /dev/null -w '%{http_code}' --max-time 8 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: SGVsbG8sIGhvdGVsIHRlc3Qh' -H "Origin: $url" "http://127.0.0.1:2097/" || true)
+echo "  HTTP $status"
+[ "$status" = 101 ] && echo "SOCKET=yes"
+true
+result: DevelopTest { site: true, socket: true, cms: true }

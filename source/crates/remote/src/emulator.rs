@@ -192,13 +192,18 @@ fn running_check() -> String {
 /// pattern.
 pub fn maybe_running_script() -> String {
     format!(
-        r#"if {check} || pgrep -f '[j]ar-with-dependencies' >/dev/null; then echo yes; exit 0; fi
+        r#"if {check}; then echo yes; exit 0; fi
+# Any emulator process, except the development server's (Addons → Development server), which has its own database.
+for pid in $(pgrep -f '[j]ar-with-dependencies'); do
+  case "$(readlink /proc/$pid/cwd 2>/dev/null)" in {develop}/*) ;; *) echo yes; exit 0 ;; esac
+done
 port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
 port=${{port:-3001}}
 if timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then echo yes; fi
 true"#,
         check = running_check(),
-        dir = directory()
+        dir = directory(),
+        develop = crate::develop::ROOT
     )
 }
 
@@ -427,9 +432,14 @@ echo "JAR=$d/$jar""#;
 
 /// Runs Emulator/build.sh as the emulator account. Returns the built JAR.
 pub async fn build(server: &dyn Server, java_home: &str, log: Log<'_>) -> Result<String> {
+    build_in(server, &directory(), java_home, log).await
+}
+
+/// [`build`] for the emulator in `directory` (the development server's own clone).
+pub async fn build_in(server: &dyn Server, directory: &str, java_home: &str, log: Log<'_>) -> Result<String> {
     let body = fill(
         BUILD,
-        &[("Directory", &directory()), ("Account", &account()), ("AccountHome", &account_home()), ("javaHome", java_home)],
+        &[("Directory", directory), ("Account", &account()), ("AccountHome", &account_home()), ("javaHome", java_home)],
     );
     let values = script::run_capturing(server, &script::with_prelude(&body), log, "Building the emulator failed", &["JAR"], None).await?;
     Ok(values.or_empty("JAR").to_string())
@@ -701,7 +711,7 @@ mod tests {
     fn maybe_running_looks_at_the_service_any_jar_and_the_rcon_port() {
         let script = maybe_running_script();
         assert!(script.contains(&running_check()));
-        assert!(script.contains("pgrep -f '[j]ar-with-dependencies'"));
+        assert!(script.contains("pgrep -f '[j]ar-with-dependencies'") && script.contains("/var/www/develop/*) ;;"));
         assert!(script.contains("port=${port:-3001}") && script.contains("/dev/tcp/127.0.0.1/$port"));
     }
 

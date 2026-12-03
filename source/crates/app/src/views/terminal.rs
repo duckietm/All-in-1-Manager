@@ -2,7 +2,7 @@
 //! login, drawn with egui on a monospace grid. The session survives switching pages (the Tools page keeps this view)
 //! and ends on exit, when the connection to the server is lost, or with a new login.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use aio_remote::server::{ShellChannel, ShellInput};
@@ -38,6 +38,8 @@ struct Shell {
     closed: AtomicBool,
     /// Why the shell did not open.
     error: Mutex<Option<String>>,
+    /// The frame in which the page drew it last: output repaints the window only while the page is on screen.
+    shown_pass: AtomicU64,
 }
 
 /// A running shell: dropping it closes the shell (Dispose).
@@ -54,6 +56,7 @@ impl Session {
             emulator: Mutex::new(TerminalEmulator::new(columns, rows)),
             closed: AtomicBool::new(false),
             error: Mutex::new(None),
+            shown_pass: AtomicU64::new(0),
         });
         let (input, mut queued) = tokio::sync::mpsc::unbounded_channel::<ShellInput>();
         let server_id = session_id(&server);
@@ -89,7 +92,11 @@ impl Session {
                 for reply in replies {
                     let _ = shell_input.send(ShellInput::Data(reply.into_bytes()));
                 }
-                ctx.request_repaint();
+                // A program left running (htop, tail -f) on another page does not redraw the whole window: the page
+                // shows the screen as it is when it comes back.
+                if ctx.cumulative_pass_nr() <= reader.shown_pass.load(Ordering::Relaxed) + 1 {
+                    ctx.request_repaint();
+                }
             }
             reader.closed.store(true, Ordering::SeqCst);
             ctx.request_repaint();
@@ -837,6 +844,7 @@ impl View for TerminalView {
         self.last_pass = Some(pass);
 
         if let Some(session) = &self.session {
+            session.shell.shown_pass.store(pass, Ordering::Relaxed);
             let error = session.shell.error.lock().take();
             if let Some(error) = error {
                 self.title = t("No shell").into();

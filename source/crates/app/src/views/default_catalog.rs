@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aio_remote::default_catalog::{self, CatalogResult};
 use aio_remote::external_texts::{self, PreparedTexts};
 use aio_remote::furniture_language::{self, FurniLanguage, SwitchResult};
-use aio_remote::{fail, server_tools, Server};
+use aio_remote::{fail, octane, server_tools, Server};
 use async_trait::async_trait;
 use eframe::egui;
 use parking_lot::Mutex;
@@ -404,6 +404,8 @@ impl InstallStep for DefaultCatalogStep {
         ui.done(if stopped { t("stopped") } else { t("not installed") });
         let work = async {
             let result = default_catalog::install(server, &remote_sql, &remote_json, &catalog.version, false, &log).await?;
+            // A new FurnitureData.json: every client loads it again at its next start.
+            octane::refresh_gamedata_version_after(server, &log).await;
             ui.done(&tf("{pages} pages", &[("pages", &result.pages.to_string())]));
             {
                 let mut output = self.output.lock();

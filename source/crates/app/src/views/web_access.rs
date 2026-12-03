@@ -273,6 +273,9 @@ impl InstallStep for WebAccessStep {
             settings.custom_cms = configured.custom_cms.clone();
             settings.cms_port = configured.cms_port;
             settings.octane_cms = configured.octane_cms;
+            // And the websocket proxy addon.
+            settings.ws_host = configured.ws_host.clone();
+            settings.ws_proxies = configured.ws_proxies.clone();
         }
         log(&format!("  {}, Cloudflare: {}", settings.url(), if settings.cloudflare { "yes" } else { "no" }));
         match &state.docker_version {

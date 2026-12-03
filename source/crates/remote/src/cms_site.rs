@@ -127,6 +127,18 @@ const CONFIG: &str = r#"# {{name}}: the hotel's website (written by All-in-1 Man
 {{locations}}
 }"#;
 
+/// The upstream block and the locations of a CMS with a server of its own (Octane CMS) on `upstream_server`
+/// (127.0.0.1:port), for a site of another kind to use (the development server's). The locations include gzip and the
+/// file cache.
+pub(crate) fn proxy_parts(name: &str, root: &str, upstream_server: &str) -> (String, String) {
+    let upstream = format!("cms_{name}_app");
+    let directives = fill(PROXY_DIRECTIVES, &[("upstream", &upstream), ("name", name)]);
+    (
+        fill(PROXY_HTTP, &[("upstream", &upstream), ("server", upstream_server), ("name", name)]),
+        fill(&fill(PROXY_LOCATIONS, &[("root", root)]), &[("proxyDirectives", &directives)]),
+    )
+}
+
 fn config(site: &WebAccessSettings, name: &str, root: &str, php: bool, proxy: Option<&str>) -> String {
     let hsts = if site.https { "    add_header Strict-Transport-Security \"max-age=2592000\" always;\n" } else { "" };
     let upstream = format!("cms_{name}_app");

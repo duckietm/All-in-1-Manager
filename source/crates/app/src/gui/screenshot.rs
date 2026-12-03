@@ -77,6 +77,8 @@ impl Screenshot {
                 "customcms" => Page::CustomCms,
                 "octanecms" => Page::OctaneCms,
                 "gitea" => Page::Gitea,
+                "wsproxy" => Page::WsProxy,
+                "develop" => Page::Develop,
                 "fail2ban" => Page::Fail2Ban,
                 "crowdsec" => Page::CrowdSec,
                 "catalog" => Page::DefaultCatalog,

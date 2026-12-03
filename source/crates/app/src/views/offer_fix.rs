@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use aio_remote::offer_fix::{self, CatalogRow, OfferPlan};
 use super::item_fix::{furnidata_for, Source};
-use aio_remote::{fail, furni_import, server_tools, Server};
+use aio_remote::{fail, furni_import, octane, server_tools, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -437,6 +437,7 @@ impl InstallStep for OfferFixStep {
             let remote_json = format!("{directory}/offer-ids-{stamp}.json");
             server.upload(&local_json, &remote_json, &|_| {}).await?;
             let old = furni_import::put_furniture_data(server, &remote_json, &log).await?;
+            octane::refresh_gamedata_version_after(server, &log).await;
             output.furnidata = Some((local_json, old));
             ui.done(&tf("{count} new offer ids", &[("count", &plan.generated.len().to_string())]));
         } else {

@@ -60,11 +60,18 @@ pub fn detect(data: &[u8]) -> Option<Format> {
 /// The bundle as a .hab named `name`: a .hab as it is, a .nitro repacked with the same files, a .swf converted by the
 /// converter of its kind (furniture, clothes, pets, effects) into the JSON and sprite sheet Octane loads.
 pub fn to_hab(name: &str, kind: AssetKind, data: &[u8]) -> Result<Vec<u8>> {
-    match detect(data) {
-        Some(Format::Hab) => Ok(data.to_vec()),
-        Some(Format::Nitro) => Ok(hab::write(name, &nitro::read(data)?)),
-        Some(Format::Swf) => Ok(hab::write(name, &from_swf(name, kind, data)?)),
-        None => bail!("{name} is not a .hab, .nitro or .swf bundle."),
+    // The same order as detect, but a .nitro is unpacked once (detect unpacks it to recognise it).
+    if hab::is_hab(data) {
+        Ok(data.to_vec())
+    } else if is_swf(data) {
+        Ok(hab::write(name, &from_swf(name, kind, data)?))
+    } else if data.len() > 2 && !data.starts_with(b"<") {
+        match nitro::read(data) {
+            Ok(files) => Ok(hab::write(name, &files)),
+            Err(_) => bail!("{name} is not a .hab, .nitro or .swf bundle."),
+        }
+    } else {
+        bail!("{name} is not a .hab, .nitro or .swf bundle.")
     }
 }
 

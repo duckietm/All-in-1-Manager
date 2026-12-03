@@ -47,14 +47,32 @@ impl LogLines {
         self.lines.is_empty()
     }
 
+    /// The first line the view shows: a log of a long step (apt, npm, a build) keeps every line for Copy log and
+    /// History, but the view shows the last [`VIEW_LINES`], so drawing it stays quick however long it gets.
+    fn first_shown(&self) -> usize {
+        self.lines.len().saturating_sub(VIEW_LINES)
+    }
+
+    /// The text the view shows: the last [`VIEW_LINES`] lines, after one line that says how many come before.
     pub fn text(&mut self) -> &str {
         if self.stale {
-            self.joined = self.lines.join("\n");
+            let first = self.first_shown();
+            self.joined = if first > 0 {
+                let mut text = tf(if first == 1 { n("... {n} earlier line (Copy log copies it too)") } else { n("... {n} earlier lines (Copy log copies them too)") }, &[("n", &first.to_string())]);
+                text.push('\n');
+                text.push_str(&self.lines[first..].join("\n"));
+                text
+            } else {
+                self.lines.join("\n")
+            };
             self.stale = false;
         }
         &self.joined
     }
 }
+
+/// The lines a log view shows at most.
+const VIEW_LINES: usize = 2000;
 
 /// Per log: when "Copied 3 lines" was shown, so the label goes back after 2 seconds.
 #[derive(Clone, Copy, Default)]
@@ -83,7 +101,8 @@ pub fn show(ui: &mut egui::Ui, id: &str, log: &mut LogLines, height: Option<f32>
         }
         let mut selection = None;
         egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            let mut text = log.text().to_string();
+            // Borrowed, not copied: egui shows a &str read-only.
+            let mut text: &str = log.text();
             let output = egui::TextEdit::multiline(&mut text)
                 .id(id.with("text"))
                 .font(egui::FontId::monospace(12.0))
@@ -139,8 +158,11 @@ fn copy(ctx: &egui::Context, log: &mut LogLines, selection: Option<(usize, usize
     let lines = log.lines();
     let (first, last) = match selection {
         Some((start, end)) => {
+            // A line of the view is a line of the log, after the "earlier lines" line when there is one.
+            let shown = log.first_shown();
+            let skip = usize::from(shown > 0);
             let text = log.text().to_string();
-            let line_of = |char_index: usize| text.chars().take(char_index).filter(|&c| c == '\n').count();
+            let line_of = |char_index: usize| (text.chars().take(char_index).filter(|&c| c == '\n').count() + shown).saturating_sub(skip).max(shown);
             (line_of(start), line_of(end.saturating_sub(1).max(start)))
         }
         None => (0, lines.len().saturating_sub(1)),
@@ -155,3 +177,26 @@ fn copy(ctx: &egui::Context, log: &mut LogLines, selection: Option<(usize, usize
     chosen.len()
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_log_shows_its_end_and_keeps_every_line() {
+        let mut log = LogLines::default();
+        for i in 0..5000 {
+            log.push(format!("line {i}"));
+        }
+        assert_eq!(log.lines().len(), 5000, "Copy log and History keep all of it");
+        let text = log.text().to_string();
+        assert_eq!(text.lines().count(), VIEW_LINES + 1);
+        assert!(text.starts_with("... 3000 earlier lines"));
+        assert_eq!(text.lines().nth(1), Some("line 3000"));
+        assert!(text.ends_with("line 4999"));
+        let mut short = LogLines::default();
+        short.push("one");
+        short.push("two");
+        assert_eq!(short.text(), "one\ntwo");
+    }
+}

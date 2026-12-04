@@ -248,13 +248,36 @@ pub async fn yarn_install(server: &dyn Server, directory: &str, log: Log<'_>, fr
     script::run(server, &script::with_prelude(&body), log, &format!("yarn install in {directory} failed"), None).await
 }
 
+/// Polaris' websocket signing public key (emulator_settings crypto.ws.signing.public_key) into `$signing_key`, for
+/// crypto.ws.signing.public_key in the client. Polaris makes the key pair the first time it is asked for it: while
+/// the setting is empty, its /api/auth/server-key is asked once (the emulator running), then the database is read again.
+const SIGNING_KEY: &str = r#"emu_db=$(grep -sE '^db.database=' {{EmulatorDirectory}}/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+signing_key=
+if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
+  emu_setting() { mariadb -N "$emu_db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = '$1'" 2>/dev/null | head -1 | tr -d '[:space:]'; }
+  signing_key=$(emu_setting crypto.ws.signing.public_key)
+  if [ -z "$signing_key" ]; then
+    ws_port=$(emu_setting ws.port)
+    [ -n "$ws_port" ] || ws_port=$(grep -sE '^ws.port=' {{EmulatorDirectory}}/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+    curl -s --noproxy '*' --max-time 10 -o /dev/null "http://127.0.0.1:${ws_port:-2096}/api/auth/server-key" 2>/dev/null || true
+    signing_key=$(emu_setting crypto.ws.signing.public_key)
+  fi
+  case "$signing_key" in *[!A-Za-z0-9+/=_-]*) echo "  crypto.ws.signing.public_key in $emu_db is not base64: not pinned"; signing_key= ;; esac
+  if [ -n "$signing_key" ]; then
+    echo "> Polaris' websocket signing key ($emu_db, crypto.ws.signing.public_key): pinned in the client"
+  else
+    echo "> Polaris has no websocket signing key yet (start the emulator and run this again): the client fetches it from login.server_key.endpoint"
+  fi
+fi"#;
+
 const CONFIGURE: &str = r#"{{Environment}}
 # The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+{{SigningKey}}
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
-EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
+SIGNING_KEY="$signing_key" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
   FILES='{{files}}' TIMEZONE="$tz" node - <<'JS'
 {{ConfigureScript}}
 JS
@@ -379,6 +402,7 @@ fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_
         &text,
         &[
             ("ConfigureScript", CONFIGURE_SCRIPT),
+            ("SigningKey", &fill(SIGNING_KEY, &[("EmulatorDirectory", &dirs.emulator)])),
             ("PackageBaseCommand", &package_base_command(site)),
             ("PermissionsScriptContent", &permissions_script_content()),
             ("WelcomeNews", &welcome_news(site)),
@@ -524,7 +548,7 @@ const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SIGNING_KEY: signingKey, SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -879,7 +903,9 @@ const layered = async () => {
         changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
-    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'] };
+    // Polaris' websocket signing key, pinned (only an Octane that has crypto.ws.signing reads it).
+    const signing = signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {};
+    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'], ...signing };
     const unread = Object.keys(wanted).filter(key => !known(key));
     if (unread.length) console.log(`  not set, this client does not read them: ${unread.join(', ')}`);
     for (const [key, value] of Object.entries(wanted)) {

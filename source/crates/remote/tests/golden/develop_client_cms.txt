@@ -493,14 +493,32 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' /var/www/develop/emulator/Emulator/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+emu_db=$(grep -sE '^db.database=' /var/www/develop/emulator/Emulator/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+signing_key=
+if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
+  emu_setting() { mariadb -N "$emu_db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = '$1'" 2>/dev/null | head -1 | tr -d '[:space:]'; }
+  signing_key=$(emu_setting crypto.ws.signing.public_key)
+  if [ -z "$signing_key" ]; then
+    ws_port=$(emu_setting ws.port)
+    [ -n "$ws_port" ] || ws_port=$(grep -sE '^ws.port=' /var/www/develop/emulator/Emulator/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+    curl -s --noproxy '*' --max-time 10 -o /dev/null "http://127.0.0.1:${ws_port:-2096}/api/auth/server-key" 2>/dev/null || true
+    signing_key=$(emu_setting crypto.ws.signing.public_key)
+  fi
+  case "$signing_key" in *[!A-Za-z0-9+/=_-]*) echo "  crypto.ws.signing.public_key in $emu_db is not base64: not pinned"; signing_key= ;; esac
+  if [ -n "$signing_key" ]; then
+    echo "> Polaris' websocket signing key ($emu_db, crypto.ws.signing.public_key): pinned in the client"
+  else
+    echo "> Polaris has no websocket signing key yet (start the emulator and run this again): the client fetches it from login.server_key.endpoint"
+  fi
+fi
 echo "> /var/www/develop/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane' \
+SIGNING_KEY="$signing_key" EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SIGNING_KEY: signingKey, SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -855,7 +873,9 @@ const layered = async () => {
         changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
-    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'] };
+    // Polaris' websocket signing key, pinned (only an Octane that has crypto.ws.signing reads it).
+    const signing = signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {};
+    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'], ...signing };
     const unread = Object.keys(wanted).filter(key => !known(key));
     if (unread.length) console.log(`  not set, this client does not read them: ${unread.join(', ')}`);
     for (const [key, value] of Object.entries(wanted)) {

@@ -608,6 +608,13 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      its section's file from `configuration-keys.json`), **in place**: comments, sections and layout stay. The keys
      this client does not read (`hof.furni.url`, `badge.asset.group.url`, `timezone.settings`) are left alone. A file
      that changes is saved as `.bak-<time>` first;
+   - **pins Polaris' websocket signing key**: `crypto.ws.signing.public_key` (in `config/server.jsonc`) gets the
+     emulator's `crypto.ws.signing.public_key` from `emulator_settings`, so the client checks the signed encryption
+     hello against that key instead of fetching it from `login.server_key.endpoint`. Polaris makes the key pair the
+     first time it is asked for it: while the setting is empty, the step asks the running emulator once
+     (`/api/auth/server-key` on its websocket port) and reads it again. Without a key (the emulator stopped) the
+     client's setting is left as it is. `crypto.ws.signing.enabled` is not changed. **Tools → Sync Octane
+     configuration** pins it too, also after the emulator made a new key;
    - renames the old `renderer-config.json` and `ui-config.json` (also `.jsonc`), which no longer load, to
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from

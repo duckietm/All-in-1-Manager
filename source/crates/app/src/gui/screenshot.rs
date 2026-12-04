@@ -88,6 +88,7 @@ impl Screenshot {
                 "importcustom" => Page::ImportCustom,
                 "offers" => Page::OfferFix,
                 "items" => Page::ItemFix,
+                "clothing" => Page::ClothingSync,
                 "explorer" => Page::AssetExplorer,
                 "catalogexplorer" => Page::CatalogExplorer,
                 "catalogmanager" => Page::CatalogManager,

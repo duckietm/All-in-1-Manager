@@ -248,13 +248,46 @@ pub async fn yarn_install(server: &dyn Server, directory: &str, log: Log<'_>, fr
     script::run(server, &script::with_prelude(&body), log, &format!("yarn install in {directory} failed"), None).await
 }
 
+/// Polaris' websocket encryption, for the client's crypto.ws.* settings: `$crypto_ws` and `$crypto_signing` (true,
+/// false, or empty when unknown) from emulator_settings crypto.ws.enabled and crypto.ws.signing.enabled, and
+/// `$signing_key` from crypto.ws.signing.public_key. Polaris makes the key pair the first time it is asked for it:
+/// while the setting is empty, its /api/auth/server-key is asked once (the emulator running), then the database is
+/// read again.
+const SIGNING_KEY: &str = r#"emu_db=$(grep -sE '^db.database=' {{EmulatorDirectory}}/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+signing_key= crypto_ws= crypto_signing=
+if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
+  emu_setting() { mariadb -N "$emu_db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = '$1'" 2>/dev/null | head -1 | tr -d '[:space:]'; }
+  # Polaris' getBoolean: 1 or true is on.
+  emu_flag() { case "$(emu_setting "$1" | tr '[:upper:]' '[:lower:]')" in 1|true) echo true ;; 0|false) echo false ;; esac; }
+  crypto_ws=$(emu_flag crypto.ws.enabled)
+  crypto_signing=$(emu_flag crypto.ws.signing.enabled)
+  if [ -n "$crypto_ws" ]; then
+    echo "> Polaris' websocket encryption ($emu_db): crypto.ws.enabled = $crypto_ws, crypto.ws.signing.enabled = ${crypto_signing:-false}: the client follows it"
+    [ "$crypto_ws" = true ] && [ "{{https}}" != yes ] && echo "  ! The hotel is on http: browsers only encrypt on an https page, so players cannot connect. Turn crypto.ws.enabled off in emulator_settings, or put the hotel on https (Web access)."
+  fi
+  signing_key=$(emu_setting crypto.ws.signing.public_key)
+  if [ -z "$signing_key" ]; then
+    ws_port=$(emu_setting ws.port)
+    [ -n "$ws_port" ] || ws_port=$(grep -sE '^ws.port=' {{EmulatorDirectory}}/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
+    curl -s --noproxy '*' --max-time 10 -o /dev/null "http://127.0.0.1:${ws_port:-2096}/api/auth/server-key" 2>/dev/null || true
+    signing_key=$(emu_setting crypto.ws.signing.public_key)
+  fi
+  case "$signing_key" in *[!A-Za-z0-9+/=_-]*) echo "  crypto.ws.signing.public_key in $emu_db is not base64: not pinned"; signing_key= ;; esac
+  if [ -n "$signing_key" ]; then
+    echo "> Polaris' websocket signing key ($emu_db, crypto.ws.signing.public_key): pinned in the client"
+  else
+    echo "> Polaris has no websocket signing key yet (start the emulator and run this again): the client fetches it from login.server_key.endpoint"
+  fi
+fi"#;
+
 const CONFIGURE: &str = r#"{{Environment}}
 # The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+{{SigningKey}}
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
-EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
   FILES='{{files}}' TIMEZONE="$tz" node - <<'JS'
 {{ConfigureScript}}
 JS
@@ -379,6 +412,7 @@ fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_
         &text,
         &[
             ("ConfigureScript", CONFIGURE_SCRIPT),
+            ("SigningKey", &fill(SIGNING_KEY, &[("EmulatorDirectory", &dirs.emulator), ("https", if site.https { "yes" } else { "" })])),
             ("PackageBaseCommand", &package_base_command(site)),
             ("PermissionsScriptContent", &permissions_script_content()),
             ("WelcomeNews", &welcome_news(site)),
@@ -424,7 +458,10 @@ echo "  $d: group www-data can read and write (also new files: default ACL), oth
 /// again at its next start, and otherwise gets a quick "not modified" from the browser cache. Returns the version
 /// (None when Octane is not installed or has no configuration file).
 pub async fn refresh_gamedata_version(server: &dyn Server, log: Log<'_>) -> Result<Option<String>> {
-    let body = fill(GAMEDATA_VERSION, &[("Environment", ENVIRONMENT), ("ConfigurationDirectory", &configuration_directory()), ("Served", &format!("{}/configuration", dist()))]);
+    let body = fill(
+        GAMEDATA_VERSION,
+        &[("Environment", ENVIRONMENT), ("ConfigurationDirectory", &configuration_directory()), ("Served", &format!("{}/configuration", dist())), ("JsoncJs", JSONC_JS)],
+    );
     let values = script::run_capturing(server, &script::with_prelude(&body), log, "Refreshing the client cache failed", &["VERSION"], None).await?;
     Ok(values.string("VERSION"))
 }
@@ -461,22 +498,128 @@ const WELCOME_NEWS_TEMPLATE: &str = r#"{
     ]
 }"#;
 
-const GAMEDATA_VERSION: &str = r#"{{Environment}}
+/// What [`set_ws_encryption`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WsEncryption {
+    /// On in Polaris and in the client, with Polaris' signing key pinned.
+    On,
+    /// Off in Polaris and in the client (the setting is off).
+    Off,
+    /// Off: the hotel is on http, and browsers only encrypt on an https page.
+    OffHttp,
+    /// Off: this Octane has no crypto.ws settings (an older client); Update Octane brings them.
+    OffOldClient,
+    /// Octane is not installed: nothing was changed.
+    NoClient,
+    /// The emulator is not set up (no emulator_settings): nothing was changed in Polaris.
+    NoEmulator,
+}
+
+/// The installer's setting for the websocket encryption (Settings → Game connection; on by default).
+pub fn ws_encryption_setting() -> bool {
+    !aio_core::InstallerSettings::load().ws_encryption_off
+}
+
+const CLIENT_HAS_CRYPTO: &str = r#"dir={{ConfigurationDirectory}}
+if [ ! -d "$dir" ]; then echo "CLIENT=none"
+elif grep -qs '"crypto.ws.enabled"' "$dir"/config/*.jsonc "$dir"/renderer-config.json "$dir"/renderer-config.jsonc; then echo "CLIENT=yes"
+else echo "CLIENT=old"; fi"#;
+
+const CLIENT_CRYPTO: &str = r#"{{Environment}}
 dir={{ConfigurationDirectory}}
 served={{Served}}
-if [ ! -d "$dir" ]; then
-  echo "> gamedata.version: Octane is not installed yet (no $dir), nothing to refresh"
-  exit 0
-fi
 command -v node >/dev/null 2>&1 || fail "Node.js is missing: run the Dev tools step first."
-version=$(date +%s)
+{{SigningKey}}
 js=$(mktemp)
 trap 'rm -f "$js"' EXIT
 cat > "$js" <<'JS'
 const fs = require('fs');
 const path = require('path');
-const [dir, version] = process.argv.slice(2);
-// JSON, or JSONC (comments, trailing commas).
+const [dir] = process.argv.slice(2);
+const { SIGNING_KEY: signingKey, CRYPTO_WS: cryptoWs, CRYPTO_SIGNING: cryptoSigning } = process.env;
+{{JsoncJs}}
+let files = [];
+try { files = parse(fs.readFileSync(path.join(dir, 'config.jsonc'), 'utf8'))['config.files'] || []; } catch { }
+if (!files.length) files = ['renderer-config.json'];
+files = files.filter(f => fs.existsSync(path.join(dir, f)));
+const has = (f, key) => { try { return Object.prototype.hasOwnProperty.call(parse(fs.readFileSync(path.join(dir, f), 'utf8')), key); } catch { return false; } };
+const home = files.find(f => has(f, 'crypto.ws.enabled'));
+if (!home) { console.log('  This Octane has no crypto.ws settings: nothing set in the client'); process.exit(0); }
+const wanted = {
+    'crypto.ws.enabled': cryptoWs === 'true',
+    'crypto.ws.signing.enabled': cryptoWs === 'true' && cryptoSigning === 'true',
+    ...(signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {})
+};
+for (const [key, value] of Object.entries(wanted)) {
+    const target = [...files].reverse().find(f => has(f, key)) || home;
+    const file = path.join(dir, target);
+    const text = fs.readFileSync(file, 'utf8');
+    if (parse(text)[key] === value) continue;
+    fs.writeFileSync(file, setJsonc(text, key, value));
+    console.log(`  ${target}: ${key} = ${JSON.stringify(value)}`);
+    console.log(`FILE=${target}`);
+}
+JS
+out=$(CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" SIGNING_KEY="$signing_key" node "$js" "$dir") || fail "Setting the client's crypto.ws settings failed (see above)."
+echo "$out" | grep -v '^FILE=' || true
+changed=$(echo "$out" | sed -n 's/^FILE=//p' | sort -u)
+[ -n "$changed" ] || echo "  The client already has these settings"
+# What the hotel serves (dist/configuration, no-store): live at once, no build needed.
+if [ -n "$changed" ] && [ -d "$served" ]; then
+  for f in $changed; do install -d "$(dirname "$served/$f")"; cp -p "$dir/$f" "$served/$f"; done
+  echo "  $served: updated, players get it when they reload the hotel (no build needed)"
+fi"#;
+
+/// Turns Polaris' websocket encryption on or off with a signed hello (emulator_settings crypto.ws.enabled and
+/// crypto.ws.signing.enabled; the emulator is restarted when it runs and something changed, and makes its signing
+/// key at that start), then sets the client the same way with the key pinned. On only when `on`, the hotel is on
+/// https (browsers only encrypt on a secure page) and this Octane has the settings: Polaris with encryption on and a
+/// client without it could not connect.
+pub async fn set_ws_encryption(server: &dyn Server, site: &WebAccessSettings, on: bool, log: Log<'_>) -> Result<WsEncryption> {
+    let client = script::run_capturing(
+        server,
+        &script::with_prelude(&fill(CLIENT_HAS_CRYPTO, &[("ConfigurationDirectory", &configuration_directory())])),
+        log,
+        "Reading Octane's configuration failed",
+        &["CLIENT"],
+        None,
+    )
+    .await?;
+    let client = client.string("CLIENT").unwrap_or_default();
+    if client == "none" {
+        log("  Octane is not installed: its install sets the websocket encryption");
+        return Ok(WsEncryption::NoClient);
+    }
+    let outcome = match (on, site.https, client == "yes") {
+        (false, _, _) => WsEncryption::Off,
+        (true, false, _) => WsEncryption::OffHttp,
+        (true, true, false) => WsEncryption::OffOldClient,
+        (true, true, true) => WsEncryption::On,
+    };
+    match outcome {
+        WsEncryption::OffHttp => log("  The hotel is on http: browsers only encrypt on an https page, so the websocket encryption stays off"),
+        WsEncryption::OffOldClient => log("  This Octane has no crypto.ws settings yet (Update Octane brings them): the websocket encryption stays off"),
+        _ => {}
+    }
+    let value = if outcome == WsEncryption::On { "1" } else { "0" };
+    let settings = [("crypto.ws.enabled".to_string(), value.to_string()), ("crypto.ws.signing.enabled".to_string(), value.to_string())];
+    let polaris = crate::emulator::set_settings(server, &settings, "websocket encryption", log, "").await?;
+    let body = fill(
+        CLIENT_CRYPTO,
+        &[
+            ("Environment", ENVIRONMENT),
+            ("ConfigurationDirectory", &configuration_directory()),
+            ("Served", &format!("{}/configuration", dist())),
+            ("SigningKey", &fill(SIGNING_KEY, &[("EmulatorDirectory", &crate::emulator::directory()), ("https", if site.https { "yes" } else { "" })])),
+        ],
+    );
+    let body = fill(&body, &[("JsoncJs", JSONC_JS)]);
+    script::run(server, &script::with_prelude(&body), log, "Setting the client's websocket encryption failed", None).await?;
+    Ok(if polaris { outcome } else { WsEncryption::NoEmulator })
+}
+
+/// JavaScript: JSON/JSONC `parse` and `setJsonc`, which sets a top-level key in place (comments and layout stay).
+const JSONC_JS: &str = r#"// JSON, or JSONC (comments, trailing commas).
 const parse = text => {
     try { return JSON.parse(text); } catch { }
     return JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, s) => s ?? '').replace(/,(\s*[}\]])/g, '$1'));
@@ -493,7 +636,24 @@ const setJsonc = (text, key, value) => {
     const comma = /[{,]$/.test(before.replace(/\/\/[^\n]*$/, '').trimEnd()) ? '' : ',';
     return `${before}${comma}\n${indent}${JSON.stringify(key)}: ${JSON.stringify(value)}\n${text.slice(close)}`;
 };
-// The files the client reads: those config.jsonc lists, else (an older Octane) renderer-config.json.
+"#;
+
+const GAMEDATA_VERSION: &str = r#"{{Environment}}
+dir={{ConfigurationDirectory}}
+served={{Served}}
+if [ ! -d "$dir" ]; then
+  echo "> gamedata.version: Octane is not installed yet (no $dir), nothing to refresh"
+  exit 0
+fi
+command -v node >/dev/null 2>&1 || fail "Node.js is missing: run the Dev tools step first."
+version=$(date +%s)
+js=$(mktemp)
+trap 'rm -f "$js"' EXIT
+cat > "$js" <<'JS'
+const fs = require('fs');
+const path = require('path');
+const [dir, version] = process.argv.slice(2);
+{{JsoncJs}}// The files the client reads: those config.jsonc lists, else (an older Octane) renderer-config.json.
 let files = [];
 try { files = parse(fs.readFileSync(path.join(dir, 'config.jsonc'), 'utf8'))['config.files'] || []; } catch { }
 if (!files.length) files = ['renderer-config.json'];
@@ -524,7 +684,7 @@ const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SIGNING_KEY: signingKey, CRYPTO_WS: cryptoWs, CRYPTO_SIGNING: cryptoSigning, SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -879,7 +1039,15 @@ const layered = async () => {
         changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
-    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'] };
+    // Polaris' websocket encryption: on or off as Polaris has it (the client waits for an encrypted hello the server
+    // only sends with crypto.ws.enabled, and checks its signature with crypto.ws.signing.enabled), with Polaris'
+    // signing key pinned. Only an Octane that has these settings reads them.
+    const signing = {
+        ...(cryptoWs ? { 'crypto.ws.enabled': cryptoWs === 'true' } : {}),
+        ...(cryptoWs ? { 'crypto.ws.signing.enabled': cryptoWs === 'true' && cryptoSigning === 'true' } : {}),
+        ...(signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {})
+    };
+    const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'], ...signing };
     const unread = Object.keys(wanted).filter(key => !known(key));
     if (unread.length) console.log(`  not set, this client does not read them: ${unread.join(', ')}`);
     for (const [key, value] of Object.entries(wanted)) {

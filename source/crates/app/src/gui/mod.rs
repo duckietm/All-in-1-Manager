@@ -56,6 +56,7 @@ pub enum Page {
     ImportCustom,
     OfferFix,
     ItemFix,
+    ClothingSync,
     GetAssets,
     RetroAssets,
     AssetTools,
@@ -176,6 +177,7 @@ pub(crate) struct Wizards {
     pub(crate) import_custom: Wizard,
     pub(crate) offer_fix: Wizard,
     pub(crate) item_fix: Wizard,
+    pub(crate) clothing_sync: Wizard,
 }
 
 impl Wizards {
@@ -200,11 +202,12 @@ impl Wizards {
             Page::ImportCustom => &mut self.import_custom,
             Page::OfferFix => &mut self.offer_fix,
             Page::ItemFix => &mut self.item_fix,
+            Page::ClothingSync => &mut self.clothing_sync,
             _ => return None,
         })
     }
 
-    fn all(&self) -> [&Wizard; 19] {
+    fn all(&self) -> [&Wizard; 20] {
         [
             &self.install,
             &self.atom,
@@ -225,6 +228,7 @@ impl Wizards {
             &self.import_custom,
             &self.offer_fix,
             &self.item_fix,
+            &self.clothing_sync,
         ]
     }
 }
@@ -669,6 +673,10 @@ impl App {
                 t("Fix items_base").into(),
                 t("sprite_id, size, sit / lay / walk and interaction modes of the furni in items_base, as FurnitureData.json and the .hab files give them.").into(),
             ),
+            Page::ClothingSync => (
+                t("Sync clothing").into(),
+                t("catalog_clothing in line with the clothing furni of FurnitureData.json and the sellable sets of FigureData.json.").into(),
+            ),
             Page::Debug => (
                 "Debug".into(),
                 if session.is_none() {
@@ -793,6 +801,7 @@ impl App {
                                 (t("Import custom furniture"), Icon::Cube, Page::ImportCustom),
                                 (t("Fix offer IDs"), Icon::Shopping, Page::OfferFix),
                                 (t("Fix items_base"), Icon::Wrench, Page::ItemFix),
+                                (t("Sync clothing"), Icon::Star, Page::ClothingSync),
                                 ("Asset Explorer", Icon::FolderSync, Page::AssetExplorer),
                             ],
                         ),
@@ -923,6 +932,7 @@ impl App {
             Page::ImportCustom => &self.wizards.import_custom,
             Page::OfferFix => &self.wizards.offer_fix,
             Page::ItemFix => &self.wizards.item_fix,
+            Page::ClothingSync => &self.wizards.clothing_sync,
             _ => return None,
         };
         Some(wizard.status()).filter(|s| s != t("Ready."))

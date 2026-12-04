@@ -283,6 +283,25 @@ async fn octane_cms_scripts() {
         Ok(())
     })
     .await;
+    // Polaris' websocket encryption and the client's: on (https, an Octane with crypto.ws), off on http, off with an
+    // older Octane, nothing without Octane.
+    for (name, client, site, on) in [
+        ("octane_ws_encryption_on", "CLIENT=yes", https(), true),
+        ("octane_ws_encryption_off", "CLIENT=yes", https(), false),
+        ("octane_ws_encryption_http", "CLIENT=yes", ip(), true),
+        ("octane_ws_encryption_old_client", "CLIENT=old", https(), true),
+        ("octane_ws_encryption_no_client", "CLIENT=none", https(), true),
+    ] {
+        let respond: Option<Box<dyn Fn(&str, &str, Option<&str>) -> CommandResult + Send + Sync>> = Some(Box::new(move |_: &str, command: &str, _: Option<&str>| {
+            CommandResult::ok(if command.contains("CLIENT=") { client } else if command.contains("SETTINGS=") { "SETTINGS=yes" } else { "" })
+        }));
+        check(name, respond, |s| async move {
+            let outcome = aio_remote::octane::set_ws_encryption(&*s, &site, on, &log).await?;
+            s.note(&format!("result: {outcome:?}"));
+            Ok(())
+        })
+        .await;
+    }
     check("octane_cms_build", None, |s| async move { octane_cms::build(&*s, &log).await }).await;
     check("octane_cms_start_service", None, |s| async move { octane_cms::start_service(&*s, "My \"Hotel\" $1 it's", &log).await }).await;
     check("octane_cms_restart", None, |s| async move { octane_cms::restart(&*s, &log).await }).await;

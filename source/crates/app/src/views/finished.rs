@@ -1149,6 +1149,25 @@ pub fn offer_fix(updated: usize, generated: usize, safety_backup: Option<String>
     })
 }
 
+/// Sync clothing's finish page: what changed, and the way back.
+pub fn clothing_sync(changes: usize, safety_backup: Option<String>, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let (kind, heading, message) = if clean(&steps) {
+            (ResultKind::Success, t("catalog_clothing is in line").to_string(), tf("{count} changes. A redeemed clothing furni now gives the sets FurnitureData.json names.", &[("count", &changes.to_string())]))
+        } else {
+            (ResultKind::Warning, t("catalog_clothing was not synced").to_string(), t(RUN_AGAIN).to_string())
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if let Some(backup) = &safety_backup {
+            section(ui, t("As it was before"), |ui| {
+                widgets::text(ui, t("The database before the update (Tools → Import full database puts it back):"), 13.0);
+                code(ui, palette, backup);
+            });
+        }
+    })
+}
+
 /// Fix items_base's finish page: what changed, and the way back.
 pub fn item_fix(rows: usize, changes: usize, safety_backup: Option<String>, steps: Steps) -> Box<dyn FinishPage> {
     Page::boxed(move |ui, palette| {

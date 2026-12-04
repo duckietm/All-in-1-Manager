@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "aio-catalog-rip"
-version = "2.0.35"
+version = "2.0.36"
 dependencies = [
  "aio-remote",
  "anyhow",

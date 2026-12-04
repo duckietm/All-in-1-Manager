@@ -248,13 +248,23 @@ pub async fn yarn_install(server: &dyn Server, directory: &str, log: Log<'_>, fr
     script::run(server, &script::with_prelude(&body), log, &format!("yarn install in {directory} failed"), None).await
 }
 
-/// Polaris' websocket signing public key (emulator_settings crypto.ws.signing.public_key) into `$signing_key`, for
-/// crypto.ws.signing.public_key in the client. Polaris makes the key pair the first time it is asked for it: while
-/// the setting is empty, its /api/auth/server-key is asked once (the emulator running), then the database is read again.
+/// Polaris' websocket encryption, for the client's crypto.ws.* settings: `$crypto_ws` and `$crypto_signing` (true,
+/// false, or empty when unknown) from emulator_settings crypto.ws.enabled and crypto.ws.signing.enabled, and
+/// `$signing_key` from crypto.ws.signing.public_key. Polaris makes the key pair the first time it is asked for it:
+/// while the setting is empty, its /api/auth/server-key is asked once (the emulator running), then the database is
+/// read again.
 const SIGNING_KEY: &str = r#"emu_db=$(grep -sE '^db.database=' {{EmulatorDirectory}}/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
-signing_key=
+signing_key= crypto_ws= crypto_signing=
 if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
   emu_setting() { mariadb -N "$emu_db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = '$1'" 2>/dev/null | head -1 | tr -d '[:space:]'; }
+  # Polaris' getBoolean: 1 or true is on.
+  emu_flag() { case "$(emu_setting "$1" | tr '[:upper:]' '[:lower:]')" in 1|true) echo true ;; 0|false) echo false ;; esac; }
+  crypto_ws=$(emu_flag crypto.ws.enabled)
+  crypto_signing=$(emu_flag crypto.ws.signing.enabled)
+  if [ -n "$crypto_ws" ]; then
+    echo "> Polaris' websocket encryption ($emu_db): crypto.ws.enabled = $crypto_ws, crypto.ws.signing.enabled = ${crypto_signing:-false}: the client follows it"
+    [ "$crypto_ws" = true ] && [ "{{https}}" != yes ] && echo "  ! The hotel is on http: browsers only encrypt on an https page, so players cannot connect. Turn crypto.ws.enabled off in emulator_settings, or put the hotel on https (Web access)."
+  fi
   signing_key=$(emu_setting crypto.ws.signing.public_key)
   if [ -z "$signing_key" ]; then
     ws_port=$(emu_setting ws.port)
@@ -277,7 +287,7 @@ const CONFIGURE: &str = r#"{{Environment}}
 tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
 {{SigningKey}}
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
-SIGNING_KEY="$signing_key" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
   FILES='{{files}}' TIMEZONE="$tz" node - <<'JS'
 {{ConfigureScript}}
 JS
@@ -402,7 +412,7 @@ fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_
         &text,
         &[
             ("ConfigureScript", CONFIGURE_SCRIPT),
-            ("SigningKey", &fill(SIGNING_KEY, &[("EmulatorDirectory", &dirs.emulator)])),
+            ("SigningKey", &fill(SIGNING_KEY, &[("EmulatorDirectory", &dirs.emulator), ("https", if site.https { "yes" } else { "" })])),
             ("PackageBaseCommand", &package_base_command(site)),
             ("PermissionsScriptContent", &permissions_script_content()),
             ("WelcomeNews", &welcome_news(site)),
@@ -548,7 +558,7 @@ const CONFIGURE_SCRIPT: &str = r#"const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { SIGNING_KEY: signingKey, SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
+const { SIGNING_KEY: signingKey, CRYPTO_WS: cryptoWs, CRYPTO_SIGNING: cryptoSigning, SITE_URL: site, CLIENT_URL: client, CLIENT_PATH: clientPath, ATOM: atom, LOGIN_SCREEN: loginScreen, SOCKET_URL: socket, API_URL: api, CONFIG_DIR: dir, GAMEDATA_DIR: gamedata, OCTANE_DIR: octaneDir, TIMEZONE: timezone } = process.env;
 // Where the examples are read: the newest of the branch when Sync Octane configuration fetched them, else Octane's own.
 const examples = process.env.EXAMPLE_DIR || dir;
 // An example file: the fetched one when there is one, else the one in public/configuration.
@@ -903,8 +913,14 @@ const layered = async () => {
         changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
-    // Polaris' websocket signing key, pinned (only an Octane that has crypto.ws.signing reads it).
-    const signing = signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {};
+    // Polaris' websocket encryption: on or off as Polaris has it (the client waits for an encrypted hello the server
+    // only sends with crypto.ws.enabled, and checks its signature with crypto.ws.signing.enabled), with Polaris'
+    // signing key pinned. Only an Octane that has these settings reads them.
+    const signing = {
+        ...(cryptoWs ? { 'crypto.ws.enabled': cryptoWs === 'true' } : {}),
+        ...(cryptoWs ? { 'crypto.ws.signing.enabled': cryptoWs === 'true' && cryptoSigning === 'true' } : {}),
+        ...(signingKey ? { 'crypto.ws.signing.public_key': signingKey } : {})
+    };
     const wanted = { ...(fresh ? defaults['renderer-config'] : {}), ...urls['renderer-config'], ...urls['ui-config'], ...signing };
     const unread = Object.keys(wanted).filter(key => !known(key));
     if (unread.length) console.log(`  not set, this client does not read them: ${unread.join(', ')}`);

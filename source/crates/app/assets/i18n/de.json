@@ -4451,5 +4451,17 @@
   "Octane CMS: build and restart": "Octane CMS: bauen und neu starten",
   "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Nur mit Octane CMS im Hotel (Addons → CMS → Octane CMS).",
   "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Lass zuerst das DNS des Dev-Namens auf diesen Server zeigen. Mit dem Octane CMS des Hotels kann der Entwicklungsserver eine eigene Kopie haben ({service} auf Port {port}, auf der Entwicklungsdatenbank), mit Octane auf /client/.",
-  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Mit Octane CMS (eine Kopie von dem des Hotels, Octane auf /client/)"
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Mit Octane CMS (eine Kopie von dem des Hotels, Octane auf /client/)",
+  "Encrypt the game connection, signed (recommended)": "Die Spielverbindung verschlüsseln, signiert (empfohlen)",
+  "Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment).": "Verschlüsselt den Websocket zwischen Octane und Polaris, mit einem von Polaris' Schlüssel signierten Hello, das der Client mit dem in seiner Konfiguration festgelegten Schlüssel prüft. Nur in einem https-Hotel (Browser verschlüsseln nur auf einer sicheren Seite) mit einem Octane, das es kann. Der Octane-Schritt setzt es; eine Änderung hier im angemeldeten Zustand wird sofort gesetzt und startet den Emulator neu, wenn sich Polaris' Einstellungen ändern (Spieler werden kurz getrennt).",
+  "Game connection": "Spielverbindung",
+  "Octane is not installed on {host}: its install uses this.": "Octane ist auf {host} nicht installiert: seine Installation verwendet dies.",
+  "Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.": "Octane auf {host} hat noch keine Websocket-Verschlüsselung, daher bleibt sie aus: Aktualisiere Octane und ändere es danach erneut.",
+  "Setting the websocket encryption on {host} ...": "Websocket-Verschlüsselung auf {host} wird gesetzt ...",
+  "The Octane step sets it (or log in and change it again to set it at once).": "Der Octane-Schritt setzt es (oder melde dich an und ändere es erneut, um es sofort zu setzen).",
+  "The emulator on {host} is not set up yet: the Octane step sets it once it is.": "Der Emulator auf {host} ist noch nicht eingerichtet: Der Octane-Schritt setzt es, sobald er es ist.",
+  "The game connection on {host} is encrypted and signed; players get it when they reload the hotel.": "Die Spielverbindung auf {host} ist verschlüsselt und signiert; Spieler bekommen es, wenn sie das Hotel neu laden.",
+  "The game connection on {host} is not encrypted.": "Die Spielverbindung auf {host} ist nicht verschlüsselt.",
+  "The hotel's address is not known: run the Web access step first.": "Die Adresse des Hotels ist nicht bekannt: Führe zuerst den Schritt Webzugang aus.",
+  "{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.": "{host} läuft über http: Browser verschlüsseln nur auf einer https-Seite, daher bleibt es aus. Stelle das Hotel zuerst auf https um (Webzugang)."
 }

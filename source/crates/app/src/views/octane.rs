@@ -176,6 +176,8 @@ impl InstallStep for OctaneStep {
         ui.done(t("done"));
 
         octane::configure(server, &site, &log, false).await?;
+        // Polaris' websocket encryption and the client's, as Settings → Game connection has it (on with https).
+        octane::set_ws_encryption(server, &site, octane::ws_encryption_setting(), &log).await?;
         ui.done(&octane::socket_url(&site));
 
         octane::build(server, &site, &log).await?;

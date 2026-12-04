@@ -4451,5 +4451,17 @@
   "Octane CMS: build and restart": "Octane CMS: bouwen en herstarten",
   "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Alleen met Octane CMS op het hotel (Addons → CMS → Octane CMS).",
   "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Laat eerst de DNS van de dev-naam naar deze server wijzen. Met de Octane CMS van het hotel kan de ontwikkelserver een eigen kopie hebben ({service} op poort {port}, op de ontwikkeldatabase), met Octane op /client/.",
-  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Met Octane CMS (een kopie van die van het hotel, Octane op /client/)"
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Met Octane CMS (een kopie van die van het hotel, Octane op /client/)",
+  "Encrypt the game connection, signed (recommended)": "De spelverbinding versleutelen, ondertekend (aanbevolen)",
+  "Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment).": "Versleutelt de websocket tussen Octane en Polaris, met een hello die Polaris ondertekent met zijn sleutel en die de client controleert met de sleutel die vastligt in zijn configuratie. Alleen op een https-hotel (browsers versleutelen alleen op een beveiligde pagina) met een Octane die het heeft. De Octane-stap zet het; een wijziging hier terwijl je bent ingelogd wordt meteen gezet, en herstart de emulator als de instellingen van Polaris veranderen (spelers worden even losgekoppeld).",
+  "Game connection": "Spelverbinding",
+  "Octane is not installed on {host}: its install uses this.": "Octane is niet geïnstalleerd op {host}: de installatie ervan gebruikt dit.",
+  "Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.": "Octane op {host} heeft nog geen websocketversleuteling, dus het blijft uit: werk Octane bij en wijzig het daarna opnieuw.",
+  "Setting the websocket encryption on {host} ...": "De websocketversleuteling op {host} instellen ...",
+  "The Octane step sets it (or log in and change it again to set it at once).": "De Octane-stap zet het (of log in en wijzig het opnieuw om het meteen te zetten).",
+  "The emulator on {host} is not set up yet: the Octane step sets it once it is.": "De emulator op {host} is nog niet ingesteld: de Octane-stap zet het zodra dat zo is.",
+  "The game connection on {host} is encrypted and signed; players get it when they reload the hotel.": "De spelverbinding op {host} is versleuteld en ondertekend; spelers krijgen het als ze het hotel opnieuw laden.",
+  "The game connection on {host} is not encrypted.": "De spelverbinding op {host} is niet versleuteld.",
+  "The hotel's address is not known: run the Web access step first.": "Het adres van het hotel is niet bekend: voer eerst de stap Webtoegang uit.",
+  "{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.": "{host} draait op http: browsers versleutelen alleen op een https-pagina, dus het blijft uit. Zet het hotel eerst op https (Webtoegang)."
 }

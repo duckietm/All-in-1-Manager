@@ -4451,5 +4451,17 @@
   "Octane CMS: build and restart": "Octane CMS: derle ve yeniden başlat",
   "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Yalnızca otelde Octane CMS varsa (Addons → CMS → Octane CMS).",
   "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Önce dev adının DNS kaydını bu sunucuya yönlendir. Otelin Octane CMS'i ile geliştirme sunucusunun kendi kopyası olabilir (port {port} üzerinde {service}, geliştirme veritabanında), Octane /client/ üzerinde.",
-  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Octane CMS ile (otelinkinin bir kopyası, Octane /client/ üzerinde)"
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Octane CMS ile (otelinkinin bir kopyası, Octane /client/ üzerinde)",
+  "Encrypt the game connection, signed (recommended)": "Oyun bağlantısını imzalı olarak şifrele (önerilir)",
+  "Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment).": "Octane ile Polaris arasındaki websocket'i, Polaris'in anahtarıyla imzalanmış ve istemcinin yapılandırmasında sabitlenmiş anahtarla doğruladığı bir hello ile şifreler. Yalnızca https kullanan bir otelde (tarayıcılar yalnızca güvenli bir sayfada şifreler) ve bunu destekleyen bir Octane ile. Octane adımı ayarlar; oturum açıkken burada yapılan bir değişiklik hemen uygulanır ve Polaris'in ayarları değiştiğinde emülatörü yeniden başlatır (oyuncuların bağlantısı kısa süreliğine kesilir).",
+  "Game connection": "Oyun bağlantısı",
+  "Octane is not installed on {host}: its install uses this.": "Octane {host} üzerinde kurulu değil: kurulumu bunu kullanır.",
+  "Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.": "{host} üzerindeki Octane'de henüz websocket şifrelemesi yok, bu yüzden kapalı kalır: Octane'i güncelle, sonra tekrar değiştir.",
+  "Setting the websocket encryption on {host} ...": "{host} üzerinde websocket şifrelemesi ayarlanıyor ...",
+  "The Octane step sets it (or log in and change it again to set it at once).": "Octane adımı bunu ayarlar (veya hemen ayarlamak için oturum açıp tekrar değiştir).",
+  "The emulator on {host} is not set up yet: the Octane step sets it once it is.": "{host} üzerindeki emülatör henüz kurulmadı: kurulduğunda Octane adımı bunu ayarlar.",
+  "The game connection on {host} is encrypted and signed; players get it when they reload the hotel.": "{host} üzerindeki oyun bağlantısı şifreli ve imzalı; oyuncular oteli yeniden yüklediklerinde alır.",
+  "The game connection on {host} is not encrypted.": "{host} üzerindeki oyun bağlantısı şifreli değil.",
+  "The hotel's address is not known: run the Web access step first.": "Otelin adresi bilinmiyor: önce Web erişimi adımını çalıştır.",
+  "{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.": "{host} http üzerinde: tarayıcılar yalnızca https sayfasında şifreler, bu yüzden kapalı kalır. Önce oteli https'e al (Web erişimi)."
 }

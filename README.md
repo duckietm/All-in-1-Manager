@@ -616,9 +616,8 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      first time it is asked for it: while the setting is empty, the step asks the running emulator once
      (`/api/auth/server-key` on its websocket port) and reads it again. Without a key (the emulator stopped) the
      client's key is left as it is. Browsers only encrypt on an https page: with encryption on and the hotel on http
-     the step warns. To turn encryption on: set `crypto.ws.enabled` (and `crypto.ws.signing.enabled`) to `1` in
-     `emulator_settings`, restart the emulator, and run **Tools → Sync Octane configuration** (live at once, no
-     build needed: it updates what the hotel serves, `dist/configuration`);
+     the step warns. The Octane step of Install New Server first sets Polaris itself as **Settings → Game connection**
+     has it (on by default): see there;
    - renames the old `renderer-config.json` and `ui-config.json` (also `.jsonc`), which no longer load, to
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
@@ -2210,6 +2209,17 @@ afterwards so the row shows the new version.
   switched over (`git fetch` + `git checkout`) the next time it is updated, never silently: the clone step and the
   update check both say so first. A change made on a clone step is saved back here, so the two always agree.
   Stored in `configuration/settings.json` under `Branches`; a repository left on main is not written.
+- **Game connection**: **Encrypt the game connection, signed** (on by default). Polaris' websocket encryption with a
+  signed hello: `crypto.ws.enabled` and `crypto.ws.signing.enabled` in `emulator_settings` (the emulator is stopped
+  while they are written and started again when it ran, and makes its signing key pair at that start), then the
+  client the same way (`crypto.ws.enabled`, `crypto.ws.signing.enabled` and Polaris' `crypto.ws.signing.public_key`
+  pinned, in `config/server.jsonc` and in what the hotel serves, `dist/configuration`: live when players reload, no
+  build needed). It is only turned on for an https hotel (browsers only encrypt on a secure page) with an Octane that
+  has these settings (else it stays off and says why: on http, or Update Octane first); Polaris and the client are
+  always set the same, as a client with encryption on waits for a hello that Polaris only sends with it on. The Octane
+  step of Install New Server applies it; changed while logged in it is applied at once (a restart of the emulator
+  when Polaris' settings change: players are disconnected for a moment). Off sets both off. Stored in
+  `configuration/settings.json` as `WsEncryptionOff` when off.
 - **SSH keys**: every key in `configuration/keys`, and **Import a key** for a server: a key file, or paste it. A private
   key (OpenSSH, PEM or PuTTY `.ppk`; it asks for the key's password once to read its public key) is stored as
   `keys/<server>/imported_<type>` with its `.pub`, still protected by its own password. A public key alone is stored as

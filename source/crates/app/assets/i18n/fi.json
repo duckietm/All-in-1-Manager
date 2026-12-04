@@ -4451,5 +4451,17 @@
   "Octane CMS: build and restart": "Octane CMS: käännä ja käynnistä uudelleen",
   "Only with Octane CMS on the hotel (Addons → CMS → Octane CMS).": "Vain kun hotellissa on Octane CMS (Addons → CMS → Octane CMS).",
   "Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.": "Osoita ensin dev-nimen DNS tähän palvelimeen. Hotellin Octane CMS:n kanssa kehityspalvelimella voi olla oma kopionsa ({service} portissa {port}, kehitystietokannassa), ja Octane on osoitteessa /client/.",
-  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Octane CMS:n kanssa (kopio hotellin omasta, Octane osoitteessa /client/)"
+  "With Octane CMS (a copy of the hotel's, Octane on /client/)": "Octane CMS:n kanssa (kopio hotellin omasta, Octane osoitteessa /client/)",
+  "Encrypt the game connection, signed (recommended)": "Salaa peliyhteys, allekirjoitettuna (suositus)",
+  "Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment).": "Salaa Octanen ja Polariksen välisen websocketin hellolla, jonka Polaris allekirjoittaa avaimellaan ja jonka asiakas tarkistaa asetuksiinsa kiinnitetyllä avaimella. Vain https-hotellissa (selaimet salaavat vain suojatulla sivulla) Octanella, jossa se on. Octane-vaihe asettaa sen; kirjautuneena tehty muutos asetetaan heti, ja emulaattori käynnistetään uudelleen, kun Polariksen asetukset muuttuvat (pelaajien yhteys katkeaa hetkeksi).",
+  "Game connection": "Peliyhteys",
+  "Octane is not installed on {host}: its install uses this.": "Octane ei ole asennettuna palvelimelle {host}: sen asennus käyttää tätä.",
+  "Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.": "Palvelimen {host} Octanessa ei vielä ole websocket-salausta, joten se pysyy pois päältä: päivitä Octane ja muuta asetusta sitten uudelleen.",
+  "Setting the websocket encryption on {host} ...": "Asetetaan websocket-salausta palvelimelle {host} ...",
+  "The Octane step sets it (or log in and change it again to set it at once).": "Octane-vaihe asettaa sen (tai kirjaudu sisään ja muuta sitä uudelleen, niin se asetetaan heti).",
+  "The emulator on {host} is not set up yet: the Octane step sets it once it is.": "Palvelimen {host} emulaattoria ei ole vielä määritetty: Octane-vaihe asettaa tämän, kun se on.",
+  "The game connection on {host} is encrypted and signed; players get it when they reload the hotel.": "Peliyhteys palvelimella {host} on salattu ja allekirjoitettu; pelaajat saavat sen, kun lataavat hotellin uudelleen.",
+  "The game connection on {host} is not encrypted.": "Peliyhteys palvelimella {host} ei ole salattu.",
+  "The hotel's address is not known: run the Web access step first.": "Hotellin osoitetta ei tiedetä: suorita ensin Verkkoyhteys-vaihe.",
+  "{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.": "{host} käyttää http:tä: selaimet salaavat vain https-sivulla, joten se pysyy pois päältä. Siirrä hotelli ensin https:ään (Verkkoyhteys)."
 }

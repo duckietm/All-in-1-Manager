@@ -43,6 +43,10 @@ pub struct InstallerSettings {
     /// is stored, on is the default.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub client_preload_off: bool,
+    /// Polaris' websocket encryption (crypto.ws.enabled with a signed hello, crypto.ws.signing.enabled) off. Off is
+    /// stored, on is the default; it only applies on an https hotel with an Octane that has the setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ws_encryption_off: bool,
     /// The hotel's name, filled in for %hotel_name% in the default catalogue's texts. New in the Rust port.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotel_name: Option<String>,

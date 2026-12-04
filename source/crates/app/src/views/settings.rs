@@ -145,6 +145,8 @@ pub struct SettingsView {
     branches_result: Banner,
     /// Octane CMS: what writing CLIENT_PRELOAD on the server gave (filled in by its task).
     preload_result: Arc<Mutex<Banner>>,
+    /// Game connection: what setting the websocket encryption on the server gave (filled in by its task).
+    encryption_result: Arc<Mutex<Banner>>,
 
     key_rows: Vec<KeyRow>,
     import_for: String,
@@ -160,6 +162,26 @@ fn session_id(server: &Option<Arc<dyn Server>>) -> Option<usize> {
 
 fn save(settings: &InstallerSettings) -> Result<(), String> {
     settings.save().map_err(|e| e.to_string())
+}
+
+/// [`aio_remote::octane::set_ws_encryption`] for the hotel's address.
+async fn set_encryption(server: &dyn Server, on: bool) -> anyhow::Result<aio_remote::octane::WsEncryption> {
+    let state = aio_remote::octane::inspect(server).await?;
+    let Some(site) = state.site else { anyhow::bail!("{}", t("The hotel's address is not known: run the Web access step first.")) };
+    aio_remote::octane::set_ws_encryption(server, &site, on, &|_| {}).await
+}
+
+fn encryption_banner(outcome: aio_remote::octane::WsEncryption, host: &str) -> Banner {
+    use aio_remote::octane::WsEncryption::*;
+    let h = [("host", host)];
+    match outcome {
+        On => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is encrypted and signed; players get it when they reload the hotel.", &h)),
+        Off => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is not encrypted.", &h)),
+        OffHttp => banner(ResultKind::Warning, t("Saved"), &tf("{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.", &h)),
+        OffOldClient => banner(ResultKind::Warning, t("Saved"), &tf("Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.", &h)),
+        NoClient => banner(ResultKind::Info, t("Saved"), &tf("Octane is not installed on {host}: its install uses this.", &h)),
+        NoEmulator => banner(ResultKind::Info, t("Saved"), &tf("The emulator on {host} is not set up yet: the Octane step sets it once it is.", &h)),
+    }
 }
 
 const ATOM_CHOICES: [&str; 3] = [n("Detect: look on the server"), n("Installed"), n("Not installed")];
@@ -190,6 +212,7 @@ impl SettingsView {
             branches: Vec::new(),
             branches_result: None,
             preload_result: Arc::new(Mutex::new(None)),
+            encryption_result: Arc::new(Mutex::new(None)),
             key_rows: Vec::new(),
             import_for: String::new(),
             paste: String::new(),
@@ -1095,6 +1118,38 @@ impl SettingsView {
         show_banner(ui, palette, &result);
     }
 
+    fn encryption_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        card_heading(
+            ui,
+            palette,
+            t("Game connection"),
+            t("Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment)."),
+        );
+        let mut on = !InstallerSettings::load().ws_encryption_off;
+        if ui.checkbox(&mut on, t("Encrypt the game connection, signed (recommended)")).changed() {
+            let mut settings = InstallerSettings::load();
+            settings.ws_encryption_off = !on;
+            if let Err(error) = save(&settings) {
+                *self.encryption_result.lock() = banner(ResultKind::Error, t("Not saved"), &error);
+            } else if let Some(server) = shared.session() {
+                let host = server.login().host.clone();
+                *self.encryption_result.lock() = banner(ResultKind::Info, t("Saved"), &tf("Setting the websocket encryption on {host} ...", &[("host", &host)]));
+                let result = self.encryption_result.clone();
+                shared.spawn(async move {
+                    let done = match set_encryption(server.as_ref(), on).await {
+                        Ok(outcome) => encryption_banner(outcome, &host),
+                        Err(error) => banner(ResultKind::Error, t("Saved here, not on the server"), &error.to_string()),
+                    };
+                    *result.lock() = done;
+                });
+            } else {
+                *self.encryption_result.lock() = banner(ResultKind::Success, t("Saved"), t("The Octane step sets it (or log in and change it again to set it at once)."));
+            }
+        }
+        let result = self.encryption_result.lock().clone();
+        show_banner(ui, palette, &result);
+    }
+
     fn branches_card(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         card_heading(
             ui,
@@ -1222,6 +1277,8 @@ impl SettingsView {
         widgets::card(ui, palette, margin, |ui| self.branches_card(ui, palette));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.octane_cms_card(ui, palette, shared));
+        ui.add_space(18.0);
+        widgets::card(ui, palette, margin, |ui| self.encryption_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.keys_card(ui, palette, shared));
     }

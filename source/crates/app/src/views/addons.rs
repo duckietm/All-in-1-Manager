@@ -107,6 +107,14 @@ pub fn asset_entries() -> Vec<Entry> {
             Page::ItemFix,
         ),
         entry(
+            t("Sync clothing"),
+            t("catalog_clothing in line with the clothing furni of FurnitureData.json and the sellable sets of FigureData.json.").into(),
+            Icon::Star,
+            "#DB2777",
+            Scene::Room,
+            Page::ClothingSync,
+        ),
+        entry(
             "Asset Explorer",
             crate::i18n::tf("Two panes: this computer and {gamedata}. Upload, download, rename.", &[("gamedata", &gamedata)]),
             Icon::FolderSync,

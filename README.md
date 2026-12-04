@@ -1460,6 +1460,31 @@ server installed before that.
 
 ![Deploy Assets: emulator images](public/docs/screenshots/deploy-emulator-assets.png)
 
+### Sync clothing
+
+**Sync clothing** (sidebar → ASSETS) brings `catalog_clothing` in line with the clothing furni. A clothing furni
+(`interaction_type` `clothing`) gives its owner figure sets when it is redeemed: Polaris looks its name up in
+`catalog_clothing` and adds the sets of its `setid` (a comma list) to the player's `users_clothing`. Which sets a furni
+gives is the `customparams` of its entry in the server's `FurnitureData.json`; only sets that are `sellable` in
+`FigureData.json` need a furni, the others every player can wear.
+
+The page reads `items_base`, `catalog_clothing`, `FigureData.json` and `FurnitureData.json` (nothing changes yet) and
+lists:
+
+- **Changes**: a row added for every clothing furni that has none; a `setid` corrected when it differs from
+  `customparams` or when Polaris cannot read it (Polaris parses every part as a number, so `3331, 3334` with a space
+  fails); extra rows of the same furni removed (the lowest id stays). The order of the ids does not count.
+- **Sellable sets nobody can get**: sellable sets that no clothing furni gives.
+- **To check** (only reported): set ids `FigureData.json` does not have, clothing furni without `customparams` and
+  without a row, rows of furni the hotel does not have, `clothing_*` furni whose `interaction_type` is not `clothing`,
+  and a `setid` longer than the column (75).
+- **Not sellable**: sets furni give that everyone has anyway (the rows stay).
+
+Only `catalog_clothing` is changed, in one transaction, after a backup of the database (optional), and the emulator
+restarts afterwards (optional) because it reads the table when it starts. Rows are never emptied and refilled: the ids
+stay, because `users_clothing.clothing_id` points at them, and a new id would give players other clothing. The SQL is
+kept in `<assets folder>/Import_SQL/catalog_clothing_<time>.sql`. Running it again changes nothing that is right.
+
 ### Asset Explorer
 
 A two-pane file manager in the style of Norton Commander, for everything in `/var/www/gamedata`. It uses the login from the

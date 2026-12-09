@@ -4519,5 +4519,7 @@
   "the frames, stickers and filters of the camera's photo editor": "kameran kuvaeditorin kehykset, tarrat ja suodattimet",
   "the icons of the avatar effects (effects window, effect furni)": "hahmon efektien kuvakkeet (efekti-ikkuna, efektifurnit)",
   "the pages of the Habbo Way": "Habbo Wayn sivut",
-  "the talent track: helper and citizenship levels and rewards": "lahjakkuuspolku: avustaja- ja kansalaisuustasot ja palkinnot"
+  "the talent track: helper and citizenship levels and rewards": "lahjakkuuspolku: avustaja- ja kansalaisuustasot ja palkinnot",
+  "Day and night hotel view": "Päivä- ja yöhotellinäkymä",
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "hotellinäkymä vuorokauden jokaiselle tunnille (hotelview.daynight.enabled; stretch, hours, common)"
 }

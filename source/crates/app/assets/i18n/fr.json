@@ -4519,5 +4519,7 @@
   "the frames, stickers and filters of the camera's photo editor": "les cadres, autocollants et filtres de l'éditeur photo de l'appareil",
   "the icons of the avatar effects (effects window, effect furni)": "les icônes des effets d'avatar (fenêtre des effets, furni à effet)",
   "the pages of the Habbo Way": "les pages de la Habbo Way",
-  "the talent track: helper and citizenship levels and rewards": "le parcours des talents : niveaux d'assistant et de citoyenneté et récompenses"
+  "the talent track: helper and citizenship levels and rewards": "le parcours des talents : niveaux d'assistant et de citoyenneté et récompenses",
+  "Day and night hotel view": "Vue de l'hôtel jour et nuit",
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "la vue de l'hôtel pour chaque heure de la journée (hotelview.daynight.enabled ; stretch, hours, common)"
 }

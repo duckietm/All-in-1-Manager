@@ -1327,7 +1327,8 @@ tools' `Assets_tools/Original_SWF_Files/<type>`, never into gamedata, so never t
 | Texts | `config/ExternalTexts.json` |
 | Variables | `downloads/ExternalVariables.json` (stays on this computer) |
 | Pets | `pets/*.hab` |
-| Effect icons | `c_images/fx_icons` |
+| Effect icons | `hotelview` (`stretch`, `hours`, `common`) | `hotelview` | Octane's day and night hotel view (`hotelview.daynight.assets.url`, default `${asset.url}/hotelview`), once `hotelview.daynight.enabled` is on |
+| `c_images/fx_icons` |
 
 **Reception images** are every hotel view and promo image Habbo's external_variables names below `c_images`: written as
 `${image.library.url}reception/...`, and also as a full address (`https://images.habbo.com/c_images/...` or

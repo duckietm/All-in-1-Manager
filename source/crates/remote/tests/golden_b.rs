@@ -101,7 +101,7 @@ const ASSETS: &str = "== S0\nloading_icon.png\nwallet/coins.png\n.git/x\n== T0\n
 async fn emulator_assets_scripts() {
     check("emulator_assets_inspect", by_kind(ASSETS, "", "", 0), |s| async move {
         let states = emulator_assets::inspect(&*s).await?;
-        assert_eq!(states.len(), 3);
+        assert_eq!(states.len(), 4);
         assert_eq!(states[0].from_server, vec!["loading_icon.png"]);
         assert_eq!(states[0].total, 2);
         assert_eq!(states[1].missing(), 0);

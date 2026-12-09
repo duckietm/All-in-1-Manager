@@ -572,13 +572,15 @@ async fn local_assets() -> anyhow::Result<PathBuf> {
 
 // The names and purposes of the fixed folders in aio_remote::emulator_assets (shown through t() in the rows), copied
 // here so source/tools/i18n_keys.py collects them. Keep in step with emulator_assets::fixed and folders_in.
-const _: [&str; 18] = [
+const _: [&str; 20] = [
     n("Client images"),
     n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras"),
     n("Hotel view"),
     n("the hotel view's background, sun, drape and sides (ui-config's c_images/reception)"),
     n("Group badge parts"),
     n("the parts of group badges, for Octane and the emulator's badge imager"),
+    n("Day and night hotel view"),
+    n("the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)"),
     n("Effect icons"),
     n("the icons of the avatar effects (effects window, effect furni)"),
     n("Habbo Stories"),
@@ -856,8 +858,8 @@ mod tests {
         assert!(into.join("images").join("loading_icon.png").is_file());
         assert!(into.join("extra").join("mine.png").is_file());
         let folders = emulator_assets::folders_in(&into);
-        assert_eq!(folders.len(), 4);
-        assert_eq!(folders[3].source, "extra");
+        assert_eq!(folders.len(), 5);
+        assert_eq!(folders[4].source, "extra");
         assert!(into.join(&folders[0].source).join("loading_icon.png").is_file());
     }
 

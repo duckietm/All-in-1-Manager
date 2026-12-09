@@ -91,6 +91,14 @@ fn fixed() -> Vec<EmulatorAssetFolder> {
             false,
             "the parts of group badges, for Octane and the emulator's badge imager",
         ),
+        folder(
+            "Day and night hotel view",
+            "hotelview",
+            "hotelview",
+            "*",
+            true,
+            "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)",
+        ),
     ]
 }
 
@@ -415,27 +423,28 @@ mod tests {
         std::fs::create_dir_all(assets.join(".git")).unwrap();
         let folders = folders_in(assets);
         let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["Client images", "Hotel view", "Group badge parts", "Effect icons", "c_images/b", "Other game images (c_images)", "extra"]);
-        assert_eq!((folders[3].source.as_str(), folders[3].target.as_str()), ("c_images/fx_icons", "c_images/fx_icons"));
-        assert_eq!(folders[4].purpose, "Assets/c_images/b → gamedata/c_images/b");
-        assert_eq!(folders[5].skip, ["fx_icons", "b"]);
-        assert_eq!(folders[6].purpose, "Assets/extra → gamedata/extra");
+        assert_eq!(names, ["Client images", "Hotel view", "Group badge parts", "Day and night hotel view", "Effect icons", "c_images/b", "Other game images (c_images)", "extra"]);
+        assert_eq!((folders[4].source.as_str(), folders[4].target.as_str()), ("c_images/fx_icons", "c_images/fx_icons"));
+        assert_eq!(folders[5].purpose, "Assets/c_images/b → gamedata/c_images/b");
+        assert_eq!(folders[6].skip, ["fx_icons", "b"]);
+        assert_eq!(folders[7].purpose, "Assets/extra → gamedata/extra");
         assert_eq!(local_files(assets, &folders[0]), vec!["sub/a.png".to_string()]);
         assert_eq!(local_files(assets, &folders[2]), vec!["badgepart_1.png".to_string()]);
-        assert_eq!(local_files(assets, &folders[3]), vec!["fx_icon_1.png".to_string()]);
-        assert_eq!(local_files(assets, &folders[4]), vec!["c.gif".to_string()]);
+        assert_eq!(local_files(assets, &folders[4]), vec!["fx_icon_1.png".to_string()]);
+        assert_eq!(local_files(assets, &folders[5]), vec!["c.gif".to_string()]);
         // The rest of c_images: its own files, not the subfolders that have a row.
-        assert_eq!(local_files(assets, &folders[5]), vec!["loose.png".to_string()]);
-        assert_eq!(find("/a", &folders[5], false), "[ -d '/a' ] && (cd '/a' && find . \\( -path './fx_icons' -o -path './b' \\) -prune -o -type f -printf '%P\\n')");
+        assert_eq!(local_files(assets, &folders[6]), vec!["loose.png".to_string()]);
+        assert_eq!(find("/a", &folders[6], false), "[ -d '/a' ] && (cd '/a' && find . \\( -path './fx_icons' -o -path './b' \\) -prune -o -type f -printf '%P\\n')");
     }
 
     #[test]
     fn the_shipped_images_have_a_row_each() {
         let folders = folders_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Assets"));
         let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
-        for name in ["Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
+        for name in ["Day and night hotel view", "Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
             assert!(names.contains(&name), "{name} in {names:?}");
         }
+        assert!(!names.iter().any(|n| n.starts_with("hotelview")), "{names:?}");
     }
 
     #[test]

@@ -158,6 +158,10 @@ env_set() {
 {{sets}}
 rcon=$(grep -sE '^rcon.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
 env_set RCON_PORT "${rcon:-3001}"
+# The emulator's port is MariaDB's: not always 3306.
+port=$(grep -sE '^db.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
+case "$port" in ''|*[!0-9]*) port=3306 ;; esac
+env_set DB_PORT "$port"
 grep -qE '^DB_PASSWORD=.+' .env && ! grep -qE '^DB_USERNAME=atomcms$' .env ||
   fail "The database login for AtomCMS is unknown: the MariaDB passwords of this server are not saved on this computer (configuration/database/<server>/mariadb.txt). Run the MariaDB step from this computer first."
 chmod 640 .env
@@ -182,7 +186,6 @@ pub async fn configure_env(
         ("LOG_LEVEL", "warning".into()),
         ("DB_CONNECTION", "mariadb".into()),
         ("DB_HOST", "127.0.0.1".into()),
-        ("DB_PORT", "3306".into()),
         ("FORCE_HTTPS", secure.into()),
         ("SESSION_SECURE_COOKIE", secure.into()),
         ("SANCTUM_STATEFUL_DOMAINS", if site.is_ip_address() { site.address.clone() } else { format!("{host},www.{host}") }),

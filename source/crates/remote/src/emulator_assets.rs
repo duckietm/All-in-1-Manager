@@ -93,8 +93,8 @@ fn fixed() -> Vec<EmulatorAssetFolder> {
         ),
         folder(
             "Day and night hotel view",
-            "hotelview-daynight",
-            "hotelview-daynight",
+            "hotelview",
+            "hotelview",
             "*",
             true,
             "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)",
@@ -444,7 +444,7 @@ mod tests {
         for name in ["Day and night hotel view", "Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
             assert!(names.contains(&name), "{name} in {names:?}");
         }
-        assert!(!names.iter().any(|n| n.starts_with("hotelview-daynight")), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("hotelview")), "{names:?}");
     }
 
     #[test]

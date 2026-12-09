@@ -655,7 +655,10 @@ octanecms 0.9.1\n";
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
     }
 
+    /// Runs the blocks with bash, as the Linux server does. Windows' `bash` is the WSL launcher, which without a
+    /// distribution only prints an error, so it is not run there.
     #[test]
+    #[cfg_attr(windows, ignore = "the blocks run on the Linux server; Windows' bash is the WSL launcher")]
     fn blocks_run_at_once_and_report_in_order() {
         let blocks: Vec<String> = [("0.6", "a"), ("0.1", "b"), ("0.3", "c")]
             .iter()

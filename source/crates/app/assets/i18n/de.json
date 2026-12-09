@@ -4507,5 +4507,17 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} sellable Sets werden von keinem Kleidungs-Furni gegeben: siehe die Liste unten.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: Jedes Kleidungs-Furni gibt die Sets, die FurnitureData.json nennt.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} Kleidungs-Furni, {rows} Zeilen in catalog_clothing, {sets} Sets in FigureData.json ({sellable} sellable): {inserts} Zeilen hinzugefügt, {updates} korrigiert, {deletes} zusätzliche Zeilen entfernt.",
-  "{setid} is longer than the column (75): left out": "{setid} ist länger als die Spalte (75): weggelassen"
+  "{setid} is longer than the column (75): left out": "{setid} ist länger als die Spalte (75): weggelassen",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Weitere Spielbilder (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Talentpfad",
+  "c_images files the rows above do not have": "c_images-Dateien, die die Zeilen oben nicht haben",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane lädt sie vorab), Geldbörse, Navigator, Regeln, Raumzusätze, Events und Katalog-Extras",
+  "the SnowStorm game: arenas, props and its windows": "das SnowStorm-Spiel: Arenen, Requisiten und seine Fenster",
+  "the frames, stickers and filters of the camera's photo editor": "die Rahmen, Sticker und Filter des Fotoeditors der Kamera",
+  "the icons of the avatar effects (effects window, effect furni)": "die Symbole der Avatar-Effekte (Effektfenster, Effekt-Furni)",
+  "the pages of the Habbo Way": "die Seiten des Habbo Way",
+  "the talent track: helper and citizenship levels and rewards": "der Talentpfad: Helfer- und Bürgerschaftsstufen und Belohnungen"
 }

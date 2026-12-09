@@ -1445,11 +1445,17 @@ executable (from `source/Assets/` in this repository; put extra images of your o
 
 | `Assets/...` | Server (`/var/www/gamedata/...`) | Used by |
 |---|---|---|
-| `images` | `images` | Octane: the preload images `loading_icon.png`, `clear_icon.png`, `big_arrow.png`, the wallet icons, navigator and catalogue extras |
+| `images` | `images` | Octane: the preload images `loading_icon.png`, `clear_icon.png`, `big_arrow.png`, the wallet icons, navigator room models, the rules (Habbo Way) pages, room additions (idle and pet bubbles), events and catalogue extras (love locks) |
 | `images/reception/*.png` | `c_images/reception` | Octane's hotel view (`stretch_blue`, `sun`, `drape`, `ts`, `US_right`, `US_top_right` in ui-config) |
 | `badgeparts/badgepart_*.png` | `c_images/groupbadge/badgeparts` | group badges: Octane (`badge.asset.grouparts.url`) and the emulator's badge imager (`imager.location.badgeparts`) |
-| `c_images/...` (talent, habboway, snowstorm_client) | `c_images/...` | Octane's image library (`image.library.url`): talent track, Habbo Way, SnowStorm |
+| `c_images/fx_icons` | `c_images/fx_icons` | Octane's image library (`image.library.url`): the avatar effect icons |
+| `c_images/Habbo-Stories` | `c_images/Habbo-Stories` | the frames, stickers and filters of the camera's photo editor |
+| `c_images/habboway`, `c_images/snowstorm_client`, `c_images/talent` | the same | Habbo Way, SnowStorm, talent track |
 | any other folder `X` in the installer's `Assets/` | `X` | added to the installer's `Assets/` = uploaded to the same path, no code change needed |
+
+Each subfolder of `c_images` (and of any other folder you add) is a row of its own in the step, with how many of its
+files the server misses; files beside those subfolders, and subfolders only the emulator's clone has, are counted in
+**Other game images**, which shows only when there is something in it.
 
 Files the Polaris clone has are copied on the server itself; the rest is uploaded from the installer. Only missing files
 are added, so images you changed stay. Without the preload images Octane does not start: it drops the SSO ticket it got

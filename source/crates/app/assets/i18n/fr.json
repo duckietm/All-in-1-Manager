@@ -4507,5 +4507,17 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} sets vendables ne sont donnés par aucun furni vêtement : voir la liste ci-dessous.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database} : chaque furni vêtement donne les sets que nomme FurnitureData.json.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} furni vêtements, {rows} lignes dans catalog_clothing, {sets} sets dans FigureData.json ({sellable} vendables) : {inserts} lignes ajoutées, {updates} corrigées, {deletes} lignes en trop supprimées.",
-  "{setid} is longer than the column (75): left out": "{setid} est plus long que la colonne (75) : laissé de côté"
+  "{setid} is longer than the column (75): left out": "{setid} est plus long que la colonne (75) : laissé de côté",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Autres images du jeu (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Parcours des talents",
+  "c_images files the rows above do not have": "les fichiers de c_images que les lignes ci-dessus n'ont pas",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane les précharge), portefeuille, navigateur, règles, ajouts de salle, événements et extras du catalogue",
+  "the SnowStorm game: arenas, props and its windows": "le jeu SnowStorm : arènes, accessoires et ses fenêtres",
+  "the frames, stickers and filters of the camera's photo editor": "les cadres, autocollants et filtres de l'éditeur photo de l'appareil",
+  "the icons of the avatar effects (effects window, effect furni)": "les icônes des effets d'avatar (fenêtre des effets, furni à effet)",
+  "the pages of the Habbo Way": "les pages de la Habbo Way",
+  "the talent track: helper and citizenship levels and rewards": "le parcours des talents : niveaux d'assistant et de citoyenneté et récompenses"
 }

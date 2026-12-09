@@ -4507,5 +4507,17 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} satılabilir seti hiçbir kıyafet furnisi vermiyor: aşağıdaki listeye bak.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: her kıyafet furnisi FurnitureData.json'un belirttiği setleri veriyor.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} kıyafet furnisi, catalog_clothing'de {rows} satır, FigureData.json'da {sets} set ({sellable} satılabilir): {inserts} satır eklendi, {updates} düzeltildi, {deletes} fazla satır kaldırıldı.",
-  "{setid} is longer than the column (75): left out": "{setid} sütundan (75) uzun: dışarıda bırakıldı"
+  "{setid} is longer than the column (75): left out": "{setid} sütundan (75) uzun: dışarıda bırakıldı",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Diğer oyun görselleri (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Yetenek yolu",
+  "c_images files the rows above do not have": "yukarıdaki satırlarda olmayan c_images dosyaları",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane bunları önceden yükler), cüzdan, gezgin, kurallar, oda eklemeleri, etkinlikler ve katalog ekstraları",
+  "the SnowStorm game: arenas, props and its windows": "SnowStorm oyunu: arenalar, dekorlar ve pencereleri",
+  "the frames, stickers and filters of the camera's photo editor": "kameranın fotoğraf düzenleyicisinin çerçeveleri, çıkartmaları ve filtreleri",
+  "the icons of the avatar effects (effects window, effect furni)": "avatar efektlerinin simgeleri (efekt penceresi, efekt furnileri)",
+  "the pages of the Habbo Way": "Habbo Way sayfaları",
+  "the talent track: helper and citizenship levels and rewards": "yetenek yolu: yardımcı ve vatandaşlık seviyeleri ve ödüller"
 }

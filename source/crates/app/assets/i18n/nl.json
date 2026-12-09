@@ -4507,5 +4507,17 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} sellable sets worden door geen enkele kledingfurni gegeven: zie de lijst hieronder.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: elke kledingfurni geeft de sets die FurnitureData.json noemt.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} kledingfurni, {rows} rijen in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rijen toegevoegd, {updates} gecorrigeerd, {deletes} extra rijen verwijderd.",
-  "{setid} is longer than the column (75): left out": "{setid} is langer dan de kolom (75): weggelaten"
+  "{setid} is longer than the column (75): left out": "{setid} is langer dan de kolom (75): weggelaten",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Overige spelafbeeldingen (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Talentenpad",
+  "c_images files the rows above do not have": "c_images-bestanden die de rijen hierboven niet hebben",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane laadt ze vooraf), portemonnee, navigator, regels, kamertoevoegingen, events en catalogusextra's",
+  "the SnowStorm game: arenas, props and its windows": "het SnowStorm-spel: arena's, rekwisieten en de vensters",
+  "the frames, stickers and filters of the camera's photo editor": "de lijsten, stickers en filters van de foto-editor van de camera",
+  "the icons of the avatar effects (effects window, effect furni)": "de iconen van de avatar-effecten (effectenvenster, effectfurni)",
+  "the pages of the Habbo Way": "de pagina's van de Habbo Way",
+  "the talent track: helper and citizenship levels and rewards": "het talentenpad: helper- en burgerschapsniveaus en beloningen"
 }

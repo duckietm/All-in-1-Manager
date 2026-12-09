@@ -572,14 +572,25 @@ async fn local_assets() -> anyhow::Result<PathBuf> {
 
 // The names and purposes of the fixed folders in aio_remote::emulator_assets (shown through t() in the rows), copied
 // here so source/tools/i18n_keys.py collects them. Keep in step with emulator_assets::fixed and folders_in.
-const _: [&str; 7] = [
+const _: [&str; 18] = [
     n("Client images"),
-    n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator and catalogue extras"),
+    n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras"),
     n("Hotel view"),
     n("the hotel view's background, sun, drape and sides (ui-config's c_images/reception)"),
     n("Group badge parts"),
     n("the parts of group badges, for Octane and the emulator's badge imager"),
-    n("Game images (c_images)"),
+    n("Effect icons"),
+    n("the icons of the avatar effects (effects window, effect furni)"),
+    n("Habbo Stories"),
+    n("the frames, stickers and filters of the camera's photo editor"),
+    n("Habbo Way"),
+    n("the pages of the Habbo Way"),
+    n("SnowStorm"),
+    n("the SnowStorm game: arenas, props and its windows"),
+    n("Talent track"),
+    n("the talent track: helper and citizenship levels and rewards"),
+    n("Other game images (c_images)"),
+    n("c_images files the rows above do not have"),
 ];
 
 #[derive(Clone)]

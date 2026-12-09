@@ -4507,5 +4507,17 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} set vendibili non sono dati da nessun furni abbigliamento: vedi l'elenco sotto.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: ogni furni abbigliamento dà i set indicati da FurnitureData.json.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} furni abbigliamento, {rows} righe in catalog_clothing, {sets} set in FigureData.json ({sellable} vendibili): {inserts} righe aggiunte, {updates} corrette, {deletes} righe in più rimosse.",
-  "{setid} is longer than the column (75): left out": "{setid} è più lungo della colonna (75): escluso"
+  "{setid} is longer than the column (75): left out": "{setid} è più lungo della colonna (75): escluso",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Altre immagini di gioco (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Percorso talenti",
+  "c_images files the rows above do not have": "i file di c_images che le righe sopra non hanno",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane li precarica), portafoglio, navigatore, regole, aggiunte della stanza, eventi ed extra del catalogo",
+  "the SnowStorm game: arenas, props and its windows": "il gioco SnowStorm: arene, oggetti di scena e le sue finestre",
+  "the frames, stickers and filters of the camera's photo editor": "le cornici, gli adesivi e i filtri dell'editor foto della fotocamera",
+  "the icons of the avatar effects (effects window, effect furni)": "le icone degli effetti avatar (finestra effetti, furni effetto)",
+  "the pages of the Habbo Way": "le pagine della Habbo Way",
+  "the talent track: helper and citizenship levels and rewards": "il percorso talenti: livelli di aiutante e cittadinanza e premi"
 }

@@ -145,10 +145,7 @@ if [ -n "$secret" ]; then env_set RCON_SECRET "$(q "$secret")"; else echo "  RCO
 # The database login: over TCP to 127.0.0.1, as Octane CMS connects.
 db=$(grep -sE '^db.database=' "$ini" | cut -d= -f2 | tr -d '[:space:]')
 [ -n "$db" ] || fail "No db.database in $ini: run the Emulator step first."
-# The emulator's port is MariaDB's: not always 3306.
-port=$(grep -sE '^db.port=' "$ini" | cut -d= -f2 | tr -d '[:space:]')
-case "$port" in ''|*[!0-9]*) port=3306 ;; esac
-db_ok() { [ -n "$1" ] && [ -n "$2" ] && MYSQL_PWD="$2" mariadb --protocol=tcp -h 127.0.0.1 -P "$port" -u "$1" -N -e 'SELECT 1 FROM users LIMIT 1' "$db" >/dev/null 2>&1; }
+db_ok() { [ -n "$1" ] && [ -n "$2" ] && MYSQL_PWD="$2" mariadb --protocol=tcp -h 127.0.0.1 -P 3306 -u "$1" -N -e 'SELECT 1 FROM users LIMIT 1' "$db" >/dev/null 2>&1; }
 dbuser= dbpass= from=
 try_login() { if [ -z "$from" ] && db_ok "$1" "$2"; then dbuser=$1 dbpass=$2 from=$3; fi; }
 try_login {{CmsUser}} {{CmsPassword}} "the cms login saved on this computer"
@@ -168,11 +165,11 @@ GRANT {{CmsPrivileges}} ON \`$db\`.* TO 'octanecms'@'localhost', 'octanecms'@'12
 FLUSH PRIVILEGES;
 SQL
   try_login octanecms "$pw" "a new MariaDB account octanecms (only on $db)"
-  [ -n "$from" ] || fail "The new MariaDB account octanecms cannot log in on 127.0.0.1:$port."
+  [ -n "$from" ] || fail "The new MariaDB account octanecms cannot log in on 127.0.0.1:3306."
 fi
 echo "  Database login: $from"
 env_set DB_HOST 127.0.0.1
-env_set DB_PORT "$port"
+env_set DB_PORT 3306
 env_set DB_DATABASE "$db"
 env_set DB_USERNAME "$(q "$dbuser")"
 env_set DB_PASSWORD "$(q "$dbpass")"

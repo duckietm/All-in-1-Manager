@@ -22,6 +22,8 @@ pub struct EmulatorAssetFolder {
     pub pattern: String,
     pub recursive: bool,
     pub purpose: String,
+    /// Subfolders of `source` left out because a row of their own has them (only for "the rest of" a folder).
+    pub skip: Vec<String>,
 }
 
 /// Files one folder misses, split into those the server's Polaris clone has and those only the installer has.
@@ -47,7 +49,20 @@ fn folder(name: &str, source: &str, target: &str, pattern: &str, recursive: bool
         pattern: pattern.into(),
         recursive,
         purpose: purpose.into(),
+        skip: Vec::new(),
     }
+}
+
+/// The name and purpose of the image groups the installer ships, shown per row.
+fn known(path: &str) -> Option<(&'static str, &'static str)> {
+    Some(match path {
+        "c_images/fx_icons" => ("Effect icons", "the icons of the avatar effects (effects window, effect furni)"),
+        "c_images/Habbo-Stories" => ("Habbo Stories", "the frames, stickers and filters of the camera's photo editor"),
+        "c_images/habboway" => ("Habbo Way", "the pages of the Habbo Way"),
+        "c_images/snowstorm_client" => ("SnowStorm", "the SnowStorm game: arenas, props and its windows"),
+        "c_images/talent" => ("Talent track", "the talent track: helper and citizenship levels and rewards"),
+        _ => return None,
+    })
 }
 
 fn fixed() -> Vec<EmulatorAssetFolder> {
@@ -58,7 +73,7 @@ fn fixed() -> Vec<EmulatorAssetFolder> {
             "images",
             "*",
             true,
-            "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator and catalogue extras",
+            "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras",
         ),
         folder(
             "Hotel view",
@@ -76,6 +91,14 @@ fn fixed() -> Vec<EmulatorAssetFolder> {
             false,
             "the parts of group badges, for Octane and the emulator's badge imager",
         ),
+        folder(
+            "Day and night hotel view",
+            "hotelview",
+            "hotelview",
+            "*",
+            true,
+            "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)",
+        ),
     ]
 }
 
@@ -90,7 +113,8 @@ fn sorted_subdirectories(directory: &Path) -> Vec<String> {
 }
 
 /// The fixed folders, then every other top-level folder in the installer's Assets/, mapped to the same path in
-/// gamedata. Adding a folder there is enough to have it uploaded.
+/// gamedata. A folder with subfolders gets a row per subfolder and one for the rest (files beside them, and folders
+/// only the server's clone has; shown only when it has files). Adding a folder there is enough to have it uploaded.
 pub fn folders() -> Vec<EmulatorAssetFolder> {
     folders_in(&local_assets())
 }
@@ -106,10 +130,34 @@ pub fn folders_in(local: &Path) -> Vec<EmulatorAssetFolder> {
         if taken.contains(&name) || name.starts_with('.') {
             continue;
         }
-        let parts = sorted_subdirectories(&local.join(&name));
-        let purpose = if parts.is_empty() { format!("Assets/{name} → gamedata/{name}") } else { parts.join(", ") };
-        let title = if name == "c_images" { "Game images (c_images)".to_string() } else { name.clone() };
-        folders.push(folder(&title, &name, &name, "*", true, &purpose));
+        let parts: Vec<String> = sorted_subdirectories(&local.join(&name)).into_iter().filter(|p| !p.starts_with('.')).collect();
+        if parts.is_empty() {
+            folders.push(folder(&name, &name, &name, "*", true, &format!("Assets/{name} → gamedata/{name}")));
+            continue;
+        }
+        // Known groups first (in the order of known()), then the others by name.
+        let mut parts: Vec<(String, String, String)> = parts
+            .into_iter()
+            .map(|part| {
+                let path = format!("{name}/{part}");
+                match known(&path) {
+                    Some((title, purpose)) => (title.to_string(), purpose.to_string(), part),
+                    None => (path.clone(), format!("Assets/{path} → gamedata/{path}"), part),
+                }
+            })
+            .collect();
+        parts.sort_by_key(|(title, _, part)| (known(&format!("{name}/{part}")).is_none(), title.to_lowercase()));
+        for (title, purpose, part) in &parts {
+            let path = format!("{name}/{part}");
+            folders.push(folder(title, &path, &path, "*", true, purpose));
+        }
+        let mut rest = if name == "c_images" {
+            folder("Other game images (c_images)", &name, &name, "*", true, "c_images files the rows above do not have")
+        } else {
+            folder(&format!("{name} (other)"), &name, &name, "*", true, &format!("Assets/{name} → gamedata/{name}"))
+        };
+        rest.skip = parts.into_iter().map(|(_, _, part)| part).collect();
+        folders.push(rest);
     }
     folders
 }
@@ -143,8 +191,14 @@ fn local_source(local: &Path, f: &EmulatorAssetFolder) -> PathBuf {
 
 fn find(directory: &str, f: &EmulatorAssetFolder, source_filter: bool) -> String {
     let q = shell_quote(directory);
+    let prune = if f.skip.is_empty() {
+        String::new()
+    } else {
+        let paths: Vec<String> = f.skip.iter().map(|p| format!("-path {}", shell_quote(&format!("./{p}")))).collect();
+        format!("\\( {} \\) -prune -o ", paths.join(" -o "))
+    };
     format!(
-        "[ -d {q} ] && (cd {q} && find . {}-type f {}-printf '%P\\n')",
+        "[ -d {q} ] && (cd {q} && find . {}{prune}-type f {}-printf '%P\\n')",
         if f.recursive { "" } else { "-maxdepth 1 " },
         if source_filter { format!("-name {} ! -iname 'README*' ", shell_quote(&f.pattern)) } else { String::new() }
     )
@@ -163,7 +217,8 @@ fn local_files(local: &Path, f: &EmulatorAssetFolder) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                if f.recursive {
+                let skipped = directory == root && f.skip.iter().any(|s| *s == entry.file_name().to_string_lossy());
+                if f.recursive && !skipped {
                     pending.push_back(path);
                 }
                 continue;
@@ -206,6 +261,9 @@ pub async fn inspect_in(server: &dyn Server, local: &Path) -> Result<Vec<Emulato
         let target_files = lists.get(&format!("T{i}")).unwrap_or(&empty);
         let local_set: HashSet<String> = local_files(local, &f).into_iter().collect();
         let total = server_files.union(&local_set).count();
+        if total == 0 && !f.skip.is_empty() {
+            continue;
+        }
         let from_server: BTreeSet<&String> = server_files.iter().filter(|n| !target_files.contains(*n)).collect();
         let from_installer: BTreeSet<&String> =
             local_set.iter().filter(|n| !server_files.contains(*n) && !target_files.contains(*n)).collect();
@@ -347,7 +405,17 @@ mod tests {
     fn local_folders_and_files() {
         let dir = tempfile::tempdir().unwrap();
         let assets = dir.path();
-        for path in ["images/sub/a.png", "images/README.md", "images/.hidden/x.png", "badgeparts/badgepart_1.png", "badgeparts/other.png", "c_images/b/c.gif", "extra/d.txt"] {
+        for path in [
+            "images/sub/a.png",
+            "images/README.md",
+            "images/.hidden/x.png",
+            "badgeparts/badgepart_1.png",
+            "badgeparts/other.png",
+            "c_images/b/c.gif",
+            "c_images/fx_icons/fx_icon_1.png",
+            "c_images/loose.png",
+            "extra/d.txt",
+        ] {
             let full = assets.join(path);
             std::fs::create_dir_all(full.parent().unwrap()).unwrap();
             std::fs::write(full, "x").unwrap();
@@ -355,12 +423,28 @@ mod tests {
         std::fs::create_dir_all(assets.join(".git")).unwrap();
         let folders = folders_in(assets);
         let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["Client images", "Hotel view", "Group badge parts", "Game images (c_images)", "extra"]);
-        assert_eq!(folders[3].purpose, "b");
-        assert_eq!(folders[4].purpose, "Assets/extra → gamedata/extra");
+        assert_eq!(names, ["Client images", "Hotel view", "Group badge parts", "Day and night hotel view", "Effect icons", "c_images/b", "Other game images (c_images)", "extra"]);
+        assert_eq!((folders[4].source.as_str(), folders[4].target.as_str()), ("c_images/fx_icons", "c_images/fx_icons"));
+        assert_eq!(folders[5].purpose, "Assets/c_images/b → gamedata/c_images/b");
+        assert_eq!(folders[6].skip, ["fx_icons", "b"]);
+        assert_eq!(folders[7].purpose, "Assets/extra → gamedata/extra");
         assert_eq!(local_files(assets, &folders[0]), vec!["sub/a.png".to_string()]);
         assert_eq!(local_files(assets, &folders[2]), vec!["badgepart_1.png".to_string()]);
-        assert_eq!(local_files(assets, &folders[3]), vec!["b/c.gif".to_string()]);
+        assert_eq!(local_files(assets, &folders[4]), vec!["fx_icon_1.png".to_string()]);
+        assert_eq!(local_files(assets, &folders[5]), vec!["c.gif".to_string()]);
+        // The rest of c_images: its own files, not the subfolders that have a row.
+        assert_eq!(local_files(assets, &folders[6]), vec!["loose.png".to_string()]);
+        assert_eq!(find("/a", &folders[6], false), "[ -d '/a' ] && (cd '/a' && find . \\( -path './fx_icons' -o -path './b' \\) -prune -o -type f -printf '%P\\n')");
+    }
+
+    #[test]
+    fn the_shipped_images_have_a_row_each() {
+        let folders = folders_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Assets"));
+        let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
+        for name in ["Day and night hotel view", "Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
+            assert!(names.contains(&name), "{name} in {names:?}");
+        }
+        assert!(!names.iter().any(|n| n.starts_with("hotelview")), "{names:?}");
     }
 
     #[test]

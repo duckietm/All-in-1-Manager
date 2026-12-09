@@ -4507,5 +4507,19 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} sets vendibles no los da ningún furni de ropa: mira la lista de abajo.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: cada furni de ropa da los sets que indica FurnitureData.json.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} furnis de ropa, {rows} filas en catalog_clothing, {sets} sets en FigureData.json ({sellable} vendibles): {inserts} filas añadidas, {updates} corregidas, {deletes} filas sobrantes eliminadas.",
-  "{setid} is longer than the column (75): left out": "{setid} es más largo que la columna (75): omitido"
+  "{setid} is longer than the column (75): left out": "{setid} es más largo que la columna (75): omitido",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Otras imágenes del juego (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Camino de talentos",
+  "c_images files the rows above do not have": "los archivos de c_images que las filas de arriba no tienen",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane las precarga), monedero, navegador, normas, añadidos de sala, eventos y extras del catálogo",
+  "the SnowStorm game: arenas, props and its windows": "el juego SnowStorm: arenas, accesorios y sus ventanas",
+  "the frames, stickers and filters of the camera's photo editor": "los marcos, pegatinas y filtros del editor de fotos de la cámara",
+  "the icons of the avatar effects (effects window, effect furni)": "los iconos de los efectos de avatar (ventana de efectos, furnis de efecto)",
+  "the pages of the Habbo Way": "las páginas de la Habbo Way",
+  "the talent track: helper and citizenship levels and rewards": "el camino de talentos: niveles de ayudante y ciudadanía y recompensas",
+  "Day and night hotel view": "Vista del hotel de día y de noche",
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "la vista del hotel para cada hora del día (hotelview.daynight.enabled; stretch, hours, common)"
 }

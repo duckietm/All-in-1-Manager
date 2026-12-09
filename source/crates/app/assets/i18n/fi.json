@@ -4507,5 +4507,19 @@
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} myytävää settiä ei anna mikään vaatefurni: katso alla oleva luettelo.",
   "{database}: every clothing furni gives the sets FurnitureData.json names.": "{database}: jokainen vaatefurni antaa FurnitureData.jsonin nimeämät setit.",
   "{furni} clothing furni, {rows} rows in catalog_clothing, {sets} sets in FigureData.json ({sellable} sellable): {inserts} rows added, {updates} corrected, {deletes} extra rows removed.": "{furni} vaatefurnia, {rows} riviä catalog_clothingissa, {sets} settiä FigureData.jsonissa ({sellable} myytävää): {inserts} riviä lisätty, {updates} korjattu, {deletes} ylimääräistä riviä poistettu.",
-  "{setid} is longer than the column (75): left out": "{setid} on pidempi kuin sarake (75): jätetty pois"
+  "{setid} is longer than the column (75): left out": "{setid} on pidempi kuin sarake (75): jätetty pois",
+  "Habbo Stories": "Habbo Stories",
+  "Habbo Way": "Habbo Way",
+  "Other game images (c_images)": "Muut pelikuvat (c_images)",
+  "SnowStorm": "SnowStorm",
+  "Talent track": "Lahjakkuuspolku",
+  "c_images files the rows above do not have": "c_images-tiedostot, joita yllä olevilla riveillä ei ole",
+  "loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras": "loading_icon / clear_icon / big_arrow (Octane esilataa ne), lompakko, navigaattori, säännöt, huonelisäykset, tapahtumat ja luettelon lisät",
+  "the SnowStorm game: arenas, props and its windows": "SnowStorm-peli: areenat, rekvisiitat ja sen ikkunat",
+  "the frames, stickers and filters of the camera's photo editor": "kameran kuvaeditorin kehykset, tarrat ja suodattimet",
+  "the icons of the avatar effects (effects window, effect furni)": "hahmon efektien kuvakkeet (efekti-ikkuna, efektifurnit)",
+  "the pages of the Habbo Way": "Habbo Wayn sivut",
+  "the talent track: helper and citizenship levels and rewards": "lahjakkuuspolku: avustaja- ja kansalaisuustasot ja palkinnot",
+  "Day and night hotel view": "Päivä- ja yöhotellinäkymä",
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "hotellinäkymä vuorokauden jokaiselle tunnille (hotelview.daynight.enabled; stretch, hours, common)"
 }

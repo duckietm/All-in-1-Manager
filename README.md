@@ -1022,7 +1022,8 @@ It asks for:
 
 What it sets up:
 
-- **Docker** in `/opt/gitea` (`compose.yaml`, `.env`, `data/`), image `gitea/gitea:1`, with SQLite: no database to set up.
+- **Docker** in `/opt/gitea` (`compose.yaml`, `.env`, `data/`), image `gitea/gitea:latest`, with SQLite: no database to set up.
+  (Not `gitea/gitea:1`: after 1.27 Gitea numbers its releases 28.x, so that tag stopped at 1.27.3.)
   Gitea has a Docker network of its own (the image always starts an SSH server inside, which must not meet the
   server's SSH), and only its web port is published, on **127.0.0.1**, on the first free port from 85 to 95 (the
   same check as for a CMS, which also recognises Gitea's own port on a later run).
@@ -2318,7 +2319,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
-| **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:1`); the repositories and accounts stay |
+| **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:latest`); the repositories and accounts stay. A Gitea set up with `gitea/gitea:1` (stuck at 1.27) is moved to `latest`: `compose.yaml` is changed, a copy of the database is kept as `data/gitea/gitea.db.bak-1.x-<time>` (Gitea cannot go back after it starts on 28), and the old image is removed. A tag you set yourself in `compose.yaml` stays |
 | **Update CrowdSec** | the same for CrowdSec in `/opt/crowdsec` (`crowdsecurity/crowdsec:latest`), then the newest detection rules (`cscli hub update` and `upgrade`; CrowdSec restarts only when a rule changed). The bans, whitelist and enrollment stay, Traefik is not restarted and the hotel stays reachable. It also says when Traefik's CrowdSec plugin is older than the one this installer knows (run Addons → CrowdSec again to update it) |
 
 ### Import Plus database

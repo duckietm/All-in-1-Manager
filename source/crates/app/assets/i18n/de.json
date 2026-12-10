@@ -4521,5 +4521,6 @@
   "the pages of the Habbo Way": "die Seiten des Habbo Way",
   "the talent track: helper and citizenship levels and rewards": "der Talentpfad: Helfer- und Bürgerschaftsstufen und Belohnungen",
   "Day and night hotel view": "Tag- und Nacht-Hotelansicht",
-  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "die Hotelansicht für jede Stunde des Tages (hotelview.daynight.enabled; stretch, hours, common)"
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "die Hotelansicht für jede Stunde des Tages (hotelview.daynight.enabled; stretch, hours, common)",
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Das neueste Gitea (gitea/gitea:latest); die Repositories bleiben"
 }

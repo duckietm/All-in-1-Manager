@@ -4521,5 +4521,6 @@
   "the pages of the Habbo Way": "Habbo Way sayfaları",
   "the talent track: helper and citizenship levels and rewards": "yetenek yolu: yardımcı ve vatandaşlık seviyeleri ve ödüller",
   "Day and night hotel view": "Gece ve gündüz otel görünümü",
-  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "günün her saati için otel görünümü (hotelview.daynight.enabled; stretch, hours, common)"
+  "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "günün her saati için otel görünümü (hotelview.daynight.enabled; stretch, hours, common)",
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "En yeni Gitea (gitea/gitea:latest); depolar kalır"
 }

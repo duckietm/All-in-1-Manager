@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "el camino de talentos: niveles de ayudante y ciudadanía y recompensas",
   "Day and night hotel view": "Vista del hotel de día y de noche",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "la vista del hotel para cada hora del día (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "El Gitea más reciente (gitea/gitea:latest); los repositorios se mantienen"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "El Gitea más reciente (gitea/gitea:latest); los repositorios se mantienen",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", luego los ajustes nuevos de .env.example añadidos a .env y las rutas de este servidor rellenadas (tus propios valores se quedan) y comprobadas, luego npm install y la build, y se reinicia el servicio octane-cms: la web desaparece unos segundos. Octane y el emulador no cambian.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} o más reciente, luego npm install y npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane está en {client}. Ejecuta este paso de nuevo para actualizar Octane CMS (git pull, npm install y build).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Actualizar: el panel muestra los commits nuevos de la rama elegida (main o dev); Actualizar o Herramientas → Actualizar Octane CMS hace git pull, npm install, build y reinicio.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull en la rama elegida, npm install, build, reiniciar el servicio",
+  "npm install and build": "npm install y build"
 }

@@ -1310,12 +1310,12 @@ async fn update_octane_cms(job: &Job) -> Result<()> {
             .as_ref()
             .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
             .unwrap_or_default(),
-        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
     );
     if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
         return Ok(());
     }
-    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
+    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm install and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
     let log = run.logger();
     let commit = git_clone::update(server, directory, branch.as_deref(), &log).await?;
     run.done(&commit);

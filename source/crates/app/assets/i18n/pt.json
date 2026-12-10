@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "a trilha de talentos: níveis de ajudante e cidadania e recompensas",
   "Day and night hotel view": "Vista do hotel de dia e de noite",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "a vista do hotel para cada hora do dia (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "O Gitea mais recente (gitea/gitea:latest); os repositórios mantêm-se"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "O Gitea mais recente (gitea/gitea:latest); os repositórios mantêm-se",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", depois as definições novas de .env.example adicionadas ao .env e os caminhos deste servidor preenchidos (os teus próprios valores ficam) e verificados, depois npm install e a build, e o serviço octane-cms é reiniciado: o site fica fora alguns segundos. O Octane e o emulador não mudam.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} ou mais recente, depois npm install e npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "O Octane está em {client}. Corre este passo de novo para atualizar o Octane CMS (git pull, npm install e build).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Atualizar: o painel mostra os commits novos do branch escolhido (main ou dev); Atualizar ou Ferramentas → Atualizar o Octane CMS faz git pull, npm install, build e reinício.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull no branch escolhido, npm install, build, reiniciar o serviço",
+  "npm install and build": "npm install e build"
 }

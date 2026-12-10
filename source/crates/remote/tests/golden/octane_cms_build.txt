@@ -128,8 +128,11 @@ stamp="$tree $(sha256sum .env | cut -c1-16) $(node -v)"
 if [ -n "$tree" ] && [ -f build/index.js ] && [ "$(cat build/.all-in-1-build 2>/dev/null)" = "$stamp" ]; then
   echo "> npm run build skipped: code, .env and Node.js are unchanged since the last build"
 else
-  echo "> npm ci (the packages of package-lock.json)"
-  run npm ci --no-audit --no-fund || fail "npm ci stopped (see above)."
+  # npm install, not npm ci: npm ci needs a package-lock.json, and Octane CMS' branches do not always have one. It
+  # installs what package.json asks for (as package-lock.json pins it when there is one); the pull puts back a
+  # package-lock.json it changes.
+  echo "> npm install"
+  run npm install --no-audit --no-fund || fail "npm install stopped (see above)."
   echo "> npm run build"
   run npm run build || fail "npm run build stopped (see above). The site keeps running its last build."
   [ -f build/index.js ] || fail "npm run build did not make build/index.js."

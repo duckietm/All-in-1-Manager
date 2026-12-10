@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "il percorso talenti: livelli di aiutante e cittadinanza e premi",
   "Day and night hotel view": "Vista hotel giorno e notte",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "la vista dell'hotel per ogni ora del giorno (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Il Gitea più recente (gitea/gitea:latest); i repository restano"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Il Gitea più recente (gitea/gitea:latest); i repository restano",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", poi le nuove impostazioni di .env.example aggiunte a .env e i percorsi di questo server compilati (i tuoi valori restano) e controllati, poi npm install e la build, e il servizio octane-cms viene riavviato: il sito non è raggiungibile per qualche secondo. Octane e l'emulatore non cambiano.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} o più recente, poi npm install e npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane è su {client}. Esegui di nuovo questo passaggio per aggiornare Octane CMS (git pull, npm install e build).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Aggiornare: la dashboard mostra i nuovi commit del branch scelto (main o dev); Aggiorna o Strumenti → Aggiorna Octane CMS fa git pull, npm install, build e riavvio.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull sul branch scelto, npm install, build, riavvio del servizio",
+  "npm install and build": "npm install e build"
 }

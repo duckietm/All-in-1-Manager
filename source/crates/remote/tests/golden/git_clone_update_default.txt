@@ -119,12 +119,20 @@ if [ -f "$d/package.json" ] && grep -q -- '--base=' "$d/package.json" &&
   git -c safe.directory="$d" -C "$d" checkout -- package.json
   echo "  package.json: --base for /client/ undone for the pull (the Octane step sets it again)"
 fi
-# The Octane update tool writes a new yarn.lock, and the pull may bring its own.
-if git -c safe.directory="$d" -C "$d" ls-files --error-unmatch yarn.lock >/dev/null 2>&1 &&
-   [ -n "$(git -c safe.directory="$d" -C "$d" status --porcelain -- yarn.lock)" ]; then
-  git -c safe.directory="$d" -C "$d" checkout -- yarn.lock
-  echo "  yarn.lock: the locally generated one is replaced by the repository's for the pull"
-fi
+# yarn / npm install write their lock file (Octane's yarn.lock, Octane CMS' package-lock.json), and the pull may
+# bring its own: a changed one goes back to the repository's, one the repository does not have is deleted (a pull
+# that adds it would stop on it). The next install makes it again.
+for lock in yarn.lock package-lock.json; do
+  if git -c safe.directory="$d" -C "$d" ls-files --error-unmatch "$lock" >/dev/null 2>&1; then
+    if [ -n "$(git -c safe.directory="$d" -C "$d" status --porcelain -- "$lock")" ]; then
+      git -c safe.directory="$d" -C "$d" checkout -- "$lock"
+      echo "  $lock: the locally generated one is replaced by the repository's for the pull"
+    fi
+  elif [ -f "$d/$lock" ] && [ -f "$d/package.json" ]; then
+    rm -f "$d/$lock"
+    echo "  $lock: made by the last install, not in the repository: deleted for the pull"
+  fi
+done
 changed=$(git -c safe.directory="$d" -C "$d" status --porcelain --untracked-files=no)
 if [ -n "$changed" ]; then
   echo "$changed" | head -20

@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "lahjakkuuspolku: avustaja- ja kansalaisuustasot ja palkinnot",
   "Day and night hotel view": "Päivä- ja yöhotellinäkymä",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "hotellinäkymä vuorokauden jokaiselle tunnille (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Uusin Gitea (gitea/gitea:latest); repositoriot säilyvät"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Uusin Gitea (gitea/gitea:latest); repositoriot säilyvät",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", sitten .env.examplen uudet asetukset lisätään .env-tiedostoon ja tämän palvelimen polut täytetään (omat arvosi säilyvät) ja tarkistetaan, sitten npm install ja käännös, ja octane-cms-palvelu käynnistetään uudelleen: sivusto on poissa muutaman sekunnin. Octane ja emulaattori eivät muutu.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} tai uudempi, sitten npm install ja npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane on osoitteessa {client}. Aja tämä vaihe uudelleen päivittääksesi Octane CMS:n (git pull, npm install ja käännös).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Päivitys: kojelauta näyttää valitun haaran (main tai dev) uudet commitit; Päivitä tai Työkalut → Päivitä Octane CMS tekee git pullin, npm install:n, käännöksen ja uudelleenkäynnistyksen.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull valitussa haarassa, npm install, käännös, palvelun uudelleenkäynnistys",
+  "npm install and build": "npm install ja käännös"
 }

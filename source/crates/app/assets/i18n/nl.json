@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "het talentenpad: helper- en burgerschapsniveaus en beloningen",
   "Day and night hotel view": "Dag- en nacht-hotelview",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "de hotelview per uur van de dag (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "De nieuwste Gitea (gitea/gitea:latest); de repositories blijven"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "De nieuwste Gitea (gitea/gitea:latest); de repositories blijven",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", daarna nieuwe instellingen uit .env.example toegevoegd aan .env en de paden van deze server ingevuld (je eigen waarden blijven) en gecontroleerd, daarna npm install en de build, en de octane-cms-service wordt herstart: de website is een paar seconden weg. Octane en de emulator veranderen niet.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} of nieuwer, daarna npm install en npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane staat op {client}. Voer deze stap opnieuw uit om Octane CMS bij te werken (git pull, npm install en build).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Bijwerken: het dashboard toont nieuwe commits van de gekozen branch (main of dev); Bijwerken of Tools → Octane CMS bijwerken doet git pull, npm install, build en herstart.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull op de gekozen branch, npm install, build, de service herstarten",
+  "npm install and build": "npm install en build"
 }

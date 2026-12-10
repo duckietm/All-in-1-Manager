@@ -923,7 +923,9 @@ Octane CMS** follow it. Then:
    from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
    value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
    step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).
-5. **Build**: `npm ci` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+5. **Build**: `npm install` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+   `npm install`, not `npm ci`: a branch without `package-lock.json` builds too. The lock file it writes is put back
+   (or deleted when the repository has none) before the next `git pull`, so it never blocks an update.
 6. **Octane on /client**, as for AtomCMS.
 7. **Service, NGINX and Traefik**: the systemd service `octane-cms` runs `node --env-file=.env build` as `www-data`
    on `127.0.0.1:3003` and starts at boot. Like the emulator it never hangs a stop or shutdown: `KillMode=mixed`,
@@ -953,7 +955,7 @@ version, and **N NEW COMMITS** with an **Update** button when its branch has som
 CMS** does `git pull`, then brings `.env` in line with the new push: settings the new `.env.example` has and `.env`
 lacks are added, this server's settings (the paths above, `AVATAR_*` included) are filled in where they are empty
 (values you changed stay), and `.env` is checked as in step 4; a required setting that is empty stops the update
-before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm ci`, the
+before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm install`, the
 build and a restart (the website is away for a few seconds). Choosing another CMS
 later stops and disables `octane-cms`; its files stay.
 
@@ -1129,7 +1131,7 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
   database's `website_settings` get the dev name, gamedata and RCON port. The dev site then serves the CMS on `/` and
   Octane on `/client/` (built with `--base=/client/`, without its own login screen), and only Polaris' `/api` paths go
   to the dev emulator, as on the hotel. Untick it to go back to Octane on `/` (the service `octane-cms-dev` is removed,
-  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm ci && npm run build && systemctl restart octane-cms-dev`.
+  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm install && npm run build && systemctl restart octane-cms-dev`.
 
 ### Fail2Ban
 
@@ -2316,7 +2318,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
 | **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
-| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
+| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm install`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
 | **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:latest`); the repositories and accounts stay. A Gitea set up with `gitea/gitea:1` (stuck at 1.27) is moved to `latest`: `compose.yaml` is changed, a copy of the database is kept as `data/gitea/gitea.db.bak-1.x-<time>` (Gitea cannot go back after it starts on 28), and the old image is removed. A tag you set yourself in `compose.yaml` stays |

@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "yetenek yolu: yardımcı ve vatandaşlık seviyeleri ve ödüller",
   "Day and night hotel view": "Gece ve gündüz otel görünümü",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "günün her saati için otel görünümü (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "En yeni Gitea (gitea/gitea:latest); depolar kalır"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "En yeni Gitea (gitea/gitea:latest); depolar kalır",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", ardından .env.example'daki yeni ayarlar .env'e eklenir ve bu sunucunun yolları doldurulup (kendi değerlerin kalır) kontrol edilir, sonra npm install ve derleme yapılır ve octane-cms servisi yeniden başlatılır: web sitesi birkaç saniye kapalı olur. Octane ve emülatör değişmez.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} veya daha yenisi, ardından npm install ve npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane {client} adresinde. Octane CMS'i güncellemek için bu adımı yeniden çalıştır (git pull, npm install ve derleme).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Güncelleme: kontrol paneli seçilen dalın (main veya dev) yeni commit'lerini gösterir; Güncelle veya Araçlar → Octane CMS'i güncelle git pull, npm install, derleme ve yeniden başlatma yapar.",
+  "git pull on the chosen branch, npm install, build, restart the service": "seçilen dalda git pull, npm install, derleme, servisi yeniden başlatma",
+  "npm install and build": "npm install ve derleme"
 }

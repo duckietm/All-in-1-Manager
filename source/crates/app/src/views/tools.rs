@@ -108,7 +108,7 @@ impl Tool {
             Tool::RefreshClientCache => (n("Refresh client cache"), n("gamedata.version set to now: every client loads the gamedata again at its next start"), Icon::History),
             Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
             Tool::UpdateAtomCms => (n("Update AtomCMS"), n("git pull, composer install, migrations, theme build"), Icon::Puzzle),
-            Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm ci, build, restart the service"), Icon::Puzzle),
+            Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm install, build, restart the service"), Icon::Puzzle),
             Tool::UpdateTraefik => (n("Update Traefik"), n("The newest traefik:v3 image (Docker Hub)"), Icon::Swap),
             Tool::UpdateGitea => (n("Update Gitea"), n("The newest Gitea (gitea/gitea:latest); the repositories stay"), Icon::Git),
             Tool::UpdateCrowdSec => (n("Update CrowdSec"), n("The newest image and detection rules; bans and enrollment stay"), Icon::Shield),

@@ -4522,5 +4522,11 @@
   "the talent track: helper and citizenship levels and rewards": "der Talentpfad: Helfer- und Bürgerschaftsstufen und Belohnungen",
   "Day and night hotel view": "Tag- und Nacht-Hotelansicht",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "die Hotelansicht für jede Stunde des Tages (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Das neueste Gitea (gitea/gitea:latest); die Repositories bleiben"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Das neueste Gitea (gitea/gitea:latest); die Repositories bleiben",
+  ", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.": ", dann neue Einstellungen aus .env.example zu .env hinzugefügt und die Pfade dieses Servers eingetragen (deine eigenen Werte bleiben) und geprüft, dann npm install und der Build, und der Dienst octane-cms wird neu gestartet: die Website ist ein paar Sekunden weg. Octane und der Emulator ändern sich nicht.",
+  "Node.js {node} or newer, then npm install and npm run build.": "Node.js {node} oder neuer, dann npm install und npm run build.",
+  "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane ist auf {client}. Führe diesen Schritt erneut aus, um Octane CMS zu aktualisieren (git pull, npm install und Build).",
+  "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Aktualisieren: das Dashboard zeigt neue Commits des gewählten Branches (main oder dev); Aktualisieren oder Werkzeuge → Octane CMS aktualisieren macht git pull, npm install, Build und Neustart.",
+  "git pull on the chosen branch, npm install, build, restart the service": "git pull auf dem gewählten Branch, npm install, Build, Dienst neu starten",
+  "npm install and build": "npm install und Build"
 }

@@ -4540,5 +4540,13 @@
   "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Tällä palvelimella ei ole apt-getiä: asennusohjelma tuntee vain Debianin ja Ubuntun paketit.",
   "kernel {kernel}": "ydin {kernel}",
   "{count} UPDATES": "{count} PÄIVITYSTÄ",
-  "{count} UPDATES ({security} SECURITY)": "{count} PÄIVITYSTÄ ({security} TIETOTURVA)"
+  "{count} UPDATES ({security} SECURITY)": "{count} PÄIVITYSTÄ ({security} TIETOTURVA)",
+  "127.0.0.1:85/client/ answers HTTP {code} instead of 200.": "127.0.0.1:85/client/ vastaa HTTP {code} eikä 200.",
+  "Answers on 127.0.0.1:85 (HTTP {code}).": "Vastaa osoitteessa 127.0.0.1:85 (HTTP {code}).",
+  "Answers on 127.0.0.1:85/client/ (HTTP {code}).": "Vastaa osoitteessa 127.0.0.1:85/client/ (HTTP {code}).",
+  "Does not answer on 127.0.0.1:85/client/.": "Ei vastaa osoitteessa 127.0.0.1:85/client/.",
+  "Octane client": "Octane-asiakas",
+  "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms} vastaa osoitteessa 127.0.0.1:{port} (HTTP {code}), jonne Traefik ohjaa sivuston.",
+  "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms} ei vastaa osoitteessa 127.0.0.1:{port}, jonne Traefik ohjaa sivuston.",
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} osoitteessa 127.0.0.1:{port} vastaa HTTP {code} eikä 200."
 }

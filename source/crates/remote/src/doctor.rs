@@ -38,8 +38,15 @@ pub struct Facts {
     pub traefik_running: Option<bool>,
     pub fail2ban: Service,
     pub crowdsec_running: Option<bool>,
-    /// The HTTP status of the hotel site on 127.0.0.1:85; None without the hotel site.
+    /// The HTTP status of the site where Traefik sends `/`: the hotel site on 127.0.0.1:85, or the CMS' own port
+    /// ([`Facts::cms_port`]); None without the hotel site.
     pub hotel_status: Option<u16>,
+    /// The CMS' own NGINX port from Traefik's hotel.env (CMS_PORT), and its name; None when the hotel site on 85 is the
+    /// site (Octane alone, or a legacy AtomCMS).
+    pub cms_port: Option<u16>,
+    pub cms_name: Option<String>,
+    /// With a CMS on its own port: the HTTP status of Octane on 127.0.0.1:85/client/ (the site on 85 answers 404 on `/`).
+    pub client_status: Option<u16>,
     pub disk_used_percent: Option<u8>,
     pub disk_free_bytes: Option<u64>,
     pub memory_total_bytes: Option<u64>,
@@ -79,8 +86,19 @@ if command -v docker >/dev/null 2>&1; then
   echo "crowdsec=$(docker inspect -f '{{.State.Running}}' crowdsec 2>/dev/null)"
 fi
 echo "fail2ban=$(unit fail2ban)"
+status() { curl -s --noproxy '*' -o /dev/null -w '%{http_code}' --max-time 8 "$1" 2>/dev/null; }
 if [ -e {{HotelSiteFile}} ]; then
-  echo "hotel=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://127.0.0.1:{{HotelPort}}/ 2>/dev/null)"
+  # Traefik sends the site to the port in hotel.env when the CMS has its own NGINX site; 85 then only serves /client.
+  cms_port=$(sed -n 's/^CMS_PORT=//p' {{TraefikDirectory}}/hotel.env 2>/dev/null | head -1)
+  case "$cms_port" in ''|*[!0-9]*) cms_port= ;; esac
+  if [ -n "$cms_port" ]; then
+    echo "cms_port=$cms_port"
+    echo "cms_name=$(sed -n 's/^CMS_NAME=//p' {{TraefikDirectory}}/hotel.env 2>/dev/null | head -1)"
+    echo "hotel=$(status http://127.0.0.1:$cms_port/)"
+    echo "client=$(status http://127.0.0.1:{{HotelPort}}/client/)"
+  else
+    echo "hotel=$(status http://127.0.0.1:{{HotelPort}}/)"
+  fi
 fi
 df -P / 2>/dev/null | awk 'NR==2 {gsub("%", "", $5); print "disk_used=" $5; print "disk_free=" $4 * 1024}'
 awk '/^MemTotal:/ {print "mem_total=" $2 * 1024} /^MemAvailable:/ {print "mem_available=" $2 * 1024}
@@ -131,6 +149,9 @@ pub fn parse(output: &str) -> Facts {
         fail2ban: Service::parse(v.get("fail2ban")),
         crowdsec_running: flag("crowdsec"),
         hotel_status: v.get("hotel").and_then(|x| x.parse().ok()),
+        cms_port: v.get("cms_port").and_then(|x| x.parse().ok()),
+        cms_name: v.string("cms_name"),
+        client_status: v.get("client").and_then(|x| x.parse().ok()),
         disk_used_percent: v.get("disk_used").and_then(|x| x.parse().ok()),
         disk_free_bytes: number("disk_free"),
         memory_total_bytes: number("mem_total"),
@@ -201,6 +222,15 @@ mod tests {
         assert_eq!(facts.clock_synchronized, Some(false));
         assert_eq!(facts.backup_age_days, None);
         assert_eq!(facts.certificate_days, None);
+        assert_eq!((facts.cms_port, facts.client_status), (None, None));
+    }
+
+    #[test]
+    fn a_cms_on_its_own_port() {
+        let facts = parse("cms_port=88\ncms_name=Octane CMS\nhotel=200\nclient=404\n");
+        assert_eq!(facts.cms_port, Some(88));
+        assert_eq!(facts.cms_name.as_deref(), Some("Octane CMS"));
+        assert_eq!((facts.hotel_status, facts.client_status), (Some(200), Some(404)));
     }
 
     #[test]

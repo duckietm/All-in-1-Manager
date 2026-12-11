@@ -4540,5 +4540,13 @@
   "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Questo server non ha apt-get: l'installer conosce solo i pacchetti Debian e Ubuntu.",
   "kernel {kernel}": "kernel {kernel}",
   "{count} UPDATES": "{count} AGGIORNAMENTI",
-  "{count} UPDATES ({security} SECURITY)": "{count} AGGIORNAMENTI ({security} SICUREZZA)"
+  "{count} UPDATES ({security} SECURITY)": "{count} AGGIORNAMENTI ({security} SICUREZZA)",
+  "127.0.0.1:85/client/ answers HTTP {code} instead of 200.": "127.0.0.1:85/client/ risponde HTTP {code} invece di 200.",
+  "Answers on 127.0.0.1:85 (HTTP {code}).": "Risponde su 127.0.0.1:85 (HTTP {code}).",
+  "Answers on 127.0.0.1:85/client/ (HTTP {code}).": "Risponde su 127.0.0.1:85/client/ (HTTP {code}).",
+  "Does not answer on 127.0.0.1:85/client/.": "Non risponde su 127.0.0.1:85/client/.",
+  "Octane client": "Client Octane",
+  "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms} risponde su 127.0.0.1:{port} (HTTP {code}), dove Traefik invia il sito.",
+  "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms} non risponde su 127.0.0.1:{port}, dove Traefik invia il sito.",
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} su 127.0.0.1:{port} risponde HTTP {code} invece di 200."
 }

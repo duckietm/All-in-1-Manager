@@ -4540,5 +4540,13 @@
   "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Bu sunucuda apt-get yok: yükleyici yalnızca Debian ve Ubuntu paketlerini bilir.",
   "kernel {kernel}": "çekirdek {kernel}",
   "{count} UPDATES": "{count} GÜNCELLEME",
-  "{count} UPDATES ({security} SECURITY)": "{count} GÜNCELLEME ({security} GÜVENLİK)"
+  "{count} UPDATES ({security} SECURITY)": "{count} GÜNCELLEME ({security} GÜVENLİK)",
+  "127.0.0.1:85/client/ answers HTTP {code} instead of 200.": "127.0.0.1:85/client/ 200 yerine HTTP {code} yanıtı veriyor.",
+  "Answers on 127.0.0.1:85 (HTTP {code}).": "127.0.0.1:85 üzerinde yanıt veriyor (HTTP {code}).",
+  "Answers on 127.0.0.1:85/client/ (HTTP {code}).": "127.0.0.1:85/client/ üzerinde yanıt veriyor (HTTP {code}).",
+  "Does not answer on 127.0.0.1:85/client/.": "127.0.0.1:85/client/ üzerinde yanıt vermiyor.",
+  "Octane client": "Octane istemcisi",
+  "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms}, Traefik'in siteyi gönderdiği 127.0.0.1:{port} üzerinde yanıt veriyor (HTTP {code}).",
+  "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms}, Traefik'in siteyi gönderdiği 127.0.0.1:{port} üzerinde yanıt vermiyor.",
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "127.0.0.1:{port} üzerindeki {cms} 200 yerine HTTP {code} yanıtı veriyor."
 }

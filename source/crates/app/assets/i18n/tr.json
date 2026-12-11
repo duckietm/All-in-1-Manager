@@ -4588,5 +4588,10 @@
   "ufw is off: the rules take effect when Enable firewall switches it on.": "ufw kapalı: kurallar Güvenlik duvarını etkinleştir onu açınca geçerli olur.",
   "{added} added, {removed} removed": "{added} eklendi, {removed} kaldırıldı",
   "{port} (TCP and UDP)": "{port} (TCP ve UDP)",
-  "AppArmor blocks who, which fills the kernel log": "AppArmor who'yu engelliyor, bu da çekirdek günlüğünü dolduruyor"
+  "AppArmor blocks who, which fills the kernel log": "AppArmor who'yu engelliyor, bu da çekirdek günlüğünü dolduruyor",
+  "Cloudflare's current ranges": "Cloudflare'in güncel aralıkları",
+  "Cloudflare's ranges are synced": "Cloudflare'in aralıkları eşitlendi",
+  "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Cloudflare'in güncel IP aralıklarını indirir ve 80/443 için {count} Cloudflare kuralını bunlara eşitler: yeni aralıklar eklenir, Cloudflare'in artık kullanmadıkları kaldırılır. Burada işaretlenen veya eklenenler önce kaydedilir. Haftalık Cloudflare yenilemesi de aynısını yapar.",
+  "Sync Cloudflare IPs": "Cloudflare IP'lerini eşitle",
+  "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Güvenlik duvarında Cloudflare kuralı yok: herkes 80 ve 443'e ulaşabiliyor. Web erişimi → Cloudflare arkasında, Cloudflare kurallarını ayarlar."
 }

@@ -383,6 +383,25 @@ pub fn parse_state(output: &str) -> FirewallState {
     state
 }
 
+const SYNC_CLOUDFLARE: &str = r#"command -v ufw >/dev/null 2>&1 || fail "ufw is not installed."
+ufw show added | grep -q " port 80,443 proto tcp comment 'Cloudflare'$" || fail "The firewall has no Cloudflare rules: it does not let only Cloudflare reach 80 and 443 (Web access → behind Cloudflare sets that up)."
+load_cloudflare_ranges "the firewall was not changed"
+{{sync}}"#;
+
+/// Tools → Firewall rules → Sync Cloudflare IPs: the firewall's Cloudflare rules made equal to Cloudflare's published
+/// ranges, as the weekly refresh does. Fails when the firewall has no Cloudflare rules.
+pub async fn sync_cloudflare(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(SYNC_CLOUDFLARE, &[("sync", crate::web_access::UFW_CLOUDFLARE_SYNC)]);
+    script::run(server, &script::with_prelude(&body), log, "Syncing Cloudflare's ranges in the firewall failed", None).await
+}
+
+impl FirewallState {
+    /// The rules that let one of Cloudflare's ranges reach 80/443 (what Sync Cloudflare IPs keeps current).
+    pub fn cloudflare_rules(&self) -> usize {
+        self.rules.iter().filter(|r| r.owner() == Some(Owner::Cloudflare)).count()
+    }
+}
+
 const APPLY: &str = r#"command -v ufw >/dev/null 2>&1 || fail "ufw is not installed: the Harden step or Tools → Enable firewall sets it up."
 {{adds}}
 {{deletes}}

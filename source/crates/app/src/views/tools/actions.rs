@@ -216,14 +216,28 @@ async fn firewall_rules(job: &Job) -> Result<()> {
     }
     let Some(changes) = modals::ask_firewall(&job.state, &job.shared.ctx, state.clone()).await else { return Ok(()) };
     let removed: Vec<&firewall::Rule> = changes.remove.iter().filter_map(|&i| state.rules.get(i)).collect();
-    let run = job.start_run(&[n("Change the firewall rules")]);
+    let edits = !removed.is_empty() || !changes.add.is_empty();
+    let mut checks = Vec::new();
+    if edits {
+        checks.push(n("Change the firewall rules"));
+    }
+    if changes.sync_cloudflare {
+        checks.push(n("Sync Cloudflare IPs"));
+    }
+    let run = job.start_run(&checks);
     let log = run.logger();
-    firewall::apply(server, &removed, &changes.add, &log).await?;
-    run.done(&tf("{added} added, {removed} removed", &[("added", &changes.add.len().to_string()), ("removed", &removed.len().to_string())]));
+    if edits {
+        firewall::apply(server, &removed, &changes.add, &log).await?;
+        run.done(&tf("{added} added, {removed} removed", &[("added", &changes.add.len().to_string()), ("removed", &removed.len().to_string())]));
+    }
+    if changes.sync_cloudflare {
+        firewall::sync_cloudflare(server, &log).await?;
+        run.done(t("Cloudflare's current ranges"));
+    }
     let off = if state.active { String::new() } else { format!(" {}", t("ufw is off: Enable firewall switches the rules on.")) };
     run.result(
         if state.active { ResultKind::Success } else { ResultKind::Warning },
-        t("The firewall rules are saved"),
+        if edits { t("The firewall rules are saved") } else { t("Cloudflare's ranges are synced") },
         &format!("{}{off}", t("The new rules are in effect at once; the list is in the log above.")),
     );
     Ok(())

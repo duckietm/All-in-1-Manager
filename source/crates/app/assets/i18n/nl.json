@@ -4588,5 +4588,10 @@
   "ufw is off: the rules take effect when Enable firewall switches it on.": "ufw staat uit: de regels werken zodra Firewall inschakelen hem aanzet.",
   "{added} added, {removed} removed": "{added} toegevoegd, {removed} verwijderd",
   "{port} (TCP and UDP)": "{port} (TCP en UDP)",
-  "AppArmor blocks who, which fills the kernel log": "AppArmor blokkeert who, wat het kernellog vult"
+  "AppArmor blocks who, which fills the kernel log": "AppArmor blokkeert who, wat het kernellog vult",
+  "Cloudflare's current ranges": "de huidige bereiken van Cloudflare",
+  "Cloudflare's ranges are synced": "De bereiken van Cloudflare zijn gesynchroniseerd",
+  "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Downloadt de huidige IP-bereiken van Cloudflare en maakt de {count} Cloudflare-regels voor 80/443 daaraan gelijk: nieuwe bereiken worden toegevoegd, bereiken die Cloudflare niet meer gebruikt verwijderd. Wat je hier hebt aangevinkt of toegevoegd wordt eerst opgeslagen. De wekelijkse Cloudflare-verversing doet hetzelfde.",
+  "Sync Cloudflare IPs": "Cloudflare-IP's synchroniseren",
+  "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "De firewall heeft geen Cloudflare-regels: iedereen kan 80 en 443 bereiken. Webtoegang → achter Cloudflare zet de Cloudflare-regels op."
 }

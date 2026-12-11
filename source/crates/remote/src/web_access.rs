@@ -690,6 +690,32 @@ pub async fn configure_nginx_real_ip(server: &dyn Server, settings: &WebAccessSe
     script::run(server, &script::with_prelude(&body), log, "Setting NGINX's visitor address failed", None).await
 }
 
+/// The firewall's Cloudflare rules (80/443 per range, comment 'Cloudflare') made equal to `$ranges`: missing ranges are
+/// added, ranges Cloudflare no longer lists are removed. Only a firewall that lets only Cloudflare in has such rules;
+/// any other is left alone. Needs `$ranges`; a server without IPv6 in ufw only takes the IPv4 ones.
+pub const UFW_CLOUDFLARE_SYNC: &str = r#"# ufw: ports 80 and 443 only from Cloudflare's current ranges (only when the firewall lets only Cloudflare in).
+if command -v ufw >/dev/null 2>&1 && ufw show added 2>/dev/null | grep -q " port 80,443 proto tcp comment 'Cloudflare'$"; then
+  use=$ranges
+  grep -qi '^IPV6=yes' /etc/default/ufw 2>/dev/null && [ -f /proc/net/if_inet6 ] || use=$(echo "$ranges" | grep -v ':')
+  have=$(ufw show added | sed -n "s#^ufw allow from \([0-9a-fA-F.:/]*\) to any port 80,443 proto tcp comment 'Cloudflare'\$#\1#p")
+  cf_added=0; cf_removed=0
+  for r in $use; do
+    if ! echo "$have" | grep -qxF "$r"; then
+      ufw allow proto tcp from "$r" to any port 80,443 comment 'Cloudflare' >/dev/null && cf_added=$((cf_added + 1))
+    fi
+  done
+  for r in $have; do
+    if ! echo "$use" | grep -qxF "$r"; then
+      ufw --force delete allow from "$r" to any port 80,443 proto tcp >/dev/null && cf_removed=$((cf_removed + 1))
+    fi
+  done
+  if [ $cf_added -eq 0 ] && [ $cf_removed -eq 0 ]; then
+    echo "  ufw: up to date ($(echo "$use" | grep -c .) Cloudflare ranges)"
+  else
+    echo "  ufw: $cf_added Cloudflare range(s) added, $cf_removed removed"
+  fi
+fi"#;
+
 /// The weekly refresh of Cloudflare's ranges, at the place and with the name the hotel guides use.
 pub const CLOUDFLARE_REFRESH_SCRIPT: &str = "/var/scripts/CF_Refresh.sh";
 pub const CLOUDFLARE_REFRESH_CRON: &str = "/etc/cron.d/cf-refresh";
@@ -738,6 +764,8 @@ if [ -f "$traefik" ]; then
     echo "  Traefik: up to date"
   fi
 fi
+
+{{UfwCloudflareSync}}
 
 # CrowdSec's bouncer (Addons → CrowdSec) takes the visitor past the same ranges. Traefik reads it again by itself.
 bouncer={{MiddlewareFile}}
@@ -792,7 +820,7 @@ fn cloudflare_refresh_content() -> String {
             ("EmulatorLogDirectory", &crate::emulator::log_directory()),
         ],
     );
-    fill(&text, &[("ControlFunctions", &crate::emulator::control_functions())])
+    fill(&text, &[("ControlFunctions", &crate::emulator::control_functions()), ("UfwCloudflareSync", UFW_CLOUDFLARE_SYNC)])
 }
 
 const INSTALL_REFRESH: &str = r#"echo "> {{CloudflareRefreshScript}}: Cloudflare's ranges for NGINX, Traefik and Polaris, weekly from {{CloudflareRefreshCron}}"

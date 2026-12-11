@@ -184,6 +184,7 @@ rule=allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare
         firewall::apply(&*s, &removed, &add, &log).await
     })
     .await;
+    check("firewall_sync_cloudflare", None, |s| async move { firewall::sync_cloudflare(&*s, &log).await }).await;
     check("harden_inspect_empty", None, |s| async move {
         let state = harden::inspect(&*s).await?;
         result(&s, &describe_harden(&state));

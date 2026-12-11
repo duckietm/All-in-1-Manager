@@ -30,6 +30,8 @@ pub enum Modal {
 pub struct FirewallChanges {
     pub remove: Vec<usize>,
     pub add: Vec<NewRule>,
+    /// Sync Cloudflare IPs: the Cloudflare rules made equal to Cloudflare's published ranges (after the changes).
+    pub sync_cloudflare: bool,
 }
 
 pub struct FirewallModal {
@@ -121,7 +123,7 @@ pub fn firewall_changes(state: &FirewallState, remove: &[bool], add: &[NewRule])
     if let Some(problem) = state.removal_problem(&remove, add) {
         return Err(problem);
     }
-    Ok(Some(FirewallChanges { remove, add: add.to_vec() }))
+    Ok(Some(FirewallChanges { remove, add: add.to_vec(), sync_cloudflare: false }))
 }
 
 /// The port column: "22/tcp", "80,443/tcp", an application profile, or every port.
@@ -445,6 +447,24 @@ fn show_firewall(ctx: &egui::Context, palette: &Palette, dialog: &mut FirewallMo
             ui.label(RichText::new(&dialog.error).size(12.5).color(palette.error_text));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            let cloudflare = dialog.state.cloudflare_rules();
+            let sync = ui
+                .add_enabled(cloudflare > 0, widgets::secondary_button(t("Sync Cloudflare IPs")))
+                .on_hover_text(tf(
+                    "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.",
+                    &[("count", &cloudflare.to_string())],
+                ))
+                .on_disabled_hover_text(t("The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules."));
+            if sync.clicked() {
+                match firewall_changes(&dialog.state, &dialog.remove, &dialog.add) {
+                    Err(problem) => dialog.error = problem,
+                    Ok(changes) => {
+                        let mut changes = changes.unwrap_or(FirewallChanges { remove: Vec::new(), add: Vec::new(), sync_cloudflare: false });
+                        changes.sync_cloudflare = true;
+                        answer = Some(Some(changes));
+                    }
+                }
+            }
             if ui.add(widgets::primary_button(t("Save"))).clicked() {
                 match firewall_changes(&dialog.state, &dialog.remove, &dialog.add) {
                     Err(problem) => dialog.error = problem,
@@ -560,7 +580,7 @@ mod tests {
         let state = aio_remote::firewall::parse_state("ssh=22\nrule=limit 22/tcp\nrule=allow 8080\n");
         assert_eq!(firewall_changes(&state, &[false, false], &[]), Ok(None));
         assert!(firewall_changes(&state, &[true, false], &[]).is_err(), "the only SSH rule");
-        assert_eq!(firewall_changes(&state, &[false, true], &[]), Ok(Some(FirewallChanges { remove: vec![1], add: vec![] })));
+        assert_eq!(firewall_changes(&state, &[false, true], &[]), Ok(Some(FirewallChanges { remove: vec![1], add: vec![], sync_cloudflare: false })));
         assert_eq!(rule_target(&state.rules[0]), "22/tcp");
         assert_eq!(rule_target(&state.rules[1]), "8080 (TCP and UDP)");
     }

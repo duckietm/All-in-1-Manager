@@ -4588,5 +4588,10 @@
   "ufw is off: the rules take effect when Enable firewall switches it on.": "O ufw está desligado: as regras aplicam-se quando Ativar firewall o ligar.",
   "{added} added, {removed} removed": "{added} adicionadas, {removed} removidas",
   "{port} (TCP and UDP)": "{port} (TCP e UDP)",
-  "AppArmor blocks who, which fills the kernel log": "O AppArmor bloqueia o who, o que enche o registo do kernel"
+  "AppArmor blocks who, which fills the kernel log": "O AppArmor bloqueia o who, o que enche o registo do kernel",
+  "Cloudflare's current ranges": "os intervalos atuais do Cloudflare",
+  "Cloudflare's ranges are synced": "Os intervalos do Cloudflare estão sincronizados",
+  "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Descarrega os intervalos IP atuais do Cloudflare e iguala-lhes as {count} regras do Cloudflare para 80/443: os novos intervalos são adicionados, os que o Cloudflare já não usa são removidos. O que está marcado ou adicionado aqui é guardado primeiro. A atualização semanal do Cloudflare faz o mesmo.",
+  "Sync Cloudflare IPs": "Sincronizar IPs do Cloudflare",
+  "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "A firewall não tem regras do Cloudflare: qualquer um chega a 80 e 443. Acesso web → atrás do Cloudflare configura as regras do Cloudflare."
 }

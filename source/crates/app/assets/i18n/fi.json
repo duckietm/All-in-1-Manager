@@ -4548,5 +4548,14 @@
   "Octane client": "Octane-asiakas",
   "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms} vastaa osoitteessa 127.0.0.1:{port} (HTTP {code}), jonne Traefik ohjaa sivuston.",
   "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms} ei vastaa osoitteessa 127.0.0.1:{port}, jonne Traefik ohjaa sivuston.",
-  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} osoitteessa 127.0.0.1:{port} vastaa HTTP {code} eikä 200."
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} osoitteessa 127.0.0.1:{port} vastaa HTTP {code} eikä 200.",
+  "Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.": "Cloudflaren takana, mutta mikään sääntö ei päästä Cloudflaren osoitealueita portteihin 80 ja 443.",
+  "Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.": "Cloudflaren takana, mutta portit 80 ja 443 ovat auki kaikille: kävijät voivat kiertää Cloudflaren.",
+  "Polaris' port 2096 is open to everyone": "Polariksen portti 2096 on auki kaikille",
+  "Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.": "Portti 2096 (Polaris) on auki kaikille; vain websocket-välityspalvelin tarvitsee sitä. Suorita Harden-vaihe uudelleen.",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare": "Portit 80 ja 443 ovat auki vain Cloudflarelle, mutta hotelli ei ole Cloudflaren takana",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.": "Portit 80 ja 443 ovat auki vain Cloudflarelle, mutta hotelli ei ole Cloudflaren takana.",
+  "Ports 80 and 443 are open to everyone, not only to Cloudflare": "Portit 80 ja 443 ovat auki kaikille, eivät vain Cloudflarelle",
+  "Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).": "Suorita Verkkoyhteys- tai Harden-vaihe uudelleen: ne asettavat porttien 80 ja 443 säännöt Cloudflare-valinnan mukaan (websocket-välityspalvelimen säännöt säilyvät).",
+  "ufw is on; ports 80 and 443 only for Cloudflare.": "ufw on päällä; portit 80 ja 443 vain Cloudflarelle."
 }

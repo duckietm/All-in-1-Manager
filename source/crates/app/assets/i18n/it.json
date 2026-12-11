@@ -4548,5 +4548,14 @@
   "Octane client": "Client Octane",
   "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms} risponde su 127.0.0.1:{port} (HTTP {code}), dove Traefik invia il sito.",
   "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms} non risponde su 127.0.0.1:{port}, dove Traefik invia il sito.",
-  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} su 127.0.0.1:{port} risponde HTTP {code} invece di 200."
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} su 127.0.0.1:{port} risponde HTTP {code} invece di 200.",
+  "Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.": "Dietro Cloudflare, ma nessuna regola lascia raggiungere le porte 80 e 443 agli intervalli di Cloudflare.",
+  "Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.": "Dietro Cloudflare, ma le porte 80 e 443 sono aperte a tutti: i visitatori possono aggirare Cloudflare.",
+  "Polaris' port 2096 is open to everyone": "La porta 2096 di Polaris è aperta a tutti",
+  "Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.": "La porta 2096 (Polaris) è aperta a tutti; serve solo al proxy websocket. Esegui di nuovo il passaggio Harden.",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare": "Le porte 80 e 443 sono aperte solo a Cloudflare, ma l'hotel non è dietro Cloudflare",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.": "Le porte 80 e 443 sono aperte solo a Cloudflare, ma l'hotel non è dietro Cloudflare.",
+  "Ports 80 and 443 are open to everyone, not only to Cloudflare": "Le porte 80 e 443 sono aperte a tutti, non solo a Cloudflare",
+  "Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).": "Esegui di nuovo il passaggio Accesso web o Harden: impostano le regole per 80 e 443 secondo la scelta Cloudflare (le regole del proxy websocket restano).",
+  "ufw is on; ports 80 and 443 only for Cloudflare.": "ufw è attivo; porte 80 e 443 solo per Cloudflare."
 }

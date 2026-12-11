@@ -718,8 +718,12 @@ Nothing to fill in.
    ```
    MariaDB (3306) and the emulator's ports (3000, 2096) stay closed: the game runs through Traefik on `/ws`. Traefik runs in Docker
    with the host network, so Docker publishes no ports past ufw. Without IPv6 only Cloudflare's IPv4 ranges are
-   used. `/etc/ufw/all-in-1-hardened` marks the firewall as managed: the NGINX, MariaDB, Emulator and Web access
-   steps then no longer open ports themselves.
+   used. `/etc/ufw/all-in-1-hardened` marks the firewall as managed: the NGINX, MariaDB and Emulator steps then no
+   longer open ports themselves. The Web access step does keep ports 80 and 443 in line with its Cloudflare choice:
+   switching to Cloudflare later adds Cloudflare's ranges first and then removes the rules that let everyone in (also
+   an `Nginx Full` profile), and switching back does the reverse; the websocket proxy's port 2096 rules and every other
+   rule stay. The Harden step is not shown as done while 80/443 do not match that choice, or while 2096 is open to
+   everyone, and the **Health check**'s Firewall line says so too.
    **Firewall log**: `ufw logging` is switched on (low) when it was off, and in `/etc/rsyslog.d/20-ufw.conf` the last
    line `#& stop` becomes `& stop` (added when missing), so the firewall's messages go only to `/var/log/ufw.log`
    instead of also filling `kern.log` and `syslog`; then rsyslog is restarted. Without rsyslog (Debian 12 keeps only

@@ -4548,5 +4548,14 @@
   "Octane client": "Octane-client",
   "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms} antwoordt op 127.0.0.1:{port} (HTTP {code}), waar Traefik de site heen stuurt.",
   "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms} antwoordt niet op 127.0.0.1:{port}, waar Traefik de site heen stuurt.",
-  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} op 127.0.0.1:{port} antwoordt HTTP {code} in plaats van 200."
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "{cms} op 127.0.0.1:{port} antwoordt HTTP {code} in plaats van 200.",
+  "Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.": "Achter Cloudflare, maar geen regel laat de adresbereiken van Cloudflare bij poorten 80 en 443.",
+  "Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.": "Achter Cloudflare, maar poorten 80 en 443 staan open voor iedereen: bezoekers kunnen om Cloudflare heen.",
+  "Polaris' port 2096 is open to everyone": "Poort 2096 van Polaris staat open voor iedereen",
+  "Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.": "Poort 2096 (Polaris) staat open voor iedereen; alleen de websocket-proxy heeft hem nodig. Voer de Harden-stap opnieuw uit.",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare": "Poorten 80 en 443 staan alleen open voor Cloudflare, maar het hotel staat niet achter Cloudflare",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.": "Poorten 80 en 443 staan alleen open voor Cloudflare, maar het hotel staat niet achter Cloudflare.",
+  "Ports 80 and 443 are open to everyone, not only to Cloudflare": "Poorten 80 en 443 staan open voor iedereen, niet alleen voor Cloudflare",
+  "Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).": "Voer de stap Webtoegang of Harden opnieuw uit: die zetten de regels voor 80 en 443 volgens de Cloudflare-keuze (de regels van de websocket-proxy blijven).",
+  "ufw is on; ports 80 and 443 only for Cloudflare.": "ufw staat aan; poorten 80 en 443 alleen voor Cloudflare."
 }

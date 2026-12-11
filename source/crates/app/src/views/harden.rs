@@ -137,15 +137,22 @@ impl InstallStep for HardenStep {
             );
             return Ok(true);
         }
+        let web_rules_wrong = !state.web_rules_follow_site();
         let heading = if state.maria_db_open {
             t("MariaDB (3306) is open in the firewall")
+        } else if web_rules_wrong && site.cloudflare {
+            t("Ports 80 and 443 are open to everyone, not only to Cloudflare")
+        } else if web_rules_wrong {
+            t("Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare")
+        } else if state.polaris_open_to_all {
+            t("Polaris' port 2096 is open to everyone")
         } else if state.ufw_active {
             t("The firewall is on, but not set up by this step")
         } else {
             t("The firewall is off")
         };
         ui.detected(
-            if state.maria_db_open { ResultKind::Warning } else { ResultKind::Info },
+            if state.maria_db_open || web_rules_wrong || state.polaris_open_to_all { ResultKind::Warning } else { ResultKind::Info },
             heading,
             &tf("Everything below is applied for {url}.", &[("url", &site.url())]),
         );

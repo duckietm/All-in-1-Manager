@@ -64,6 +64,12 @@ pub struct Facts {
     pub reboot_required: bool,
     pub ufw_installed: bool,
     pub ufw_active: bool,
+    /// Web access is behind Cloudflare (hotel.env).
+    pub cloudflare: bool,
+    /// ufw lets everyone reach 80/443; the rules that let Cloudflare's ranges reach them; Polaris' 2096 open to everyone.
+    pub web_open_to_all: bool,
+    pub cloudflare_web_rules: i64,
+    pub polaris_open_to_all: bool,
     pub clock_synchronized: Option<bool>,
 }
 
@@ -121,7 +127,10 @@ if command -v apt-get >/dev/null 2>&1; then
 fi
 echo "reboot=$([ -f /var/run/reboot-required ] && echo yes)"
 echo "ufw_installed=$(command -v ufw >/dev/null 2>&1 && echo yes)"
-echo "ufw=$(ufw status 2>/dev/null | grep -q 'Status: active' && echo yes)"
+status=$(ufw status verbose 2>/dev/null)
+echo "ufw=$(echo "$status" | grep -q '^Status: active' && echo yes)"
+{{FirewallWebCheck}}
+echo "cloudflare=$(grep -qs '^CLOUDFLARE=yes' {{TraefikDirectory}}/hotel.env && echo yes)"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 true"#;
 
@@ -132,6 +141,7 @@ pub fn script() -> String {
         .replace("{{TraefikDirectory}}", web_access::traefik_directory())
         .replace("{{HotelSiteFile}}", crate::hotel_site::file())
         .replace("{{Backups}}", &server_tools::backup_directory())
+        .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
 }
 
 pub fn parse(output: &str) -> Facts {
@@ -167,6 +177,10 @@ pub fn parse(output: &str) -> Facts {
         reboot_required: v.yes("reboot"),
         ufw_installed: v.yes("ufw_installed"),
         ufw_active: v.yes("ufw"),
+        cloudflare: v.yes("cloudflare"),
+        web_open_to_all: v.yes("webopen"),
+        cloudflare_web_rules: v.int("webcf"),
+        polaris_open_to_all: v.yes("polarisopen"),
         clock_synchronized: v.get("ntp").map(|x| x == "yes"),
     }
 }

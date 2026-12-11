@@ -34,6 +34,12 @@ pub struct HardenState {
     pub firewall_log_separate: bool,
     pub trusted_proxies: Option<String>,
     pub nginx_real_ip_cloudflare: bool,
+    /// ufw lets everyone reach 80/443 (80/tcp, 443/tcp, 80,443/tcp or an NGINX profile from Anywhere).
+    pub web_open_to_all: bool,
+    /// The rules that let one of Cloudflare's ranges reach 80/443.
+    pub cloudflare_web_rules: i64,
+    /// ufw lets everyone reach Polaris' port 2096 (only the websocket proxy's addresses should, or nobody).
+    pub polaris_open_to_all: bool,
 }
 
 impl HardenState {
@@ -52,6 +58,23 @@ impl HardenState {
             && self.ip_header.as_deref() == Some("X-Forwarded-For")
             && self.firewall_log_separate
             && self.visitor_ips_readable()
+            && self.web_rules_follow_site()
+            && !self.polaris_open_to_all
+    }
+
+    /// Behind Cloudflare only Cloudflare's ranges may reach 80/443, otherwise everyone. A firewall set up before the
+    /// Cloudflare choice changed keeps the old rules until this step or the Web access step runs again.
+    pub fn web_rules_follow_site(&self) -> bool {
+        match &self.site {
+            Some(site) if self.ufw_active => {
+                if site.cloudflare {
+                    !self.web_open_to_all && self.cloudflare_web_rules > 0
+                } else {
+                    self.web_open_to_all
+                }
+            }
+            _ => true,
+        }
     }
 
     /// Behind Cloudflare, Polaris and NGINX must trust Cloudflare's ranges to see the visitor instead of Cloudflare.
@@ -106,6 +129,7 @@ echo "deny=$(echo "$status" | grep -q 'deny (incoming)' && echo yes)"
 # sshd's listeners plus its configured ports. On Ubuntu 24.04+ systemd holds the socket through ssh.socket.
 echo "ssh=$( (ss -Hltnp 2>/dev/null | grep -E '"sshd"|ssh.socket' | awk '{print $4}' | sed 's/.*://'; sshd -T 2>/dev/null | awk '$1=="port" {print $2}') | sort -un | tr '\n' ' ')"
 echo "mariadb=$(echo "$status" | grep -qE '^3306[/ ].*ALLOW' && echo open)"
+{{FirewallWebCheck}}
 echo "sysctl=$({{sysctlCheck}} && echo yes)"
 # The firewall's messages only in /var/log/ufw.log: "& stop" is on in rsyslog's ufw file (no file, no rsyslog: fine).
 f={{UfwRsyslog}}
@@ -118,6 +142,18 @@ if [ -n "$db" ]; then
   echo "ipheader=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header'" 2>/dev/null)"
   echo "trusted=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header.trusted'" 2>/dev/null)"
 fi"#;
+
+// Needs $status (ufw status verbose).
+const FIREWALL_WEB_CHECK: &str = r#"# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and Polaris' 2096 for everyone (the websocket proxy's rules name addresses).
+echo "webopen=$(echo "$status" | grep -qE '^((80|443|80,443)(/tcp)?|Nginx (Full|HTTP|HTTPS))( \(Nginx [A-Za-z]+\))?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)"
+echo "webcf=$(echo "$status" | grep -cE '^(80|443|80,443)(/tcp)?( \(v6\))? +ALLOW.*# Cloudflare')"
+echo "polarisopen=$(echo "$status" | grep -qE '^{{PolarisPort}}(/tcp)?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)""#;
+
+/// Shell lines that print webopen, webcf and polarisopen from `$status` (the output of `ufw status verbose`): what
+/// [`HardenState::web_rules_follow_site`] and the health check compare with the Cloudflare choice.
+pub fn firewall_web_check() -> String {
+    fill(FIREWALL_WEB_CHECK, &[("PolarisPort", web_access::POLARIS_PORT)])
+}
 
 /// The SSH ports from a space separated list; anything that is not a positive number is dropped.
 pub(crate) fn ports_from(text: Option<&str>) -> Vec<i32> {
@@ -144,6 +180,7 @@ pub async fn inspect(server: &dyn Server) -> Result<HardenState> {
         INSPECT,
         &[
             ("TraefikDirectory", web_access::traefik_directory()),
+            ("FirewallWebCheck", &firewall_web_check()),
             ("sysctlCheck", &sysctl_check),
             ("UfwRsyslog", UFW_RSYSLOG),
             ("RealIpFile", hotel_site::REAL_IP_FILE),
@@ -168,6 +205,9 @@ fn state_from(values: &ScriptValues) -> HardenState {
         firewall_log_separate: values.yes("ufwlog"),
         trusted_proxies: values.string("trusted"),
         nginx_real_ip_cloudflare: values.yes("realipcf"),
+        web_open_to_all: values.yes("webopen"),
+        cloudflare_web_rules: values.int("webcf"),
+        polaris_open_to_all: values.yes("polarisopen"),
     }
 }
 
@@ -327,7 +367,7 @@ mod tests {
 
     const OUTPUT: &str = "conf_ADDRESS=www.hotel.example.com\nconf_SCHEME=https\nconf_CLOUDFLARE=yes\nactive=yes\ndeny=yes\n\
 ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\n\
-trusted=173.245.48.0/20\n";
+trusted=173.245.48.0/20\nwebcf=15\n";
 
     #[test]
     fn parses_the_state() {
@@ -347,13 +387,23 @@ trusted=173.245.48.0/20\n";
         assert!(!HardenState { maria_db_open: true, ..base.clone() }.is_complete());
         assert!(!HardenState { ip_header: None, ..base.clone() }.is_complete());
         assert!(!HardenState { whitelist: Some("www.hotel.example.com".into()), ..base.clone() }.is_complete());
+        // Behind Cloudflare, but 443 still open to everyone (the firewall from before the choice), or no Cloudflare rules.
+        assert!(!HardenState { web_open_to_all: true, ..base.clone() }.web_rules_follow_site());
+        assert!(!HardenState { cloudflare_web_rules: 0, ..base.clone() }.is_complete());
+        assert!(!HardenState { polaris_open_to_all: true, ..base.clone() }.is_complete());
+        // Without Cloudflare everyone must reach 80/443.
+        let mut open = base.clone();
+        open.site.as_mut().unwrap().cloudflare = false;
+        assert!(!open.web_rules_follow_site());
+        open.web_open_to_all = true;
+        assert!(open.web_rules_follow_site());
         let none = state_from(&ScriptValues::parse("active=yes"));
         assert_eq!(none.site, None);
         assert_eq!(none.expected_whitelist(), None);
         assert!(none.visitor_ips_readable());
         assert!(!none.is_complete());
         // Without Cloudflare the trusted proxies do not matter.
-        let plain = state_from(&ScriptValues::parse(&OUTPUT.replace("conf_CLOUDFLARE=yes", "conf_CLOUDFLARE=no").replace("realipcf=yes", "")));
+        let plain = state_from(&ScriptValues::parse(&OUTPUT.replace("conf_CLOUDFLARE=yes", "conf_CLOUDFLARE=no").replace("realipcf=yes", "").replace("webcf=15", "webopen=yes")));
         assert!(plain.visitor_ips_readable());
         assert!(plain.is_complete());
     }

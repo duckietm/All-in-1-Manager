@@ -389,7 +389,8 @@ echo "> docker compose up -d"
 compose_in "$t" up -d --force-recreate 2>&1 | grep -v '^ *$'
 {{WaitForTraefikScript}}
 
-ufw_allow 80/tcp 443/tcp"#;
+# A firewall from the Harden step follows the Cloudflare choice (the websocket proxy's port 2096 rules stay as they are).
+web_firewall {{cloudflare}}"#;
 
 /// With Cloudflare, X-Forwarded-For is trusted only from Cloudflare's published ranges.
 pub async fn configure_traefik(server: &dyn Server, settings: &WebAccessSettings, log: Log<'_>) -> Result<()> {
@@ -401,6 +402,7 @@ pub async fn configure_traefik(server: &dyn Server, settings: &WebAccessSettings
             ("RoutesScript", &routes_script(settings)),
             ("ComposeScript", &compose_script()),
             ("WaitForTraefikScript", &wait_for_traefik_script()),
+            ("cloudflare", if settings.cloudflare { "yes" } else { "no" }),
         ],
     );
     script::run(server, &script::with_prelude(&body), log, "Setting up Traefik failed", None).await

@@ -4548,5 +4548,14 @@
   "Octane client": "Octane istemcisi",
   "{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.": "{cms}, Traefik'in siteyi gönderdiği 127.0.0.1:{port} üzerinde yanıt veriyor (HTTP {code}).",
   "{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.": "{cms}, Traefik'in siteyi gönderdiği 127.0.0.1:{port} üzerinde yanıt vermiyor.",
-  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "127.0.0.1:{port} üzerindeki {cms} 200 yerine HTTP {code} yanıtı veriyor."
+  "{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.": "127.0.0.1:{port} üzerindeki {cms} 200 yerine HTTP {code} yanıtı veriyor.",
+  "Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.": "Cloudflare'in arkasında, ama hiçbir kural Cloudflare'in aralıklarının 80 ve 443 portlarına ulaşmasına izin vermiyor.",
+  "Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.": "Cloudflare'in arkasında, ama 80 ve 443 portları herkese açık: ziyaretçiler Cloudflare'i atlayabilir.",
+  "Polaris' port 2096 is open to everyone": "Polaris'in 2096 portu herkese açık",
+  "Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.": "2096 portu (Polaris) herkese açık; yalnızca websocket proxy'sinin buna ihtiyacı var. Harden adımını yeniden çalıştır.",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare": "80 ve 443 portları yalnızca Cloudflare'e açık, ama otel Cloudflare'in arkasında değil",
+  "Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.": "80 ve 443 portları yalnızca Cloudflare'e açık, ama otel Cloudflare'in arkasında değil.",
+  "Ports 80 and 443 are open to everyone, not only to Cloudflare": "80 ve 443 portları yalnızca Cloudflare'e değil, herkese açık",
+  "Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).": "Web erişimi veya Harden adımını yeniden çalıştır: 80 ve 443 kurallarını Cloudflare seçimine göre ayarlarlar (websocket proxy'sinin kuralları kalır).",
+  "ufw is on; ports 80 and 443 only for Cloudflare.": "ufw açık; 80 ve 443 portları yalnızca Cloudflare için."
 }

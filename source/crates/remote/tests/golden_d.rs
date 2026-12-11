@@ -80,7 +80,7 @@ dns={} dnscf={} client={} complete={} problem={}",
 
 fn describe_harden(s: &HardenState) -> String {
     format!(
-        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} expected={} readable={} complete={}",
+        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} webopen={} webcf={} polarisopen={} webrules={} expected={} readable={} complete={}",
         or_null(s.site.as_ref().map(|s| s.address.as_str())),
         yes_no(s.ufw_active),
         yes_no(s.deny_incoming),
@@ -92,6 +92,10 @@ fn describe_harden(s: &HardenState) -> String {
         yes_no(s.firewall_log_separate),
         or_null(s.trusted_proxies.as_deref()),
         yes_no(s.nginx_real_ip_cloudflare),
+        yes_no(s.web_open_to_all),
+        s.cloudflare_web_rules,
+        yes_no(s.polaris_open_to_all),
+        yes_no(s.web_rules_follow_site()),
         or_null(s.expected_whitelist().as_deref()),
         yes_no(s.visitor_ips_readable()),
         yes_no(s.is_complete())
@@ -128,7 +132,7 @@ fn cloudflare() -> WebAccessSettings {
 }
 
 const HARDEN_OUTPUT: &str = "conf_ADDRESS=www.hotel.example.com\nconf_SCHEME=https\nconf_CLOUDFLARE=yes\nactive=yes\ndeny=yes\n\
-ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\ntrusted=173.245.48.0/20\n";
+ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\ntrusted=173.245.48.0/20\nwebcf=15\n";
 
 #[tokio::test]
 async fn harden_scenarios() {

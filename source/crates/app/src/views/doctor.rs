@@ -81,6 +81,30 @@ fn hotel_site(lines: &mut Vec<Line>, facts: &Facts) {
     }
 }
 
+/// ufw is on: are 80/443 open the way web access says (only Cloudflare's ranges behind Cloudflare, otherwise everyone),
+/// and is Polaris' 2096 closed to everyone but the websocket proxy?
+fn firewall_line(facts: &Facts) -> Line {
+    let rerun = t("Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).");
+    if facts.cloudflare && facts.web_open_to_all {
+        line(Status::Problem, t("Firewall"), format!("{} {rerun}", t("Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.")), None)
+    } else if facts.cloudflare && facts.cloudflare_web_rules == 0 {
+        line(Status::Warning, t("Firewall"), format!("{} {rerun}", t("Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.")), None)
+    } else if !facts.cloudflare && facts.cloudflare_web_rules > 0 && !facts.web_open_to_all {
+        line(Status::Problem, t("Firewall"), format!("{} {rerun}", t("Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.")), None)
+    } else if facts.polaris_open_to_all {
+        line(
+            Status::Warning,
+            t("Firewall"),
+            t("Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.").into(),
+            None,
+        )
+    } else if facts.cloudflare {
+        line(Status::Ok, t("Firewall"), t("ufw is on; ports 80 and 443 only for Cloudflare.").into(), None)
+    } else {
+        line(Status::Ok, t("Firewall"), t("ufw is on.").into(), None)
+    }
+}
+
 /// One line of the result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -209,7 +233,7 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
         lines.push(line(Status::Warning, t("Reboot"), t("The server needs a reboot for its updates (a new kernel). In the SSH terminal: sudo reboot").into(), None));
     }
     match (facts.ufw_installed, facts.ufw_active) {
-        (true, true) => lines.push(line(Status::Ok, t("Firewall"), t("ufw is on.").into(), None)),
+        (true, true) => lines.push(firewall_line(facts)),
         (true, false) => lines.push(line(Status::Warning, t("Firewall"), t("ufw is off: every port is reachable.").into(), Some(Fix::EnableFirewall))),
         (false, _) => lines.push(line(Status::Warning, t("Firewall"), t("ufw is not installed: the Harden step sets it up.").into(), None)),
     }
@@ -393,6 +417,21 @@ mod tests {
         assert_eq!((client.status, client.fix), (Status::Problem, Some(Fix::RestartNginx)));
         let lines = classify(&facts("nginx=active\ncms_port=88\nhotel=0\nclient=200\n"));
         assert!(lines.iter().find(|l| l.title == "Hotel site").unwrap().detail.contains("CMS does not answer on 127.0.0.1:88"));
+    }
+
+    #[test]
+    fn the_firewall_follows_the_cloudflare_choice() {
+        let firewall = |output: &str| classify(&facts(output)).into_iter().find(|l| l.title == "Firewall").unwrap();
+        let open = firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebopen=yes\nwebcf=15\n");
+        assert_eq!(open.status, Status::Problem);
+        assert!(open.detail.contains("open to everyone"), "{}", open.detail);
+        assert_eq!(firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=0\n").status, Status::Warning);
+        assert_eq!(firewall("ufw_installed=yes\nufw=yes\nwebcf=15\n").status, Status::Problem);
+        assert_eq!(firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=15\npolarisopen=yes\n").status, Status::Warning);
+        let good = firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=15\n");
+        assert_eq!(good.status, Status::Ok);
+        assert!(good.detail.contains("Cloudflare"));
+        assert_eq!(firewall("ufw_installed=yes\nufw=yes\nwebopen=yes\n").status, Status::Ok);
     }
 
     #[test]

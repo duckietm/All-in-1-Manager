@@ -13,7 +13,7 @@ mod modals;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aio_remote::server_status::{ImageStatus, RepositoryUpdate};
+use aio_remote::server_status::{ImageStatus, RepositoryUpdate, SystemUpdates};
 use aio_remote::{Server, ServerError};
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -204,6 +204,7 @@ struct State {
     last_for: Option<usize>,
     last_updates: Option<Vec<RepositoryUpdate>>,
     last_images: Option<Vec<ImageStatus>>,
+    last_system: Option<SystemUpdates>,
     settings_result: Option<Banner>,
     modal: Option<modals::Modal>,
 }
@@ -272,6 +273,12 @@ impl ToolsView {
         self.start_tool(Tool::for_component(component), shared);
     }
 
+    /// apt-get upgrade on the server (the dashboard's Operating system row).
+    pub fn update_system(&mut self, shared: &Shared) {
+        self.page = Page::Tools;
+        self.start_tool(Tool::UpdateSystem, shared);
+    }
+
     /// Restarts a Docker service so it runs the newer image that is already downloaded (no Docker Hub needed). Only
     /// Traefik has a restart tool; the others are updated, which recreates them from the downloaded image too.
     pub fn restart(&mut self, component: Component, shared: &Shared) {
@@ -288,6 +295,11 @@ impl ToolsView {
     /// The last Docker image check for this login.
     pub fn last_images(&self) -> Option<Vec<ImageStatus>> {
         self.state.lock().last_images.clone()
+    }
+
+    /// The last operating system check for this login (None: not checked, or the check failed).
+    pub fn last_system(&self) -> Option<SystemUpdates> {
+        self.state.lock().last_system.clone()
     }
 
     /// Fetches GitHub again (the dashboard's Check again), without a run panel.
@@ -618,6 +630,7 @@ impl View for ToolsView {
                 state.last_for = None;
                 state.last_updates = None;
                 state.last_images = None;
+                state.last_system = None;
                 state.captions.clear();
                 state.updates_text.clear();
                 state.updates_warning = false;
@@ -702,12 +715,16 @@ async fn check_quietly(shared: &Shared, state: &SharedState, server: &Arc<dyn Se
     }
     let result = async {
         // Both wait on the network (git fetch, Docker Hub): at the same time.
-        let (updates, images) = tokio::join!(aio_remote::server_status::updates(server.as_ref()), load_images(server.as_ref()));
-        anyhow::Ok((updates?, images?))
+        let (updates, images, system) = tokio::join!(
+            aio_remote::server_status::updates(server.as_ref()),
+            load_images(server.as_ref()),
+            load_system(server.as_ref())
+        );
+        anyhow::Ok((updates?, images?, system))
     }
     .await;
     match result {
-        Ok((updates, images)) => show_updates(shared, state, server, updates, images),
+        Ok((updates, images, system)) => show_updates(shared, state, server, updates, images, system),
         Err(error) => {
             let mut s = state.lock();
             s.updates_text = tf("Could not check for updates: {message}", &[("message", &step::error_message(&error))]);
@@ -727,8 +744,20 @@ async fn load_images(server: &dyn Server) -> anyhow::Result<Vec<ImageStatus>> {
     }
 }
 
+/// The operating system's updates for the dashboard; a failed check (no sudo, apt busy) only leaves the row unchecked.
+async fn load_system(server: &dyn Server) -> Option<SystemUpdates> {
+    aio_remote::server_status::system_updates(server).await.ok()
+}
+
 /// Puts what the check found on the update tiles and on the line under them, and refreshes the dashboard's card.
-fn show_updates(shared: &Shared, state: &SharedState, server: &Arc<dyn Server>, updates: Vec<RepositoryUpdate>, images: Vec<ImageStatus>) {
+fn show_updates(
+    shared: &Shared,
+    state: &SharedState,
+    server: &Arc<dyn Server>,
+    updates: Vec<RepositoryUpdate>,
+    images: Vec<ImageStatus>,
+    system: Option<SystemUpdates>,
+) {
     // A check that finished after the login changed belongs to the old login.
     if shared.session().map(|s| session_id(&s)) != Some(session_id(server)) {
         return;
@@ -743,6 +772,7 @@ fn show_updates(shared: &Shared, state: &SharedState, server: &Arc<dyn Server>, 
         s.updates_warning = warning;
         s.last_updates = Some(updates);
         s.last_images = Some(images);
+        s.last_system = system;
         s.last_for = Some(session_id(server));
     }
     shared.request(Request::ReloadVersions);

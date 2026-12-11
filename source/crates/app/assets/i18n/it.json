@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane è su {client}. Esegui di nuovo questo passaggio per aggiornare Octane CMS (git pull, npm install e build).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Aggiornare: la dashboard mostra i nuovi commit del branch scelto (main o dev); Aggiorna o Strumenti → Aggiorna Octane CMS fa git pull, npm install, build e riavvio.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull sul branch scelto, npm install, build, riavvio del servizio",
-  "npm install and build": "npm install e build"
+  "npm install and build": "npm install e build",
+  "... and {count} more": "... e altri {count}",
+  "Asked for by: {packages}": "Richiesto da: {packages}",
+  "Operating system": "Sistema operativo",
+  "REBOOT NEEDED": "RIAVVIO NECESSARIO",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Esegue Strumenti → Aggiorna il sistema: apt-get update, upgrade e dist-upgrade. L'hotel resta attivo; alcuni aggiornamenti richiedono poi un riavvio.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "Non è stato possibile aggiornare gli elenchi dei pacchetti (apt è occupato, o niente internet): questo viene dagli elenchi più vecchi.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "Il server attende un riavvio per completare aggiornamenti precedenti (sudo reboot, quando ti è comodo). L'emulatore, MariaDB, NGINX e Traefik ripartono da soli.",
+  "The server's packages (apt), updated with Tools → Update system": "I pacchetti del server (apt), aggiornati con Strumenti → Aggiorna il sistema",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Questo server non ha apt-get: l'installer conosce solo i pacchetti Debian e Ubuntu.",
+  "kernel {kernel}": "kernel {kernel}",
+  "{count} UPDATES": "{count} AGGIORNAMENTI",
+  "{count} UPDATES ({security} SECURITY)": "{count} AGGIORNAMENTI ({security} SICUREZZA)"
 }

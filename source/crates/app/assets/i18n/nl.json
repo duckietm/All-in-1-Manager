@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane staat op {client}. Voer deze stap opnieuw uit om Octane CMS bij te werken (git pull, npm install en build).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Bijwerken: het dashboard toont nieuwe commits van de gekozen branch (main of dev); Bijwerken of Tools → Octane CMS bijwerken doet git pull, npm install, build en herstart.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull op de gekozen branch, npm install, build, de service herstarten",
-  "npm install and build": "npm install en build"
+  "npm install and build": "npm install en build",
+  "... and {count} more": "... en nog {count}",
+  "Asked for by: {packages}": "Gevraagd door: {packages}",
+  "Operating system": "Besturingssysteem",
+  "REBOOT NEEDED": "HERSTART NODIG",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Voert Tools → Systeem bijwerken uit: apt-get update, upgrade en dist-upgrade. Het hotel blijft draaien; sommige updates hebben daarna een herstart nodig.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "De pakketlijsten konden niet worden vernieuwd (apt is bezig, of geen internet): dit komt uit de oudere lijsten.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "De server wacht op een herstart om eerdere updates af te ronden (sudo reboot, wanneer het jou uitkomt). De emulator, MariaDB, NGINX en Traefik starten vanzelf weer.",
+  "The server's packages (apt), updated with Tools → Update system": "De pakketten van de server (apt), bijgewerkt met Tools → Systeem bijwerken",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Deze server heeft geen apt-get: de installer kent alleen Debian- en Ubuntu-pakketten.",
+  "kernel {kernel}": "kernel {kernel}",
+  "{count} UPDATES": "{count} UPDATES",
+  "{count} UPDATES ({security} SECURITY)": "{count} UPDATES ({security} BEVEILIGING)"
 }

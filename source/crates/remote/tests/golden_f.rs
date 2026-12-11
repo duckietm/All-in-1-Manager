@@ -246,6 +246,37 @@ async fn server_status_scenarios() {
     )
     .await;
     check(
+        "server_status_system_updates",
+        reply(
+            0,
+            "os Ubuntu 24.04.3 LTS\nkernel 6.8.0-49-generic\napt yes\nlistsage 0\nreboot yes\nrebootpkgs linux-base \n\
+pkg tar [1.35+dfsg-3ubuntu0.4] (1.35+dfsg-3ubuntu0.5 Ubuntu:24.04/noble-security [amd64])\n\
+pkg curl [8.5.0-2ubuntu10.5] (8.5.0-2ubuntu10.6 Ubuntu:24.04/noble-updates [amd64])\n",
+            "",
+        ),
+        |s| async move {
+            let u = server_status::system_updates(&*s).await?;
+            result(
+                &s,
+                &format!(
+                    "{}|{}|{}|{}|{}|{}|{}",
+                    n(u.os.clone()),
+                    n(u.kernel.clone()),
+                    b(u.apt),
+                    b(u.reboot),
+                    u.reboot_packages.join(","),
+                    n(u.lists_age_hours.map(|h| h.to_string())),
+                    b(u.refresh_failed)
+                ),
+            );
+            for p in &u.packages {
+                result(&s, &format!("{}|{}|{}|{}", p.name, n(p.installed.clone()), p.available, b(p.security)));
+            }
+            Ok(())
+        },
+    )
+    .await;
+    check(
         "server_status_images",
         reply(0, "image0 true|3.5.3|yes||3.5.4|\nimage2 false|1.6.3||||Docker Hub did not answer\n", ""),
         |s| async move {

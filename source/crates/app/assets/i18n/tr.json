@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane {client} adresinde. Octane CMS'i güncellemek için bu adımı yeniden çalıştır (git pull, npm install ve derleme).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Güncelleme: kontrol paneli seçilen dalın (main veya dev) yeni commit'lerini gösterir; Güncelle veya Araçlar → Octane CMS'i güncelle git pull, npm install, derleme ve yeniden başlatma yapar.",
   "git pull on the chosen branch, npm install, build, restart the service": "seçilen dalda git pull, npm install, derleme, servisi yeniden başlatma",
-  "npm install and build": "npm install ve derleme"
+  "npm install and build": "npm install ve derleme",
+  "... and {count} more": "... ve {count} tane daha",
+  "Asked for by: {packages}": "İsteyen: {packages}",
+  "Operating system": "İşletim sistemi",
+  "REBOOT NEEDED": "YENİDEN BAŞLATMA GEREKLİ",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Araçlar → Sistemi güncelle'yi çalıştırır: apt-get update, upgrade ve dist-upgrade. Otel çalışmaya devam eder; bazı güncellemeler sonrasında yeniden başlatma gerektirir.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "Paket listeleri yenilenemedi (apt meşgul ya da internet yok): bu, eski listelerden geliyor.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "Sunucu, önceki güncellemeleri tamamlamak için yeniden başlatılmayı bekliyor (sudo reboot, sana uygun olduğunda). Emülatör, MariaDB, NGINX ve Traefik kendiliğinden yeniden başlar.",
+  "The server's packages (apt), updated with Tools → Update system": "Sunucunun paketleri (apt), Araçlar → Sistemi güncelle ile güncellenir",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Bu sunucuda apt-get yok: yükleyici yalnızca Debian ve Ubuntu paketlerini bilir.",
+  "kernel {kernel}": "çekirdek {kernel}",
+  "{count} UPDATES": "{count} GÜNCELLEME",
+  "{count} UPDATES ({security} SECURITY)": "{count} GÜNCELLEME ({security} GÜVENLİK)"
 }

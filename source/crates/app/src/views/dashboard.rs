@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use aio_core::layout::AtomCmsPresence;
 use aio_core::ServerLayout;
-use aio_remote::server_status::{self, RepositoryUpdate, RepositoryVersion};
+use aio_remote::server_status::{self, RepositoryUpdate, RepositoryVersion, SystemUpdates};
 use eframe::egui::{self, Color32, RichText};
 use parking_lot::Mutex;
 
@@ -163,6 +163,7 @@ impl Dashboard {
         let versions = self.versions.lock().list.clone();
         let updates = session.as_ref().and_then(|_| tools.last_updates());
         let images = session.as_ref().and_then(|_| tools.last_images()).unwrap_or_default();
+        let system = session.as_ref().and_then(|_| tools.last_system());
         let rows: [(String, String, String, Icon, &str, String, Option<String>, Component); 4] = [
             (
                 COMPONENTS[0].0.into(),
@@ -358,8 +359,89 @@ impl Dashboard {
                 });
                 ui.add_space(8.0);
             }
+            if let Some(system) = &system {
+                system_row(ui, palette, shared, system);
+            }
         });
     }
+}
+
+/// The server's operating system: its pending package updates (security ones counted) and a waiting reboot.
+fn system_row(ui: &mut egui::Ui, palette: &Palette, shared: &Shared, system: &SystemUpdates) {
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        small_badge(ui, Icon::Cog, hex("#475569"), 34.0, 17.0);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.label(RichText::new(t("Operating system")).size(13.5).strong());
+            ui.label(RichText::new(t("The server's packages (apt), updated with Tools → Update system")).size(12.0).color(palette.muted));
+            let os = [system.os.clone(), system.kernel.as_ref().map(|k| tf("kernel {kernel}", &[("kernel", k)]))];
+            ui.label(RichText::new(os.into_iter().flatten().collect::<Vec<_>>().join("  ·  ")).size(11.5).monospace().color(palette.subtle));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(12.0);
+            if !system.apt {
+                chip(ui, t("NOT CHECKED"), palette.hover, palette.muted).on_hover_text(t("This server has no apt-get: the installer only knows Debian and Ubuntu packages."));
+                return;
+            }
+            if system.has_update()
+                && ui
+                    .add(widgets::primary_button(t("Update")))
+                    .on_hover_text(t("Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards."))
+                    .clicked()
+            {
+                shared.request(Request::UpdateSystem);
+            }
+            if system.reboot {
+                let mut tip = t("The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.").to_string();
+                if !system.reboot_packages.is_empty() {
+                    tip += &format!("\n\n{}", tf("Asked for by: {packages}", &[("packages", &system.reboot_packages.join(", "))]));
+                }
+                chip(ui, t("REBOOT NEEDED"), palette.warning_back, palette.warning_text).on_hover_text(tip);
+            }
+            if system.has_update() {
+                let count = system.packages.len().to_string();
+                let security = system.security();
+                let label = if security > 0 {
+                    tf("{count} UPDATES ({security} SECURITY)", &[("count", &count), ("security", &security.to_string())])
+                } else {
+                    tf("{count} UPDATES", &[("count", &count)])
+                };
+                chip(ui, &label, palette.warning_back, palette.warning_text).on_hover_text(package_list(system));
+            } else if !system.reboot {
+                let chip = chip(ui, t("UP TO DATE"), palette.success_back, palette.success_text);
+                if system.refresh_failed {
+                    chip.on_hover_text(t("The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists."));
+                }
+            }
+        });
+    });
+    ui.add_space(8.0);
+}
+
+/// The hover list of the pending packages: security ones first, at most 25.
+fn package_list(system: &SystemUpdates) -> String {
+    const SHOWN: usize = 25;
+    let mut lines: Vec<String> = system
+        .packages
+        .iter()
+        .take(SHOWN)
+        .map(|p| {
+            let version = match &p.installed {
+                Some(installed) => format!("{installed} → {}", p.available),
+                None => format!("{} ({})", p.available, t("new")),
+            };
+            format!("{}{}  {version}", if p.security { "⚠ " } else { "" }, p.name)
+        })
+        .collect();
+    if system.packages.len() > SHOWN {
+        lines.push(tf("... and {count} more", &[("count", &(system.packages.len() - SHOWN).to_string())]));
+    }
+    if system.refresh_failed {
+        lines.push(String::new());
+        lines.push(t("The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.").into());
+    }
+    lines.join("\n")
 }
 
 /// Octane and its renderer as one row: both counts, and the branch switch of either.

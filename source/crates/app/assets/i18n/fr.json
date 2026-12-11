@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane est sur {client}. Relance cette étape pour mettre à jour Octane CMS (git pull, npm install et build).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Mise à jour : le tableau de bord montre les nouveaux commits de la branche choisie (main ou dev) ; Mettre à jour ou Outils → Mettre à jour Octane CMS fait git pull, npm install, build et redémarrage.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull sur la branche choisie, npm install, build, redémarrer le service",
-  "npm install and build": "npm install et build"
+  "npm install and build": "npm install et build",
+  "... and {count} more": "... et {count} de plus",
+  "Asked for by: {packages}": "Demandé par : {packages}",
+  "Operating system": "Système d'exploitation",
+  "REBOOT NEEDED": "REDÉMARRAGE REQUIS",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Lance Outils → Mettre à jour le système : apt-get update, upgrade et dist-upgrade. L'hôtel continue de tourner ; certaines mises à jour demandent un redémarrage ensuite.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "Les listes de paquets n'ont pas pu être actualisées (apt est occupé, ou pas d'internet) : ceci vient des listes plus anciennes.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "Le serveur attend un redémarrage pour terminer des mises à jour précédentes (sudo reboot, quand ça te convient). L'émulateur, MariaDB, NGINX et Traefik redémarrent d'eux-mêmes.",
+  "The server's packages (apt), updated with Tools → Update system": "Les paquets du serveur (apt), mis à jour avec Outils → Mettre à jour le système",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Ce serveur n'a pas apt-get : l'installateur ne connaît que les paquets Debian et Ubuntu.",
+  "kernel {kernel}": "noyau {kernel}",
+  "{count} UPDATES": "{count} MISES À JOUR",
+  "{count} UPDATES ({security} SECURITY)": "{count} MISES À JOUR ({security} SÉCURITÉ)"
 }

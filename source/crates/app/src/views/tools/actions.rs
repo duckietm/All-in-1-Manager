@@ -17,7 +17,7 @@ use aio_remote::{
 };
 
 use super::modals::{self, WhitelistQuestion};
-use super::{check_quietly, confirm, load_images, progress_step, show_updates, size, Host, SharedState, Tool};
+use super::{check_quietly, confirm, load_images, load_system, progress_step, show_updates, size, Host, SharedState, Tool};
 use crate::gui::dialogs::Choice;
 use crate::gui::step::{Banner, StepUi};
 use crate::gui::widgets::ResultKind;
@@ -858,6 +858,7 @@ async fn check_updates(job: &Job) -> Result<()> {
     let log = run.logger();
     let updates = server_status::updates(server).await?;
     let images = load_images(server).await?;
+    let system = load_system(server).await;
     for image in &images {
         let state = match &image.problem {
             Some(problem) => problem.clone(),
@@ -887,7 +888,19 @@ async fn check_updates(job: &Job) -> Result<()> {
     if updates.is_empty() {
         log("  No hotel clones found on this server.");
     }
-    show_updates(&job.shared, &job.state, &job.server, updates.clone(), images);
+    match &system {
+        Some(system) if system.apt => log(&format!(
+            "  {} ({}): {} package update(s), {} security{}",
+            system.os.as_deref().unwrap_or("?"),
+            system.kernel.as_deref().unwrap_or("?"),
+            system.packages.len(),
+            system.security(),
+            if system.reboot { "; a reboot is needed" } else { "" }
+        )),
+        Some(system) => log(&format!("  {}: no apt-get, the system packages are not checked", system.os.as_deref().unwrap_or("?"))),
+        None => log("  The system packages could not be checked."),
+    }
+    show_updates(&job.shared, &job.state, &job.server, updates.clone(), images, system);
 
     let behind: Vec<_> = updates.iter().filter(|u| u.has_update()).collect();
     let switching: Vec<_> = updates.iter().filter(|u| u.switches_branch()).collect();
@@ -976,6 +989,8 @@ async fn update_system(job: &Job) -> Result<()> {
     } else {
         run.result(ResultKind::Success, t("The system is up to date"), t("All packages are updated (changed configuration files were kept)."));
     }
+    // The dashboard's Operating system row.
+    job.check_quietly().await;
     Ok(())
 }
 

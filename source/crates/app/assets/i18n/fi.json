@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane on osoitteessa {client}. Aja tämä vaihe uudelleen päivittääksesi Octane CMS:n (git pull, npm install ja käännös).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Päivitys: kojelauta näyttää valitun haaran (main tai dev) uudet commitit; Päivitä tai Työkalut → Päivitä Octane CMS tekee git pullin, npm install:n, käännöksen ja uudelleenkäynnistyksen.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull valitussa haarassa, npm install, käännös, palvelun uudelleenkäynnistys",
-  "npm install and build": "npm install ja käännös"
+  "npm install and build": "npm install ja käännös",
+  "... and {count} more": "... ja {count} muuta",
+  "Asked for by: {packages}": "Pyytäjä: {packages}",
+  "Operating system": "Käyttöjärjestelmä",
+  "REBOOT NEEDED": "UUDELLEENKÄYNNISTYS TARVITAAN",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Suorittaa Työkalut → Päivitä järjestelmä: apt-get update, upgrade ja dist-upgrade. Hotelli pysyy käynnissä; jotkin päivitykset vaativat sen jälkeen uudelleenkäynnistyksen.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "Pakettilistoja ei voitu päivittää (apt on varattu tai ei internetiä): tämä on vanhemmista listoista.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "Palvelin odottaa uudelleenkäynnistystä aiempien päivitysten viimeistelemiseksi (sudo reboot, kun sinulle sopii). Emulaattori, MariaDB, NGINX ja Traefik käynnistyvät itsestään uudelleen.",
+  "The server's packages (apt), updated with Tools → Update system": "Palvelimen paketit (apt), päivitetään kohdasta Työkalut → Päivitä järjestelmä",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Tällä palvelimella ei ole apt-getiä: asennusohjelma tuntee vain Debianin ja Ubuntun paketit.",
+  "kernel {kernel}": "ydin {kernel}",
+  "{count} UPDATES": "{count} PÄIVITYSTÄ",
+  "{count} UPDATES ({security} SECURITY)": "{count} PÄIVITYSTÄ ({security} TIETOTURVA)"
 }

@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane ist auf {client}. Führe diesen Schritt erneut aus, um Octane CMS zu aktualisieren (git pull, npm install und Build).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Aktualisieren: das Dashboard zeigt neue Commits des gewählten Branches (main oder dev); Aktualisieren oder Werkzeuge → Octane CMS aktualisieren macht git pull, npm install, Build und Neustart.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull auf dem gewählten Branch, npm install, Build, Dienst neu starten",
-  "npm install and build": "npm install und Build"
+  "npm install and build": "npm install und Build",
+  "... and {count} more": "... und {count} weitere",
+  "Asked for by: {packages}": "Angefordert von: {packages}",
+  "Operating system": "Betriebssystem",
+  "REBOOT NEEDED": "NEUSTART NÖTIG",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Führt Tools → System aktualisieren aus: apt-get update, upgrade und dist-upgrade. Das Hotel läuft weiter; manche Updates brauchen danach einen Neustart.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "Die Paketlisten konnten nicht aktualisiert werden (apt ist beschäftigt oder kein Internet): dies stammt aus den älteren Listen.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "Der Server wartet auf einen Neustart, um frühere Updates abzuschließen (sudo reboot, wenn es dir passt). Emulator, MariaDB, NGINX und Traefik starten von selbst wieder.",
+  "The server's packages (apt), updated with Tools → Update system": "Die Pakete des Servers (apt), aktualisiert mit Tools → System aktualisieren",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Dieser Server hat kein apt-get: Der Installer kennt nur Debian- und Ubuntu-Pakete.",
+  "kernel {kernel}": "Kernel {kernel}",
+  "{count} UPDATES": "{count} UPDATES",
+  "{count} UPDATES ({security} SECURITY)": "{count} UPDATES ({security} SICHERHEIT)"
 }

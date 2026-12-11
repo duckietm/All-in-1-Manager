@@ -4528,5 +4528,17 @@
   "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).": "Octane está en {client}. Ejecuta este paso de nuevo para actualizar Octane CMS (git pull, npm install y build).",
   "Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart.": "Actualizar: el panel muestra los commits nuevos de la rama elegida (main o dev); Actualizar o Herramientas → Actualizar Octane CMS hace git pull, npm install, build y reinicio.",
   "git pull on the chosen branch, npm install, build, restart the service": "git pull en la rama elegida, npm install, build, reiniciar el servicio",
-  "npm install and build": "npm install y build"
+  "npm install and build": "npm install y build",
+  "... and {count} more": "... y {count} más",
+  "Asked for by: {packages}": "Solicitado por: {packages}",
+  "Operating system": "Sistema operativo",
+  "REBOOT NEEDED": "REINICIO NECESARIO",
+  "Runs Tools → Update system: apt-get update, upgrade and dist-upgrade. The hotel keeps running; some updates need a reboot afterwards.": "Ejecuta Herramientas → Actualizar sistema: apt-get update, upgrade y dist-upgrade. El hotel sigue funcionando; algunas actualizaciones necesitan un reinicio después.",
+  "The package lists could not be refreshed (apt is busy, or no internet): this is from the older lists.": "No se pudieron actualizar las listas de paquetes (apt está ocupado, o no hay internet): esto viene de las listas más antiguas.",
+  "The server waits for a reboot to finish earlier updates (sudo reboot, when it suits you). The emulator, MariaDB, NGINX and Traefik start again by themselves.": "El servidor espera un reinicio para terminar actualizaciones anteriores (sudo reboot, cuando te venga bien). El emulador, MariaDB, NGINX y Traefik vuelven a arrancar solos.",
+  "The server's packages (apt), updated with Tools → Update system": "Los paquetes del servidor (apt), actualizados con Herramientas → Actualizar sistema",
+  "This server has no apt-get: the installer only knows Debian and Ubuntu packages.": "Este servidor no tiene apt-get: el instalador solo conoce paquetes de Debian y Ubuntu.",
+  "kernel {kernel}": "kernel {kernel}",
+  "{count} UPDATES": "{count} ACTUALIZACIONES",
+  "{count} UPDATES ({security} SECURITY)": "{count} ACTUALIZACIONES ({security} SEGURIDAD)"
 }

@@ -526,6 +526,117 @@ pub fn parse_images(output: &str) -> Vec<ImageStatus> {
     list
 }
 
+/// One package an upgrade would change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPackage {
+    pub name: String,
+    pub installed: Option<String>,
+    pub available: String,
+    pub security: bool,
+}
+
+/// The operating system and its pending updates (what Tools → Update system would install).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SystemUpdates {
+    /// PRETTY_NAME of /etc/os-release, such as "Ubuntu 24.04.3 LTS".
+    pub os: Option<String>,
+    pub kernel: Option<String>,
+    /// False on a system without apt: nothing is checked.
+    pub apt: bool,
+    pub packages: Vec<PendingPackage>,
+    pub reboot: bool,
+    /// The packages that asked for the reboot.
+    pub reboot_packages: Vec<String>,
+    /// How old the package lists are, in hours, after the check (None: unknown).
+    pub lists_age_hours: Option<i64>,
+    /// Refreshing the package lists failed (apt busy, no internet): the result is from the older lists.
+    pub refresh_failed: bool,
+}
+
+impl SystemUpdates {
+    pub fn security(&self) -> usize {
+        self.packages.iter().filter(|p| p.security).count()
+    }
+
+    pub fn has_update(&self) -> bool {
+        !self.packages.is_empty()
+    }
+}
+
+// The package lists are refreshed (apt-get update) when they are older than 6 hours, so "up to date" is not just old
+// lists; a busy apt (unattended-upgrades) is not waited for. Then the simulation Update system's dist-upgrade would
+// do: nothing is installed. "Inst name [installed] (available suite [arch])" lines.
+const SYSTEM_UPDATES: &str = r#"[ -r /etc/os-release ] && . /etc/os-release
+echo "os $PRETTY_NAME"
+echo "kernel $(uname -r)"
+if [ -f /var/run/reboot-required ]; then
+  echo "reboot yes"
+  echo "rebootpkgs $(sort -u /var/run/reboot-required.pkgs 2>/dev/null | head -20 | tr '\n' ' ')"
+fi
+command -v apt-get >/dev/null 2>&1 || exit 0
+echo "apt yes"
+lists_age() {
+  newest=$(find /var/lib/apt/lists -maxdepth 1 -name '*Release' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1)
+  [ -n "$newest" ] && echo $(( ($(date +%s) - newest) / 3600 ))
+}
+age=$(lists_age)
+if [ -z "$age" ] || [ "$age" -ge 6 ]; then
+  if timeout 120 apt-get update -qq -o DPkg::Lock::Timeout=0 >/dev/null 2>&1; then age=$(lists_age); else echo "refreshfailed yes"; fi
+fi
+echo "listsage $age"
+apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | sed -n 's/^Inst //p' | sed 's/^/pkg /'
+true"#;
+
+/// The command [`system_updates`] runs.
+pub fn system_updates_script() -> String {
+    SYSTEM_UPDATES.to_string()
+}
+
+/// The operating system, its pending updates (security ones marked) and whether it waits for a reboot. Only the
+/// package lists may be refreshed; nothing is installed.
+pub async fn system_updates(server: &dyn Server) -> Result<SystemUpdates> {
+    let result = server.run_as_root(&system_updates_script()).await?;
+    Ok(parse_system_updates(&result.output))
+}
+
+pub fn parse_system_updates(output: &str) -> SystemUpdates {
+    let mut updates = SystemUpdates::default();
+    for line in output.split('\n').map(|l| l.trim_end_matches('\r')) {
+        let Some((key, value)) = line.split_once(' ') else { continue };
+        let value = value.trim();
+        match key {
+            "os" if !value.is_empty() => updates.os = Some(value.to_string()),
+            "kernel" if !value.is_empty() => updates.kernel = Some(value.to_string()),
+            "apt" => updates.apt = value == "yes",
+            "reboot" => updates.reboot = value == "yes",
+            "rebootpkgs" => updates.reboot_packages = value.split_whitespace().map(str::to_string).collect(),
+            "listsage" => updates.lists_age_hours = value.parse().ok(),
+            "refreshfailed" => updates.refresh_failed = value == "yes",
+            "pkg" => updates.packages.extend(pending_package(value)),
+            _ => {}
+        }
+    }
+    updates.packages.sort_by(|a, b| b.security.cmp(&a.security).then_with(|| a.name.cmp(&b.name)));
+    updates
+}
+
+// "name [installed] (available suite [arch])", or without "[installed]" for a new package.
+fn pending_package(line: &str) -> Option<PendingPackage> {
+    let (name, rest) = line.split_once(' ')?;
+    let rest = rest.trim();
+    let (installed, rest) = match rest.strip_prefix('[') {
+        Some(after) => {
+            let (installed, rest) = after.split_once(']')?;
+            (Some(installed.to_string()), rest.trim())
+        }
+        None => (None, rest),
+    };
+    let inner = rest.strip_prefix('(')?.rsplit_once(')')?.0;
+    let (available, origin) = inner.split_once(' ').unwrap_or((inner, ""));
+    let origin = origin.to_lowercase();
+    Some(PendingPackage { name: name.to_string(), installed, available: available.to_string(), security: origin.contains("-security") || origin.contains("debian-security") })
+}
+
 // "key value" lines; a key without a value is left out.
 fn key_values(output: &str) -> HashMap<String, String> {
     let mut values = HashMap::new();
@@ -698,6 +809,30 @@ repo2 HEAD||x|\n";
         assert_eq!(updates[2].behind, 0);
         let switching = RepositoryUpdate { target: Some("dev".into()), ..updates[0].clone() };
         assert!(switching.switches_branch());
+    }
+
+    #[test]
+    fn parses_system_updates() {
+        let output = "os Ubuntu 24.04.3 LTS\nkernel 6.8.0-49-generic\nreboot yes\nrebootpkgs linux-image-6.8.0-50-generic \napt yes\nlistsage 0\n\
+pkg openssl [3.0.13-0ubuntu3.4] (3.0.13-0ubuntu3.5 Ubuntu:24.04/noble-security [amd64])\n\
+pkg curl [8.5.0-2ubuntu10.5] (8.5.0-2ubuntu10.6 Ubuntu:24.04/noble-updates [amd64])\n\
+pkg linux-image-6.8.0-50-generic (6.8.0-50.51 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n\
+pkg libc6 [2.36-9+deb12u8] (2.36-9+deb12u9 Debian-Security:12/stable-security [amd64]) []\n\
+pkg broken\n";
+        let u = parse_system_updates(output);
+        assert_eq!(u.os.as_deref(), Some("Ubuntu 24.04.3 LTS"));
+        assert_eq!(u.kernel.as_deref(), Some("6.8.0-49-generic"));
+        assert!(u.apt && u.reboot && !u.refresh_failed);
+        assert_eq!(u.reboot_packages, ["linux-image-6.8.0-50-generic"]);
+        assert_eq!(u.lists_age_hours, Some(0));
+        let names: Vec<&str> = u.packages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["libc6", "linux-image-6.8.0-50-generic", "openssl", "curl"]);
+        assert_eq!(u.security(), 3);
+        assert_eq!(u.packages[1].installed, None);
+        assert_eq!(u.packages[3].installed.as_deref(), Some("8.5.0-2ubuntu10.5"));
+        assert_eq!(u.packages[3].available, "8.5.0-2ubuntu10.6");
+        let none = parse_system_updates("os Debian GNU/Linux 12 (bookworm)\nkernel 6.1.0\napt yes\nlistsage 2\nrefreshfailed yes\n");
+        assert!(!none.has_update() && none.refresh_failed && !none.reboot);
     }
 
     #[test]

@@ -108,6 +108,8 @@ pub enum Request {
     /// Restart a Docker service on the Tools page, so it runs the newer image that is already downloaded.
     Restart(views::tools::Component),
     RestartForLook,
+    /// Run Update system on the Tools page (the dashboard's Operating system row).
+    UpdateSystem,
     /// Fetch GitHub again for the dashboard's card.
     CheckUpdates,
     /// Refresh client cache on the Tools page (the dashboard's button).
@@ -1066,6 +1068,12 @@ impl App {
                     if !self.any_busy() && self.shared.session().is_some() {
                         self.go(Page::Tools);
                         self.tools.update(component, &self.shared);
+                    }
+                }
+                Request::UpdateSystem => {
+                    if !self.any_busy() && self.shared.session().is_some() {
+                        self.go(Page::Tools);
+                        self.tools.update_system(&self.shared);
                     }
                 }
                 Request::Restart(component) => {

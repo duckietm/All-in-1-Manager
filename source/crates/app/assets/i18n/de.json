@@ -4587,5 +4587,6 @@
   "ufw is off: Enable firewall switches the rules on.": "ufw ist aus: Firewall aktivieren schaltet die Regeln ein.",
   "ufw is off: the rules take effect when Enable firewall switches it on.": "ufw ist aus: Die Regeln gelten, sobald Firewall aktivieren es einschaltet.",
   "{added} added, {removed} removed": "{added} hinzugefügt, {removed} entfernt",
-  "{port} (TCP and UDP)": "{port} (TCP und UDP)"
+  "{port} (TCP and UDP)": "{port} (TCP und UDP)",
+  "AppArmor blocks who, which fills the kernel log": "AppArmor blockiert who, was das Kernel-Log füllt"
 }

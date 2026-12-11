@@ -708,6 +708,14 @@ Nothing to fill in.
 3. **TCP stack** in `/etc/sysctl.conf` (a `.bak-<time>` copy first; existing lines for these keys are replaced) and
    applied right away: `net.ipv4.tcp_syncookies=1`, `net.ipv4.tcp_max_syn_backlog=2048`,
    `net.ipv4.tcp_synack_retries=3`.
+   **AppArmor and `who`** (Ubuntu 26.04): its new profile for `who` may not read `/etc/passwd` and
+   `/etc/nsswitch.conf`, so every `who` (Tools → Server status runs it for the logged-in users) adds
+   `apparmor="DENIED" ... profile="who"` lines to the kernel log. The step adds `include <abstractions/nameservice>`
+   to `/etc/apparmor.d/local/who` (the profile's own place for local additions; the shipped profile is not changed)
+   and reloads the profile. A profile without that include, or one that does not load with it, is switched off
+   instead (`/etc/apparmor.d/disable/who`); every other profile stays. Servers without that profile are not touched,
+   and the step shows as not done on a server where `who` is still blocked, so running it again fixes an existing
+   server.
 4. **Firewall (ufw)**, from a clean rule set (ufw keeps the old rules as `/etc/ufw/*.rules.<date>`):
    ```
    ufw default deny incoming

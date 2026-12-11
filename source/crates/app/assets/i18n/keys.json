@@ -321,6 +321,7 @@
   "Answers on 127.0.0.1:85 (HTTP {code}).",
   "Answers on 127.0.0.1:85/client/ (HTTP {code}).",
   "Any day",
+  "AppArmor blocks who, which fills the kernel log",
   "Applied. Save FurnitureData.json to write it.",
   "Apply",
   "Apply again",

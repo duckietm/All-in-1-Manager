@@ -4587,5 +4587,6 @@
   "ufw is off: Enable firewall switches the rules on.": "ufw kapalı: Güvenlik duvarını etkinleştir kuralları açar.",
   "ufw is off: the rules take effect when Enable firewall switches it on.": "ufw kapalı: kurallar Güvenlik duvarını etkinleştir onu açınca geçerli olur.",
   "{added} added, {removed} removed": "{added} eklendi, {removed} kaldırıldı",
-  "{port} (TCP and UDP)": "{port} (TCP ve UDP)"
+  "{port} (TCP and UDP)": "{port} (TCP ve UDP)",
+  "AppArmor blocks who, which fills the kernel log": "AppArmor who'yu engelliyor, bu da çekirdek günlüğünü dolduruyor"
 }

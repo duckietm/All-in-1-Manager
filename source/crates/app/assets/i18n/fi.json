@@ -4587,5 +4587,6 @@
   "ufw is off: Enable firewall switches the rules on.": "ufw on pois päältä: Ota palomuuri käyttöön kytkee säännöt päälle.",
   "ufw is off: the rules take effect when Enable firewall switches it on.": "ufw on pois päältä: säännöt tulevat voimaan, kun Ota palomuuri käyttöön kytkee sen päälle.",
   "{added} added, {removed} removed": "{added} lisätty, {removed} poistettu",
-  "{port} (TCP and UDP)": "{port} (TCP ja UDP)"
+  "{port} (TCP and UDP)": "{port} (TCP ja UDP)",
+  "AppArmor blocks who, which fills the kernel log": "AppArmor estää who-komennon, mikä täyttää ytimen lokin"
 }

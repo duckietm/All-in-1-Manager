@@ -146,6 +146,8 @@ impl InstallStep for HardenStep {
             t("Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare")
         } else if state.polaris_open_to_all {
             t("Polaris' port 2096 is open to everyone")
+        } else if state.who_blocked {
+            t("AppArmor blocks who, which fills the kernel log")
         } else if state.ufw_active {
             t("The firewall is on, but not set up by this step")
         } else {
@@ -200,6 +202,8 @@ impl InstallStep for HardenStep {
         }
 
         harden::configure_sysctl(server, &log).await?;
+        // Ubuntu 26.04: who (Server status) may read the user database instead of filling the kernel log with denials.
+        harden::fix_apparmor_who(server, &log).await?;
         ui.done(t("SYN cookies on"));
 
         // Firewall last: the rest needs nothing from the internet.

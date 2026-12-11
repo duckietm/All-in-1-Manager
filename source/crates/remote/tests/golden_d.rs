@@ -81,7 +81,7 @@ dns={} dnscf={} client={} complete={} problem={}",
 
 fn describe_harden(s: &HardenState) -> String {
     format!(
-        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} webopen={} webcf={} polarisopen={} webrules={} expected={} readable={} complete={}",
+        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} webopen={} webcf={} polarisopen={} webrules={} whoblocked={} expected={} readable={} complete={}",
         or_null(s.site.as_ref().map(|s| s.address.as_str())),
         yes_no(s.ufw_active),
         yes_no(s.deny_incoming),
@@ -97,6 +97,7 @@ fn describe_harden(s: &HardenState) -> String {
         s.cloudflare_web_rules,
         yes_no(s.polaris_open_to_all),
         yes_no(s.web_rules_follow_site()),
+        yes_no(s.who_blocked),
         or_null(s.expected_whitelist().as_deref()),
         yes_no(s.visitor_ips_readable()),
         yes_no(s.is_complete())
@@ -224,6 +225,7 @@ rule=allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare
     .await;
     check("harden_disable_firewall", None, |s| async move { harden::disable_firewall(&*s, &log).await }).await;
     check("harden_configure_sysctl", None, |s| async move { harden::configure_sysctl(&*s, &log).await }).await;
+    check("harden_fix_apparmor_who", None, |s| async move { harden::fix_apparmor_who(&*s, &log).await }).await;
 }
 
 /// Needs web_access::polaris_trusted_proxies and emulator::set_settings from other groups.

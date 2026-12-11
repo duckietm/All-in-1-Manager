@@ -3,6 +3,7 @@
 //! puts one in the page's state and awaits the answer; the page draws it as a modal.
 
 use aio_remote::fail2ban;
+use aio_remote::firewall::{FirewallState, NewRule, Owner, Rule};
 use eframe::egui::{self, RichText};
 use tokio::sync::oneshot;
 
@@ -21,6 +22,23 @@ pub struct Changes {
 pub enum Modal {
     Whitelist(WhitelistModal),
     Password(PasswordModal),
+    Firewall(FirewallModal),
+}
+
+/// What the firewall dialog changes: the rules to remove (indexes into the state's rules) and the rules to add.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirewallChanges {
+    pub remove: Vec<usize>,
+    pub add: Vec<NewRule>,
+}
+
+pub struct FirewallModal {
+    state: FirewallState,
+    remove: Vec<bool>,
+    add: Vec<NewRule>,
+    draft: NewRule,
+    error: String,
+    reply: Option<oneshot::Sender<Option<FirewallChanges>>>,
 }
 
 pub struct WhitelistModal {
@@ -73,6 +91,56 @@ pub async fn ask_whitelist(state: &SharedState, ctx: &egui::Context, question: W
     }));
     ctx.request_repaint();
     receiver.await.ok().flatten()
+}
+
+/// The firewall rules dialog; None when cancelled or nothing changed.
+pub async fn ask_firewall(state: &SharedState, ctx: &egui::Context, firewall: FirewallState) -> Option<FirewallChanges> {
+    let (sender, receiver) = oneshot::channel();
+    state.lock().modal = Some(Modal::Firewall(FirewallModal {
+        remove: vec![false; firewall.rules.len()],
+        state: firewall,
+        add: Vec::new(),
+        draft: empty_draft(),
+        error: String::new(),
+        reply: Some(sender),
+    }));
+    ctx.request_repaint();
+    receiver.await.ok().flatten()
+}
+
+fn empty_draft() -> NewRule {
+    NewRule { action: "allow".into(), port: String::new(), protocol: "tcp".into(), from: String::new(), comment: String::new() }
+}
+
+/// What Save does: Err(problem) keeps the dialog open, Ok(None) closes it without changes.
+pub fn firewall_changes(state: &FirewallState, remove: &[bool], add: &[NewRule]) -> Result<Option<FirewallChanges>, String> {
+    let remove: Vec<usize> = remove.iter().enumerate().filter(|(_, ticked)| **ticked).map(|(i, _)| i).collect();
+    if remove.is_empty() && add.is_empty() {
+        return Ok(None);
+    }
+    if let Some(problem) = state.removal_problem(&remove, add) {
+        return Err(problem);
+    }
+    Ok(Some(FirewallChanges { remove, add: add.to_vec() }))
+}
+
+/// The port column: "22/tcp", "80,443/tcp", an application profile, or every port.
+pub fn rule_target(rule: &Rule) -> String {
+    match (&rule.app, &rule.port, &rule.protocol) {
+        (Some(app), _, _) => app.clone(),
+        (None, Some(port), Some(protocol)) => format!("{port}/{protocol}"),
+        (None, Some(port), None) => tf("{port} (TCP and UDP)", &[("port", port)]),
+        (None, None, _) => t("every port").into(),
+    }
+}
+
+fn owner_label(owner: Owner) -> &'static str {
+    match owner {
+        Owner::Ssh => t("SSH (Harden step)"),
+        Owner::Cloudflare => t("Cloudflare (Web access)"),
+        Owner::Traefik => t("Traefik (Web access)"),
+        Owner::WebsocketProxy => t("Websocket proxy"),
+    }
 }
 
 /// Asks for a password, twice when `confirm` is set; None when cancelled.
@@ -146,6 +214,7 @@ pub fn show(ctx: &egui::Context, palette: &Palette, state: &SharedState) {
     let open = match &mut modal {
         Modal::Whitelist(dialog) => show_whitelist(ctx, palette, dialog),
         Modal::Password(dialog) => show_password(ctx, palette, dialog),
+        Modal::Firewall(dialog) => show_firewall(ctx, palette, dialog),
     };
     if open {
         let mut s = state.lock();
@@ -208,6 +277,176 @@ fn show_whitelist(ctx: &egui::Context, palette: &Palette, dialog: &mut Whitelist
             if ui.add(widgets::primary_button(t("Save"))).clicked() {
                 let picked = dialog.banned.iter().filter(|(_, ticked)| *ticked).map(|(a, _)| a.clone()).collect();
                 match whitelist_changes(&dialog.text, &dialog.current, dialog.configured, picked) {
+                    Err(problem) => dialog.error = problem,
+                    Ok(changes) => answer = Some(changes),
+                }
+            }
+            if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
+                answer = Some(None);
+            }
+        });
+    });
+    if answer.is_none() && modal.should_close() {
+        answer = Some(None);
+    }
+    match answer {
+        Some(changes) => {
+            if let Some(reply) = dialog.reply.take() {
+                let _ = reply.send(changes);
+            }
+            false
+        }
+        None => true,
+    }
+}
+
+fn action_color(palette: &Palette, action: &str) -> egui::Color32 {
+    match action {
+        "deny" | "reject" => palette.error_text,
+        "limit" => palette.warning_text,
+        _ => palette.success_text,
+    }
+}
+
+/// True while it stays open.
+fn show_firewall(ctx: &egui::Context, palette: &Palette, dialog: &mut FirewallModal) -> bool {
+    let mut answer: Option<Option<FirewallChanges>> = None;
+    let modal = egui::Modal::new(egui::Id::new("tools-firewall")).frame(frame(palette)).show(ctx, |ui| {
+        ui.set_width(720.0);
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.label(RichText::new("ufw").size(11.5).color(palette.subtle));
+        ui.label(widgets::title_text(t("Firewall rules"), 20.0));
+        let mut status = if dialog.state.active { t("ufw is on.").to_string() } else { t("ufw is off: the rules take effect when Enable firewall switches it on.").to_string() };
+        status += " ";
+        status += t("ufw checks the rules from the top; the first one that matches decides. Deny and reject rules are put at the top.");
+        widgets::text(ui, &status, 13.0);
+        let client = dialog.state.client_ip.clone();
+        let ssh_ports = dialog.state.ssh_ports.clone();
+        egui::ScrollArea::vertical().id_salt("firewall-rules").max_height(260.0).show(ui, |ui| {
+            if dialog.state.rules.is_empty() {
+                ui.label(RichText::new(t("There are no rules yet.")).size(12.5).color(palette.subtle));
+            }
+            egui::Grid::new("firewall-grid").num_columns(5).spacing([14.0, 6.0]).striped(true).show(ui, |ui| {
+                ui.label(RichText::new(t("Remove")).size(11.5).color(palette.subtle));
+                ui.label(RichText::new(t("Action")).size(11.5).color(palette.subtle));
+                ui.label(RichText::new(t("Port")).size(11.5).color(palette.subtle));
+                ui.label(RichText::new(t("From")).size(11.5).color(palette.subtle));
+                ui.label(RichText::new(t("Comment")).size(11.5).color(palette.subtle));
+                ui.end_row();
+                for (rule, ticked) in dialog.state.rules.iter().zip(dialog.remove.iter_mut()) {
+                    let check = ui.add_enabled(rule.delete.is_some(), egui::Checkbox::without_text(ticked));
+                    if rule.delete.is_none() {
+                        check.on_disabled_hover_text(t("This rule has characters the app does not pass on: remove it in the SSH terminal (sudo ufw delete ...)."));
+                    }
+                    let mut action = rule.action.to_uppercase();
+                    if !rule.incoming {
+                        action += " OUT";
+                    }
+                    ui.label(RichText::new(action).size(12.0).strong().monospace().color(action_color(palette, &rule.action)));
+                    let mut target = rule_target(rule);
+                    if let Some(interface) = &rule.interface {
+                        target += &format!(" ({interface})");
+                    }
+                    ui.label(RichText::new(target).size(12.5).monospace());
+                    let from = match &rule.from {
+                        Some(from) if client.as_deref().is_some_and(|c| aio_remote::firewall::network_contains(from, c)) => {
+                            tf("{address} (this computer)", &[("address", from)])
+                        }
+                        Some(from) => from.clone(),
+                        None => t("anywhere").into(),
+                    };
+                    ui.label(RichText::new(from).size(12.5).monospace());
+                    let mut comment = rule.comment.clone().unwrap_or_default();
+                    if let Some(owner) = rule.owner() {
+                        comment = if comment.is_empty() { owner_label(owner).into() } else { format!("{comment}  ·  {}", owner_label(owner)) };
+                    }
+                    let ssh = ssh_ports.iter().any(|&p| rule.lets_ssh_in(p, client.as_deref()));
+                    if ssh {
+                        comment += &format!("  ·  {}", t("lets you in over SSH"));
+                    }
+                    ui.label(RichText::new(comment).size(12.0).color(palette.muted));
+                    ui.end_row();
+                }
+                let mut drop = None;
+                for (i, rule) in dialog.add.iter().enumerate() {
+                    if ui.small_button("✕").on_hover_text(t("Do not add this rule")).clicked() {
+                        drop = Some(i);
+                    }
+                    ui.label(RichText::new(rule.action.to_uppercase()).size(12.0).strong().monospace().color(action_color(palette, &rule.action)));
+                    let target = match (rule.port.is_empty(), rule.protocol.is_empty()) {
+                        (true, _) => t("every port").to_string(),
+                        (false, false) => format!("{}/{}", rule.port, rule.protocol),
+                        (false, true) => tf("{port} (TCP and UDP)", &[("port", &rule.port)]),
+                    };
+                    ui.label(RichText::new(target).size(12.5).monospace());
+                    ui.label(RichText::new(if rule.from.is_empty() { t("anywhere").to_string() } else { rule.from.clone() }).size(12.5).monospace());
+                    ui.label(RichText::new(format!("{}  ·  {}", rule.comment, t("new, added on Save"))).size(12.0).color(palette.success_text));
+                    ui.end_row();
+                }
+                if let Some(i) = drop {
+                    dialog.add.remove(i);
+                }
+            });
+        });
+        let removing = dialog.remove.iter().zip(&dialog.state.rules).filter(|(t, _)| **t).map(|(_, r)| r).collect::<Vec<_>>();
+        if removing.iter().any(|r| matches!(r.owner(), Some(Owner::Cloudflare | Owner::Traefik))) {
+            widgets::muted(ui, palette, t("The Web access step sets the rules for 80 and 443 again the next time it runs."), 12.0);
+        }
+
+        ui.label(RichText::new(t("Add a rule")).size(12.0).strong().color(palette.muted));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("firewall-action").selected_text(dialog.draft.action.to_uppercase()).width(90.0).show_ui(ui, |ui| {
+                for (value, label) in [("allow", "ALLOW"), ("limit", "LIMIT"), ("deny", "DENY"), ("reject", "REJECT")] {
+                    ui.selectable_value(&mut dialog.draft.action, value.to_string(), label);
+                }
+            });
+            ui.add(egui::TextEdit::singleline(&mut dialog.draft.port).hint_text(t("port, 80,443 or 27000:27015")).desired_width(170.0));
+            let protocol = match dialog.draft.protocol.as_str() {
+                "tcp" => "TCP",
+                "udp" => "UDP",
+                _ => t("TCP and UDP"),
+            };
+            egui::ComboBox::from_id_salt("firewall-protocol").selected_text(protocol).width(100.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut dialog.draft.protocol, "tcp".to_string(), "TCP");
+                ui.selectable_value(&mut dialog.draft.protocol, "udp".to_string(), "UDP");
+                ui.selectable_value(&mut dialog.draft.protocol, String::new(), t("TCP and UDP"));
+            });
+            ui.add(egui::TextEdit::singleline(&mut dialog.draft.from).hint_text(t("from: anywhere, or an IP / network")).desired_width(200.0));
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut dialog.draft.comment).hint_text(t("comment (optional)")).desired_width(300.0));
+            if let Some(ip) = client.clone() {
+                if ui.add(widgets::secondary_button(&tf("From my IP ({ip})", &[("ip", &ip)]))).clicked() {
+                    dialog.draft.from = ip;
+                }
+            }
+            if ui.add(widgets::secondary_button(t("Add"))).clicked() {
+                let mut draft = dialog.draft.clone();
+                draft.port = draft.port.trim().to_string();
+                draft.from = draft.from.trim().to_string();
+                draft.comment = draft.comment.trim().to_string();
+                match draft.problem(&ssh_ports, client.as_deref()) {
+                    Some(problem) => dialog.error = problem,
+                    None => {
+                        dialog.add.push(draft);
+                        dialog.draft = empty_draft();
+                        dialog.error.clear();
+                    }
+                }
+            }
+        });
+        widgets::muted(
+            ui,
+            palette,
+            t("ALLOW lets in, LIMIT lets in but blocks an address that tries 6 times in 30 seconds (for SSH), DENY drops, REJECT refuses. Empty port: every port (only with an address). MariaDB and the emulator's ports should stay closed."),
+            12.0,
+        );
+        if !dialog.error.is_empty() {
+            ui.label(RichText::new(&dialog.error).size(12.5).color(palette.error_text));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui.add(widgets::primary_button(t("Save"))).clicked() {
+                match firewall_changes(&dialog.state, &dialog.remove, &dialog.add) {
                     Err(problem) => dialog.error = problem,
                     Ok(changes) => answer = Some(changes),
                 }
@@ -314,6 +553,16 @@ mod tests {
         assert_eq!(add_address("", "1.2.3.4"), "1.2.3.4");
         assert_eq!(add_address("10.0.0.1\n", "1.2.3.4"), "10.0.0.1\n1.2.3.4");
         assert_eq!(add_address("1.2.3.4", "1.2.3.4"), "1.2.3.4");
+    }
+
+    #[test]
+    fn firewall_save() {
+        let state = aio_remote::firewall::parse_state("ssh=22\nrule=limit 22/tcp\nrule=allow 8080\n");
+        assert_eq!(firewall_changes(&state, &[false, false], &[]), Ok(None));
+        assert!(firewall_changes(&state, &[true, false], &[]).is_err(), "the only SSH rule");
+        assert_eq!(firewall_changes(&state, &[false, true], &[]), Ok(Some(FirewallChanges { remove: vec![1], add: vec![] })));
+        assert_eq!(rule_target(&state.rules[0]), "22/tcp");
+        assert_eq!(rule_target(&state.rules[1]), "8080 (TCP and UDP)");
     }
 
     #[test]

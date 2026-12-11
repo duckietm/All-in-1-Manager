@@ -5,6 +5,7 @@ mod common;
 use aio_core::keys::AuthorizedKey;
 use aio_remote::crowdsec::{self, CrowdSecSettings, CrowdSecState};
 use aio_remote::fail2ban::{self, Fail2BanSettings, Fail2BanState};
+use aio_remote::firewall;
 use aio_remote::harden::{self, HardenState};
 use aio_remote::recorder::Recorder;
 use aio_remote::root_authorized_keys::{self, AuthorizedKeysMode};
@@ -140,6 +141,46 @@ async fn harden_scenarios() {
         let state = harden::inspect(&*s).await?;
         result(&s, &describe_harden(&state));
         Ok(())
+    })
+    .await;
+    check(
+        "firewall_inspect",
+        answer(&[
+            (
+                "ufw show added",
+                "installed=yes\nactive=yes\nmanaged=yes\nssh=22 \nrule=limit 22/tcp comment 'Rate limit for openssh server'\n\
+rule=allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare'\nrule=deny from 198.51.100.7\n",
+            ),
+            ("SSH_CLIENT", "client=203.0.113.9\n"),
+        ]),
+        |s| async move {
+            let state = firewall::inspect(&*s).await?;
+            result(
+                &s,
+                &format!(
+                    "installed={} active={} managed={} ssh={:?} client={}",
+                    yes_no(state.installed),
+                    yes_no(state.active),
+                    yes_no(state.managed),
+                    state.ssh_ports,
+                    or_null(state.client_ip.as_deref())
+                ),
+            );
+            for rule in &state.rules {
+                result(&s, &format!("{} | delete={}", rule.text, or_null(rule.delete.as_deref())));
+            }
+            Ok(())
+        },
+    )
+    .await;
+    check("firewall_apply", None, |s| async move {
+        let state = firewall::parse_state("rule=allow 8080 comment 'old'\nrule=allow 'Nginx Full'\n");
+        let removed: Vec<&firewall::Rule> = state.rules.iter().collect();
+        let add = [
+            firewall::NewRule { action: "allow".into(), port: "27000:27015".into(), protocol: "udp".into(), from: String::new(), comment: "Game".into() },
+            firewall::NewRule { action: "deny".into(), port: String::new(), protocol: String::new(), from: "198.51.100.7".into(), comment: String::new() },
+        ];
+        firewall::apply(&*s, &removed, &add, &log).await
     })
     .await;
     check("harden_inspect_empty", None, |s| async move {

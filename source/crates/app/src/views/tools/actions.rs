@@ -12,7 +12,7 @@ use aio_core::{backup, DatabaseCredentials, ServerLayout};
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
-    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
+    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, firewall, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
     server_status, server_tools, web_access, Server, ServerError,
 };
 
@@ -125,6 +125,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::RestartTraefik => restart_traefik(job).await,
         Tool::RestartAll => restart_all(job).await,
         Tool::FixVisitorIps => fix_visitor_ips(job).await,
+        Tool::FirewallRules => firewall_rules(job).await,
         Tool::EnableFirewall => enable_firewall(job).await,
         Tool::DisableFirewall => disable_firewall(job).await,
         Tool::Fail2Ban => fail2ban_tool(job).await,
@@ -198,6 +199,33 @@ async fn restart_traefik(job: &Job) -> Result<()> {
     run.result(ResultKind::Success, t("Traefik is running again"), t("It answers on ports 80 and 443 again."));
     // It now runs the newest downloaded image: the dashboard's Traefik row follows.
     job.check_quietly().await;
+    Ok(())
+}
+
+/// Tools → Firewall rules: the ufw rules in a dialog; the ticked ones are removed and the new ones added (new first).
+async fn firewall_rules(job: &Job) -> Result<()> {
+    let server = job.server();
+    let state = firewall::inspect(server).await?;
+    if !state.installed {
+        job.show(
+            ResultKind::Warning,
+            t("ufw is not installed"),
+            t("Tools → Enable firewall (or the Harden step) installs ufw and sets up the rules for SSH, HTTP and HTTPS. Then you can change them here."),
+        );
+        return Ok(());
+    }
+    let Some(changes) = modals::ask_firewall(&job.state, &job.shared.ctx, state.clone()).await else { return Ok(()) };
+    let removed: Vec<&firewall::Rule> = changes.remove.iter().filter_map(|&i| state.rules.get(i)).collect();
+    let run = job.start_run(&[n("Change the firewall rules")]);
+    let log = run.logger();
+    firewall::apply(server, &removed, &changes.add, &log).await?;
+    run.done(&tf("{added} added, {removed} removed", &[("added", &changes.add.len().to_string()), ("removed", &removed.len().to_string())]));
+    let off = if state.active { String::new() } else { format!(" {}", t("ufw is off: Enable firewall switches the rules on.")) };
+    run.result(
+        if state.active { ResultKind::Success } else { ResultKind::Warning },
+        t("The firewall rules are saved"),
+        &format!("{}{off}", t("The new rules are in effect at once; the list is in the log above.")),
+    );
     Ok(())
 }
 

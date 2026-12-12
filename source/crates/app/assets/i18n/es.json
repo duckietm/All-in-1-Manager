@@ -4593,5 +4593,6 @@
   "Cloudflare's ranges are synced": "Los rangos de Cloudflare están sincronizados",
   "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Descarga los rangos IP actuales de Cloudflare y ajusta a ellos las {count} reglas de Cloudflare para 80/443: se añaden los rangos nuevos y se quitan los que Cloudflare ya no usa. Lo marcado o añadido aquí se guarda primero. La actualización semanal de Cloudflare hace lo mismo.",
   "Sync Cloudflare IPs": "Sincronizar IP de Cloudflare",
-  "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "El firewall no tiene reglas de Cloudflare: cualquiera llega a 80 y 443. Acceso web → detrás de Cloudflare configura las reglas de Cloudflare."
+  "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "El firewall no tiene reglas de Cloudflare: cualquiera llega a 80 y 443. Acceso web → detrás de Cloudflare configura las reglas de Cloudflare.",
+  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "las imágenes de las placas (<code>.gif); el emulador también añade aquí las placas propias del hotel"
 }

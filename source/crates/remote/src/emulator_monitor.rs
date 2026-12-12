@@ -133,11 +133,13 @@ if [ -n "$pid" ] && [ -d /proc/$pid ]; then
   echo "rss $(awk '/^VmRSS:/ {print $2 * 1024}' /proc/$pid/status)"
   echo "xmx $(tr '\0' '\n' < /proc/$pid/cmdline | sed -n 's/^-Xmx\([0-9]*\)\([mMgG]\)$/\1 \2/p')"
   echo "boot $(awk '{print int($1)}' /proc/uptime)"
+  # The shell's own read, not cat: a JVM has hundreds of threads, and this runs every 2 seconds.
   for t in /proc/$pid/task/*; do
-    s=$(cat "$t/stat" 2>/dev/null) || continue
+    read -r s < "$t/stat" 2>/dev/null || continue
+    read -r c < "$t/comm" 2>/dev/null || c=
     rest=${s##*) }
     set -- $rest
-    echo "t ${t##*/} $1 $(( ${12} + ${13} )) $(cat "$t/comm" 2>/dev/null)"
+    echo "t ${t##*/} $1 $(( ${12} + ${13} )) $c"
   done
 fi
 true"#;
@@ -239,9 +241,10 @@ awk '/Slow wired task/ {
      END { for (r in n) { s = shards[r]; gsub(/,+/, ",", s); gsub(/^,|,$/, "", s); print "room", r, n[r], max[r], sum[r], last[r], s }
            print "totals", total + 0, dropped + 0 }' "$tmp"
 tail -n 8 "$tmp" | sed 's/^/recent /'
+# The rooms of the lines above (the log itself is read once: it grows as long as the emulator runs).
+ids=$(grep -oE 'room=[0-9]+' "$tmp" | cut -d= -f2 | sort -un | tail -n 200 | paste -sd, -)
 rm -f "$tmp"
 db=$(grep -sE '^db.database=' {{Directory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
-ids=$(grep -oE 'room=[0-9]+' "$log" 2>/dev/null | cut -d= -f2 | sort -un | tail -n 200 | paste -sd, -)
 [ -n "$db" ] && [ -n "$ids" ] && mariadb -N -B "$db" -e "SELECT id, name FROM rooms WHERE id IN ($ids)" 2>/dev/null | sed 's/^/name /'
 true"#;
 

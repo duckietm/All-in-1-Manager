@@ -10,11 +10,13 @@ if [ -n "$pid" ] && [ -d /proc/$pid ]; then
   echo "rss $(awk '/^VmRSS:/ {print $2 * 1024}' /proc/$pid/status)"
   echo "xmx $(tr '\0' '\n' < /proc/$pid/cmdline | sed -n 's/^-Xmx\([0-9]*\)\([mMgG]\)$/\1 \2/p')"
   echo "boot $(awk '{print int($1)}' /proc/uptime)"
+  # The shell's own read, not cat: a JVM has hundreds of threads, and this runs every 2 seconds.
   for t in /proc/$pid/task/*; do
-    s=$(cat "$t/stat" 2>/dev/null) || continue
+    read -r s < "$t/stat" 2>/dev/null || continue
+    read -r c < "$t/comm" 2>/dev/null || c=
     rest=${s##*) }
     set -- $rest
-    echo "t ${t##*/} $1 $(( ${12} + ${13} )) $(cat "$t/comm" 2>/dev/null)"
+    echo "t ${t##*/} $1 $(( ${12} + ${13} )) $c"
   done
 fi
 true

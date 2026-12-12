@@ -3,7 +3,11 @@
 //! PORTING: the items above the line are used by other modules; keep their names and signatures.
 
 pub const CONTAINER: &str = "gitea";
-pub const IMAGE: &str = "gitea/gitea:1";
+/// `latest`: Gitea's newest release. Not a major tag: after 1.27 Gitea numbers its releases 28.x, and `gitea/gitea:1`
+/// stopped at 1.27.3.
+pub const IMAGE: &str = "gitea/gitea:latest";
+/// The tag the installer used before; Update Gitea moves such a server to [`IMAGE`].
+const OLD_IMAGE: &str = "gitea/gitea:1";
 
 // ---------------------------------------------------------------------------------------------------------------
 //
@@ -356,11 +360,39 @@ pub async fn install(server: &dyn Server, settings: &GiteaSettings, log: Log<'_>
     })
 }
 
-/// Pulls the newest gitea/gitea:1 and recreates the container when it changed; the data stays.
+// A compose.yaml of an earlier installer pulls gitea/gitea:1, which stopped at 1.27: it is moved to IMAGE. Gitea
+// changes its database on the first start of a newer version and cannot go back, so a copy of the SQLite database
+// comes first (Gitea paused for the copy, so it is not caught halfway through a write).
+const MOVE_IMAGE: &str = r#"c={{Directory}}/compose.yaml
+if [ -f "$c" ] && grep -qE '^[[:space:]]*image:[[:space:]]*{{OldImage}}[[:space:]]*$' "$c"; then
+  echo "> {{OldImage}} stopped at Gitea 1.27 (Gitea now numbers its versions 28.x): $c now uses {{Image}}"
+  db={{Directory}}/data/gitea/gitea.db
+  if [ -f "$db" ]; then
+    copy="$db.bak-1.x-$(date +%Y%m%d-%H%M%S)"
+    paused=; docker pause {{Container}} >/dev/null 2>&1 && paused=yes
+    ok=yes; cp -p "$db" "$copy" || ok=
+    for f in "$db"-journal "$db"-wal; do [ -f "$f" ] && cp -p "$f" "$copy${f#$db}"; done
+    [ -n "$paused" ] && docker unpause {{Container}} >/dev/null 2>&1
+    [ -n "$ok" ] || fail "Could not copy $db: nothing was changed."
+    echo "  The database before the update: $copy (Gitea cannot go back to 1.27 after it starts on the new version)"
+  fi
+  sed -i -E 's#^([[:space:]]*image:[[:space:]]*){{OldImage}}[[:space:]]*$#\1{{Image}}#' "$c"
+  echo "MOVED=yes"
+fi"#;
+
+/// Pulls the newest Gitea image and recreates the container when it changed; the data stays. A server set up with
+/// gitea/gitea:1 is moved to [`IMAGE`] first, with a copy of its database.
 pub async fn update(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(MOVE_IMAGE, &[("Directory", directory()), ("OldImage", OLD_IMAGE), ("Image", IMAGE), ("Container", CONTAINER)]);
+    let moved = script::run_capturing(server, &script::with_prelude(&body), log, "Updating Gitea failed", &["MOVED"], None).await?.yes("MOVED");
     let version = format!("docker exec {CONTAINER} gitea --version 2>/dev/null | awk '{{print $3}}'");
     let ready = format!("curl -fs --noproxy '*' --max-time 3 \"http://127.0.0.1:$(sed -n 's/^PORT=//p' {}/.env)/api/healthz\" >/dev/null 2>&1", directory());
-    server_tools::update_image(server, "Gitea", directory(), CONTAINER, &version, &ready, log).await
+    server_tools::update_image(server, "Gitea", directory(), CONTAINER, &version, &ready, log).await?;
+    if moved {
+        // The 1.27 image is not dangling (it keeps its tag), so docker image prune leaves it.
+        server.run_as_root(&format!("docker image rm {OLD_IMAGE} >/dev/null 2>&1 || true")).await?;
+    }
+    Ok(())
 }
 
 const REMOVE_CHECK: &str = r#"echo "> {{scheme}}://{{domain}}/ (through Traefik)"
@@ -395,6 +427,7 @@ if [ {{deleteData}} = yes ]; then
     rm -rf -- "$g"
   fi
   docker image rm {{Image}} >/dev/null 2>&1 && echo "  image {{Image}} removed" || true
+  docker image rm {{OldImage}} >/dev/null 2>&1 && echo "  image {{OldImage}} removed" || true
 elif [ -d "$g/data" ]; then
   echo "  $g stays (repositories, accounts, settings, $(du -sh "$g/data" 2>/dev/null | cut -f1)): installing Gitea again uses it"
 fi
@@ -422,6 +455,7 @@ pub async fn remove(server: &dyn Server, domain: Option<&str>, https: bool, dele
             ("Container", CONTAINER),
             ("deleteData", if delete_data { "yes" } else { "no" }),
             ("Image", IMAGE),
+            ("OldImage", OLD_IMAGE),
             ("check", &check),
         ],
     );

@@ -53,6 +53,18 @@ async fn php_scripts() {
         Ok(())
     })
     .await;
+    for (name, output) in [
+        ("php_remove", "> PHP\nRESULT=removed\nDETAIL=php8.5 php8.5-fpm\n"),
+        ("php_remove_kept", "RESULT=kept\nDETAIL=cms-mycms\n"),
+        ("php_remove_none", "RESULT=none\n"),
+    ] {
+        check(name, reply(0, output, ""), |s| async move {
+            let result = php::remove(&*s, &log).await?;
+            s.note(&format!("result: {result:?}"));
+            Ok(())
+        })
+        .await;
+    }
     let versions = ["8.5.12", "8.5.13-1+ubuntu24.04.1+deb.sury.org+1", "8.6.0", "8.5.12.1", "8.5.11", "8.5", "8", "", "8.5.", "8.5.1.2.3", "9.0"];
     let text: Vec<String> =
         versions.iter().map(|v| format!("{v}={}", if php::is_at_least_minimum(v) { "True" } else { "False" })).collect();

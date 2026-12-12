@@ -1,6 +1,6 @@
 //! Debug aid: `AIO_SCREENSHOT=<file.png>` (or `HABBO_SCREENSHOT`, as in the converter) saves one screenshot of the
 //! window and closes it. `AIO_SCREENSHOT_PAGE` picks the page (dashboard, install, cms, gitea, fail2ban, crowdsec, catalog, catalogexplorer, catalogmanager, bcexplorer, players, housekeeping, addons,
-//! deploy, import, importcustom, offers, items, assets, retro, assettools, explorer, sql, debug, tools, status, doctor, history, monitor, terminal, settings, about, login); `AIO_SCREENSHOT_THEME=dark|light`
+//! deploy, import, importcustom, offers, items, assets, retro, assettools, explorer, sql, debug, tools, status, doctor, history, monitor, terminal, settings, catalogrip, roomrip, about, login); `AIO_SCREENSHOT_THEME=dark|light`
 //! forces the theme, `AIO_SCREENSHOT_LOOK=hotel|professional` the look and `AIO_SCREENSHOT_LANG` the language.
 //! `AIO_SCREENSHOT_CONNECT=1` logs in to the dry-run recorder first, so the pages show their logged-in state, and
 //! `AIO_SCREENSHOT_STEP=<n>` opens the n-th step of the page's wizard, and `AIO_SCREENSHOT_LANGUAGES=1` opens the
@@ -75,8 +75,10 @@ impl Screenshot {
                 "install" => Page::Install,
                 "cms" | "atomcms" => Page::AtomCms,
                 "customcms" => Page::CustomCms,
-                "epicnext" => Page::EpicNext,
+                "octanecms" => Page::OctaneCms,
                 "gitea" => Page::Gitea,
+                "wsproxy" => Page::WsProxy,
+                "develop" => Page::Develop,
                 "fail2ban" => Page::Fail2Ban,
                 "crowdsec" => Page::CrowdSec,
                 "catalog" => Page::DefaultCatalog,
@@ -86,12 +88,14 @@ impl Screenshot {
                 "importcustom" => Page::ImportCustom,
                 "offers" => Page::OfferFix,
                 "items" => Page::ItemFix,
+                "clothing" => Page::ClothingSync,
                 "explorer" => Page::AssetExplorer,
                 "catalogexplorer" => Page::CatalogExplorer,
                 "catalogmanager" => Page::CatalogManager,
                 "bcexplorer" => Page::BuildersExplorer,
                 "players" => Page::Players,
                 "housekeeping" => Page::Housekeeping,
+                "clientconfig" => Page::ClientConfig,
                 "assets" => Page::GetAssets,
                 "retro" => Page::RetroAssets,
                 "assettools" => Page::AssetTools,
@@ -104,6 +108,8 @@ impl Screenshot {
                 "monitor" => Page::EmulatorMonitor,
                 "terminal" => Page::Terminal,
                 "settings" => Page::Settings,
+                "catalogrip" => Page::CatalogRip,
+                "roomrip" => Page::RoomRip,
                 "about" => Page::About,
                 _ => Page::Dashboard,
             };

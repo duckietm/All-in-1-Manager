@@ -125,11 +125,14 @@ for other in /etc/nginx/sites-enabled/cms-*; do
   rm -f "$other"
   echo "  $(basename "$other") is no longer the website (disabled; its files and sites-available/$(basename "$other") stay)"
 done
-# EpicNext runs a server of its own: off with its site.
-if [ atomcms != epicnext ] && [ -d /run/systemd/system ] && systemctl is-enabled --quiet epicnext-cms 2>/dev/null; then
-  systemctl disable --now epicnext-cms >/dev/null 2>&1 || true
-  echo "  epicnext-cms stopped and off at boot (its files stay)"
-fi
+# Octane CMS (and EpicNext CMS of an earlier version) run a server of their own: off with their site.
+for service in octane-cms epicnext-cms; do
+  [ atomcms = octanecms ] && [ $service = octane-cms ] && continue
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet $service 2>/dev/null; then
+    systemctl disable --now $service >/dev/null 2>&1 || true
+    echo "  $service stopped and off at boot (its files stay)"
+  fi
+done
 if [ -d /run/systemd/system ]; then systemctl reload nginx || systemctl restart nginx; else nginx -s reload 2>/dev/null || service nginx restart; fi
 sleep 1
 code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)

@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 use crate::script::fill;
 use crate::server::{shell_quote, Result, Server};
-use crate::{atom_cms, crowdsec, emulator, gitea, octane};
+use crate::{atom_cms, crowdsec, emulator, gitea, octane, octane_cms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskUsage {
@@ -261,6 +261,8 @@ fn repositories() -> Vec<(&'static str, String, Option<&'static str>)> {
         ("Emulator (Polaris)", emulator::repository(), Some("duckietm/Polaris-Emulator")),
         ("Octane", octane::octane(), Some("duckietm/Octane")),
         ("Octane-Renderer", octane::renderer(), Some("duckietm/Octane-Renderer")),
+        // An addon: without its clone the scripts print nothing for it, and the dashboard leaves its row out.
+        (octane_cms::NAME, octane_cms::directory().to_string(), Some(octane_cms::GITHUB)),
     ];
     // Last, so the indexes of the others stay the same without it. Left out when Settings say it is not installed.
     if ServerLayout::current().atom_cms_installed != AtomCmsPresence::NotInstalled {
@@ -290,6 +292,7 @@ jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory
 [ -n "$jar" ] && echo "jar $(basename "$jar" -jar-with-dependencies.jar)"
 [ -f {{Octane}}/package.json ] && echo "octane $(grep -m1 '"version"' {{Octane}}/package.json | cut -d'"' -f4)"
 [ -f {{Renderer}}/package.json ] && echo "renderer $(grep -m1 '"version"' {{Renderer}}/package.json | cut -d'"' -f4)"
+[ -f {{OctaneCms}}/package.json ] && echo "octanecms $(grep -m1 '"version"' {{OctaneCms}}/package.json | cut -d'"' -f4)"
 true"#;
 
 /// The command [`versions`] runs.
@@ -302,7 +305,7 @@ pub fn versions_script() -> String {
     blocks.join("\n")
         + &fill(
             VERSION_BUILDS,
-            &[("Directory", &emulator::directory()), ("Octane", &octane::octane()), ("Renderer", &octane::renderer())],
+            &[("Directory", &emulator::directory()), ("Octane", &octane::octane()), ("Renderer", &octane::renderer()), ("OctaneCms", octane_cms::directory())],
         )
 }
 
@@ -315,7 +318,7 @@ pub async fn versions(server: &dyn Server) -> Result<Vec<RepositoryVersion>> {
 pub fn parse_versions(output: &str) -> Vec<RepositoryVersion> {
     let lines = key_values(output);
     let value = |key: &str| lines.get(key).cloned();
-    let builds = [value("jar"), value("octane").map(|o| format!("v{o}")), value("renderer").map(|r| format!("v{r}")), None];
+    let builds = [value("jar"), value("octane").map(|o| format!("v{o}")), value("renderer").map(|r| format!("v{r}")), value("octanecms").map(|c| format!("v{c}")), None];
     let mut versions = Vec::new();
     for (i, (name, directory, _)) in repositories().into_iter().enumerate() {
         let Some(info) = value(&format!("repo{i}")) else { continue };
@@ -345,6 +348,20 @@ if [ -d "$d/.git" ]; then
 fi"#;
 
 /// The command [`updates`] runs with these settings.
+/// The blocks at the same time (each waits on the network: git fetch, Docker Hub), their output in their own order.
+fn in_parallel(blocks: &[String]) -> String {
+    let mut text = String::from("out=$(mktemp -d)\n");
+    for (i, block) in blocks.iter().enumerate() {
+        text.push_str(&format!("(\n{block}\n) > \"$out/{i}\" 2>/dev/null &\n"));
+    }
+    text.push_str("wait\n");
+    for i in 0..blocks.len() {
+        text.push_str(&format!("cat \"$out/{i}\"\n"));
+    }
+    text.push_str("rm -rf \"$out\"\n");
+    text
+}
+
 pub fn updates_script(settings: &InstallerSettings) -> String {
     let blocks: Vec<String> = repositories()
         .iter()
@@ -354,7 +371,7 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
             fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)])
         })
         .collect();
-    blocks.join("\n") + "\ntrue\n"
+    in_parallel(&blocks) + "true\n"
 }
 
 /// Fetches every clone and reports what a "git pull" would bring in. The fetch only fills the remote branches: no file
@@ -478,7 +495,7 @@ pub fn images_script() -> String {
             )
         })
         .collect();
-    format!("command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || exit 0\n{HUB_DIGEST}\n{}\ntrue\n", blocks.join("\n"))
+    format!("command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || exit 0\n{HUB_DIGEST}\n{}true\n", in_parallel(&blocks))
 }
 
 /// Compares each service's image with Docker Hub's newest for the same tag (only the registry's index is read: nothing
@@ -618,11 +635,16 @@ emulator yes\n";
     fn parses_versions() {
         let output = "repo0 main|a1b2c3d|2026-10-30 21:15|Fix wired|with a pipe\n\
 repo1 dev|e4f5a6b|2026-10-29 10:00|Octane update\n\
-repo3 \n\
+repo3 dev|c0ffee1|2026-11-30 12:00|Housekeeping\n\
+repo4 \n\
 jar Polaris-4.2.0\n\
-octane 1.6.3\n";
+octane 1.6.3\n\
+octanecms 0.9.1\n";
         let versions = parse_versions(output);
-        assert_eq!(versions.len(), 2);
+        assert_eq!(versions.len(), 3);
+        assert_eq!(versions[2].name, "Octane CMS");
+        assert_eq!(versions[2].directory, "/var/www/octane-cms");
+        assert_eq!(versions[2].build.as_deref(), Some("v0.9.1"));
         assert_eq!(versions[0].name, "Emulator (Polaris)");
         assert_eq!(versions[0].branch.as_deref(), Some("main"));
         assert_eq!(versions[0].commit.as_deref(), Some("a1b2c3d"));
@@ -631,6 +653,30 @@ octane 1.6.3\n";
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
         assert_eq!(versions[1].name, "Octane");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
+    }
+
+    /// Runs the blocks with bash, as the Linux server does. Windows' `bash` is the WSL launcher, which without a
+    /// distribution only prints an error, so it is not run there.
+    #[test]
+    #[cfg_attr(windows, ignore = "the blocks run on the Linux server; Windows' bash is the WSL launcher")]
+    fn blocks_run_at_once_and_report_in_order() {
+        let blocks: Vec<String> = [("0.6", "a"), ("0.1", "b"), ("0.3", "c")]
+            .iter()
+            .map(|(wait, name)| format!("sleep {wait}\necho \"repo {name}\"\nf() {{ echo \"  more {name}\"; }}; f"))
+            .collect();
+        let started = std::time::Instant::now();
+        let output = std::process::Command::new("bash").arg("-c").arg(in_parallel(&blocks)).output().unwrap();
+        let elapsed = started.elapsed().as_secs_f64();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "repo a\n  more a\nrepo b\n  more b\nrepo c\n  more c\n");
+        assert!(elapsed < 0.95, "at once, not one after the other ({elapsed:.2} s)");
+    }
+
+    #[test]
+    fn octane_cms_follows_its_branch_choice() {
+        let mut settings = InstallerSettings::default();
+        assert_eq!(chosen_branch_with(&settings, "/var/www/octane-cms").as_deref(), Some("main"));
+        settings.set_branch(octane_cms::GITHUB, "dev");
+        assert_eq!(chosen_branch_with(&settings, "/var/www/octane-cms").as_deref(), Some("dev"));
     }
 
     #[test]

@@ -71,6 +71,42 @@ pub enum SqlValue {
     Time(String),
 }
 
+/// A parameter of [`SqlSession::execute_linked`]: a value, the id an earlier statement inserted, or text in which
+/// `{#N}` becomes the id statement N inserted (a JSON list of item ids, for example).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Linked {
+    Value(SqlValue),
+    InsertId(usize),
+    Text(String),
+}
+
+impl Linked {
+    /// The value once the ids of the statements before are known.
+    pub fn resolve(&self, ids: &[u64]) -> std::result::Result<SqlValue, String> {
+        let id = |n: usize| ids.get(n).copied().filter(|id| *id > 0).ok_or_else(|| format!("statement {n} inserted no row"));
+        match self {
+            Linked::Value(value) => Ok(value.clone()),
+            Linked::InsertId(n) => id(*n).map(SqlValue::UInt),
+            Linked::Text(template) => {
+                let mut out = String::with_capacity(template.len());
+                let mut rest = template.as_str();
+                while let Some(start) = rest.find("{#") {
+                    out.push_str(&rest[..start]);
+                    let after = &rest[start + 2..];
+                    let Some(end) = after.find('}') else { break };
+                    match after[..end].parse::<usize>() {
+                        Ok(n) => out.push_str(&id(n)?.to_string()),
+                        Err(_) => out.push_str(&rest[start..start + 2 + end + 1]),
+                    }
+                    rest = &after[end + 1..];
+                }
+                out.push_str(rest);
+                Ok(SqlValue::Text(out))
+            }
+        }
+    }
+}
+
 impl SqlValue {
     pub fn is_null(&self) -> bool {
         matches!(self, SqlValue::Null)
@@ -145,6 +181,14 @@ pub const DATABASES_SQL: &str = "SHOW DATABASES";
 pub const TABLES_SQL: &str = "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = @db ORDER BY TABLE_NAME";
 pub const PRIMARY_KEY_SQL: &str = "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = @db AND TABLE_NAME = @table AND CONSTRAINT_NAME = 'PRIMARY' ORDER BY ORDINAL_POSITION";
 pub const CURRENT_DATABASE_SQL: &str = "SELECT DATABASE()";
+
+/// The MariaDB error number of a failed statement (1146: no such table), when the error came from the server.
+pub fn server_error_code(error: &anyhow::Error) -> Option<u16> {
+    error.chain().find_map(|e| match e.downcast_ref::<mysql_async::Error>() {
+        Some(mysql_async::Error::Server(server)) => Some(server.code),
+        _ => None,
+    })
+}
 
 pub fn quote(identifier: &str) -> String {
     format!("`{}`", identifier.replace('`', "``"))
@@ -680,21 +724,78 @@ impl SqlSession {
 
     /// Runs statements with `?` parameters in one transaction on the browse connection: all of them or none.
     /// Returns the rows changed and the last inserted id.
+    ///
+    /// Many statements (one per offer, page or voucher) go to the server in batches of [`BATCH_STATEMENTS`]: one
+    /// round trip per batch instead of one per statement (a drop on a page of 200 offers: 1 instead of 200).
     pub async fn execute(&self, statements: &[(String, Vec<SqlValue>)]) -> Result<(u64, u64)> {
         let mut conn = self.browse.lock().await;
         let mut transaction = conn.start_transaction(TxOpts::default()).await?;
         let mut changed = 0;
         let mut last_id = 0;
-        for (sql, params) in statements {
-            let params: Vec<Value> = params.iter().map(SqlValue::to_param).collect();
-            transaction.exec_drop(sql.as_str(), params).await?;
-            changed += transaction.affected_rows();
-            if let Some(id) = transaction.last_insert_id() {
-                last_id = id;
+        let batched = if statements.len() > 1 {
+            let mode: Option<String> = transaction.query_first("SELECT @@SESSION.sql_mode").await?;
+            let no_backslash = mode.unwrap_or_default().contains("NO_BACKSLASH_ESCAPES");
+            statements.iter().map(|(sql, params)| interpolate(sql, params, no_backslash)).collect::<Option<Vec<String>>>()
+        } else {
+            None
+        };
+        match batched {
+            Some(texts) => {
+                for batch in batches(&texts) {
+                    let mut result = transaction.query_iter(batch).await?;
+                    // One OK (rows changed, inserted id) per statement, read one after the other.
+                    loop {
+                        changed += result.affected_rows();
+                        if let Some(id) = result.last_insert_id().filter(|id| *id > 0) {
+                            last_id = id;
+                        }
+                        if result.is_empty() {
+                            break;
+                        }
+                        result.next().await?;
+                    }
+                }
+            }
+            None => {
+                for (sql, params) in statements {
+                    let params: Vec<Value> = params.iter().map(SqlValue::to_param).collect();
+                    transaction.exec_drop(sql.as_str(), params).await?;
+                    changed += transaction.affected_rows();
+                    if let Some(id) = transaction.last_insert_id() {
+                        last_id = id;
+                    }
+                }
             }
         }
         transaction.commit().await?;
         Ok((changed, last_id))
+    }
+
+    /// Like [`SqlSession::execute`], but a statement can use what an earlier one inserted ([`Linked`]): one
+    /// transaction, all or none. Returns the id each statement inserted (0 when it inserted none).
+    pub async fn execute_linked(&self, statements: &[(String, Vec<Linked>)]) -> Result<Vec<u64>> {
+        self.execute_linked_guarded(statements, &[]).await
+    }
+
+    /// Like [`SqlSession::execute_linked`], but each statement of `guarded` (its index, and the error when it does
+    /// not hold) must change a row: when one changes none, the transaction is rolled back and that error returned.
+    pub async fn execute_linked_guarded(&self, statements: &[(String, Vec<Linked>)], guarded: &[(usize, &str)]) -> Result<Vec<u64>> {
+        let mut conn = self.browse.lock().await;
+        let mut transaction = conn.start_transaction(TxOpts::default()).await?;
+        let mut ids: Vec<u64> = Vec::with_capacity(statements.len());
+        for (index, (sql, params)) in statements.iter().enumerate() {
+            let params: Vec<Value> = params.iter().map(|p| p.resolve(&ids).map(|v| v.to_param())).collect::<std::result::Result<_, String>>().map_err(ServerError)?;
+            transaction.exec_drop(sql.as_str(), params).await?;
+            if let Some((_, error)) = guarded.iter().find(|(i, _)| *i == index) {
+                if transaction.affected_rows() == 0 {
+                    transaction.rollback().await?;
+                    return Err(ServerError(error.to_string()).into());
+                }
+            }
+            ids.push(transaction.last_insert_id().unwrap_or(0));
+        }
+        transaction.commit().await?;
+        Ok(ids)
     }
 
     /// The database the query editor uses (changed by USE).
@@ -776,9 +877,173 @@ impl SqlSession {
     }
 }
 
+/// Statements sent in one round trip by [`SqlSession::execute`], and the most text in one.
+const BATCH_STATEMENTS: usize = 500;
+const BATCH_BYTES: usize = 512 * 1024;
+
+/// The statement with its `?` filled in as SQL literals (escaped by mysql_common for the server's sql_mode), or None
+/// when the number of `?` outside quotes and comments is not the number of parameters: that one is sent as before.
+fn interpolate(sql: &str, params: &[SqlValue], no_backslash: bool) -> Option<String> {
+    let mut out = String::with_capacity(sql.len() + params.len() * 8);
+    let mut next = params.iter();
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' | '`' => {
+                out.push(c);
+                while let Some(d) = chars.next() {
+                    out.push(d);
+                    if d == '\\' && c != '`' && !no_backslash {
+                        out.extend(chars.next());
+                    } else if d == c {
+                        // A doubled quote stays inside the string.
+                        if chars.peek() == Some(&c) {
+                            out.extend(chars.next());
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                out.push(c);
+                for d in chars.by_ref() {
+                    out.push(d);
+                    if d == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                out.push(c);
+                let mut previous = ' ';
+                for d in chars.by_ref() {
+                    out.push(d);
+                    if previous == '*' && d == '/' {
+                        break;
+                    }
+                    previous = d;
+                }
+            }
+            '?' => out.push_str(&next.next()?.to_param().as_sql(no_backslash)),
+            _ => out.push(c),
+        }
+    }
+    next.next().is_none().then_some(out)
+}
+
+/// The statements joined into multi-statement texts of at most [`BATCH_STATEMENTS`] and about [`BATCH_BYTES`].
+fn batches(texts: &[String]) -> Vec<String> {
+    let mut batches = Vec::new();
+    let mut current = String::new();
+    let mut count = 0;
+    for text in texts {
+        if count > 0 && (count == BATCH_STATEMENTS || current.len() + text.len() > BATCH_BYTES) {
+            batches.push(std::mem::take(&mut current));
+            count = 0;
+        }
+        current.push_str(text.trim_end().trim_end_matches(';'));
+        current.push_str(";\n");
+        count += 1;
+    }
+    if count > 0 {
+        batches.push(current);
+    }
+    batches
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholders_outside_quotes_and_comments_are_filled() {
+        let p = |v: Vec<SqlValue>| v;
+        assert_eq!(
+            interpolate("UPDATE t SET a = ?, b = '?' WHERE id = ? -- ?\n", &p(vec![SqlValue::Text("it's".into()), SqlValue::Int(7)]), false).as_deref(),
+            Some("UPDATE t SET a = 'it\\'s', b = '?' WHERE id = 7 -- ?\n")
+        );
+        assert_eq!(interpolate("SELECT `a?` /* ? */ , \"x?\" , ?", &p(vec![SqlValue::Null]), false).as_deref(), Some("SELECT `a?` /* ? */ , \"x?\" , NULL"));
+        // Too few or too many parameters: sent as before.
+        assert_eq!(interpolate("UPDATE t SET a = ?, b = ?", &p(vec![SqlValue::Int(1)]), false), None);
+        assert_eq!(interpolate("UPDATE t SET a = 1", &p(vec![SqlValue::Int(1)]), false), None);
+        let texts: Vec<String> = (0..1201).map(|i| format!("DO {i};")).collect();
+        let joined = batches(&texts);
+        assert_eq!(joined.len(), 3);
+        assert_eq!(joined.iter().map(|b| b.matches(';').count()).sum::<usize>(), 1201);
+    }
+
+    /// Against a real MariaDB: AIO_TEST_MARIADB=user:password@port (a database aio_batch it may use).
+    #[tokio::test]
+    async fn batched_statements_change_what_one_by_one_would() {
+        let Ok(target) = std::env::var("AIO_TEST_MARIADB") else { return };
+        let (login, port) = target.rsplit_once('@').unwrap();
+        let (user, password) = login.split_once(':').unwrap();
+        let opts: Opts = OptsBuilder::default()
+            .ip_or_hostname("127.0.0.1")
+            .tcp_port(port.parse().unwrap())
+            .user(Some(user))
+            .pass(Some(password))
+            .db_name(Some("aio_batch"))
+            .prefer_socket(false)
+            .client_found_rows(false)
+            .into();
+        let session = SqlSession {
+            query_id: 0,
+            query: Mutex::new(connect(&opts).await.unwrap()),
+            browse: Mutex::new(connect(&opts).await.unwrap()),
+            opts: opts.clone(),
+            user: user.into(),
+            server_version: String::new(),
+            _forward: PortForward { local_port: 0, stop: None },
+        };
+        let text = |s: &str| SqlValue::Text(s.into());
+        session.execute(&[("DROP TABLE IF EXISTS t".into(), vec![])]).await.unwrap();
+        session
+            .execute(&[("CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(200) CHARACTER SET utf8mb4, n INT, f DOUBLE NULL)".into(), vec![])])
+            .await
+            .unwrap();
+        // 1200 inserts (3 batches) with awkward text; the last inserted id comes back.
+        let names = ["it's", "back\\slash", "quote \" and ?", "emoji 😀 ünïcode", "--not a comment", "/* nor this */", ""];
+        let inserts: Vec<(String, Vec<SqlValue>)> = (0..1200)
+            .map(|i| ("INSERT INTO t (name, n, f) VALUES (?, ?, ?)".into(), vec![text(names[i % names.len()]), SqlValue::Int(i as i64), if i % 3 == 0 { SqlValue::Null } else { SqlValue::Double(i as f64 / 4.0) }]))
+            .collect();
+        let (changed, last_id) = session.execute(&inserts).await.unwrap();
+        assert_eq!((changed, last_id), (1200, 1200));
+        let rows = session.select("SELECT name, n, f FROM t ORDER BY id", vec![]).await.unwrap();
+        assert_eq!(rows.len(), 1200);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row[0], text(names[i % names.len()]), "row {i}");
+            assert_eq!(row[1], SqlValue::Int(i as i64));
+        }
+        // Changed rows, not matched ones: setting the same value again changes nothing.
+        let updates = vec![
+            ("UPDATE t SET n = ? WHERE id = ?".into(), vec![SqlValue::Int(-1), SqlValue::Int(1)]),
+            ("UPDATE t SET n = ? WHERE id = ?".into(), vec![SqlValue::Int(1), SqlValue::Int(2)]),
+            ("UPDATE t SET n = ? WHERE id <= ?".into(), vec![SqlValue::Int(5), SqlValue::Int(3)]),
+        ];
+        // Row 1 changes, row 2 already has n = 1 (not counted), rows 1-3 change to 5.
+        assert_eq!(session.execute(&updates).await.unwrap().0, 4);
+        // A failure halfway: nothing of the transaction stays.
+        let failing = vec![
+            ("UPDATE t SET n = ? WHERE id = ?".into(), vec![SqlValue::Int(999), SqlValue::Int(10)]),
+            ("INSERT INTO t (id, name) VALUES (?, ?)".into(), vec![SqlValue::Int(1), text("duplicate key")]),
+        ];
+        assert!(session.execute(&failing).await.is_err());
+        let ten = session.select("SELECT n FROM t WHERE id = 10", vec![]).await.unwrap();
+        assert_eq!(ten[0][0], SqlValue::Int(9), "rolled back");
+        session.execute(&[("DROP TABLE t".into(), vec![])]).await.unwrap();
+    }
+
+    #[test]
+    fn linked_values_use_the_ids_inserted_before() {
+        let ids = [7, 0, 12];
+        assert_eq!(Linked::InsertId(0).resolve(&ids), Ok(SqlValue::UInt(7)));
+        assert!(Linked::InsertId(1).resolve(&ids).is_err(), "a statement that inserted nothing");
+        assert_eq!(Linked::Text("{\"items\":[{#0},{#2}]}".into()).resolve(&ids), Ok(SqlValue::Text("{\"items\":[7,12]}".into())));
+        assert_eq!(Linked::Text("a {#x} b".into()).resolve(&ids), Ok(SqlValue::Text("a {#x} b".into())));
+        assert_eq!(Linked::Value(SqlValue::Int(3)).resolve(&[]), Ok(SqlValue::Int(3)));
+    }
 
     #[test]
     fn sql_text() {

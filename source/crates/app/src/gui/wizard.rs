@@ -81,6 +81,11 @@ pub struct Wizard {
     // Failed this session and skipped afterwards, not fixed; for the summary.
     failed: Vec<bool>,
     already_done: Vec<bool>,
+    /// Install New Server: a step that is installed already is skipped by itself, and after a step that ran well the
+    /// next one opens; the wizard stops at each step that is missing (a deleted folder, a stopped service).
+    only_missing: bool,
+    /// The step to go on from at the next frame (set while applying a task's report, which has no login at hand).
+    auto_next: Option<usize>,
     busy: bool,
     // The login this wizard's progress belongs to; a new login starts it over.
     started_for: Option<usize>,
@@ -129,6 +134,8 @@ impl Wizard {
             outcomes: vec![None; count],
             failed: vec![false; count],
             already_done: vec![false; count],
+            only_missing: key_step && count > 1,
+            auto_next: None,
             busy: false,
             started_for: None,
             finish_builder,
@@ -184,6 +191,7 @@ impl Wizard {
         self.outcomes.iter_mut().for_each(|o| *o = None);
         self.failed.iter_mut().for_each(|f| *f = false);
         self.already_done.iter_mut().for_each(|d| *d = false);
+        self.auto_next = None;
         self.start(server);
     }
 
@@ -307,6 +315,9 @@ impl Wizard {
                     self.already_done[index] = found;
                     self.busy = false;
                     self.set_status(t("Ready."));
+                    if found && self.only_missing {
+                        self.auto_next = Some(index);
+                    }
                 }
                 Event::Ran { index, outcome } => {
                     self.outcomes[index] = Some(outcome);
@@ -317,6 +328,9 @@ impl Wizard {
                         self.set_status(t("Installation aborted. Nothing was changed on the server."));
                     }
                     self.busy = false;
+                    if outcome == StepOutcome::Done && self.only_missing {
+                        self.auto_next = Some(index);
+                    }
                 }
                 Event::Finished { page, site_url } => {
                     self.finish_page = Some(page);
@@ -330,6 +344,11 @@ impl Wizard {
     /// Draws the wizard card; returns what the window should do.
     pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, server: Option<&Arc<dyn Server>>) -> Option<WizardAction> {
         self.poll();
+        if let Some(server) = server {
+            if self.go_on(server) {
+                ui.ctx().request_repaint();
+            }
+        }
         let connected = server.is_some();
         let mut action = None;
         widgets::card(ui, palette, egui::Margin::symmetric(28, 24), |ui| {
@@ -354,6 +373,19 @@ impl Wizard {
 
             ui.add_space(14.0);
             ui.horizontal(|ui| {
+                if self.has_key_step && self.entries.len() > 1 && !self.on_finish() {
+                    let tip = t("Skips every step that is installed already and stops at each one that is missing (such as a deleted folder), so you only install what is not there. After a step that ran well, the next one opens.");
+                    if ui.checkbox(&mut self.only_missing, t("Skip what is installed")).on_hover_text(tip).changed()
+                        && self.only_missing
+                        && !self.busy
+                        && self.index < self.entries.len()
+                        && self.outcomes[self.index].is_none()
+                        && self.already_done[self.index]
+                    {
+                        self.auto_next = Some(self.index);
+                    }
+                    ui.add_space(8.0);
+                }
                 ui.label(RichText::new(&self.validation).size(12.5).color(palette.error_text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Right to left: the buttons are added in reverse.
@@ -553,6 +585,21 @@ impl Wizard {
         None
     }
 
+    /// With "Skip what is installed": past a step that is installed, or that just ran well. True when it moved on.
+    fn go_on(&mut self, server: &Arc<dyn Server>) -> bool {
+        let Some(i) = self.auto_next.take() else { return false };
+        // Only from the step it was meant for, and only while that step is still open and idle.
+        if i != self.index || self.busy || self.on_finish() || !self.only_missing {
+            return false;
+        }
+        if self.outcomes[i].is_none() {
+            let title = if self.on_key_step() { t("SSH key").to_string() } else { self.entries[i].step.title() };
+            self.set_status(&tf("{title} is installed: skipped.", &[("title", &title)]));
+        }
+        self.continue_after(i, server);
+        true
+    }
+
     fn continue_after(&mut self, i: usize, server: &Arc<dyn Server>) {
         if i + 1 < self.entries.len() {
             self.enter_step(i + 1, server);
@@ -614,4 +661,84 @@ pub fn not_connected(ui: &mut egui::Ui, palette: &Palette) {
             );
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+
+    /// A step that is installed or not, and that runs well.
+    struct Fake(&'static str, bool);
+
+    #[async_trait]
+    impl InstallStep for Fake {
+        fn title(&self) -> String {
+            self.0.into()
+        }
+        fn caption(&self) -> String {
+            String::new()
+        }
+        fn install_label(&self) -> String {
+            "Install".into()
+        }
+        fn intro(&self) -> step::Intro {
+            step::Intro { icon: Icon::Puzzle, heading: String::new(), description: String::new(), bullets: Vec::new(), footnote: None }
+        }
+        fn checks(&self) -> Vec<String> {
+            Vec::new()
+        }
+        async fn detect(&self, _server: Arc<dyn Server>, _ui: StepUi) -> anyhow::Result<bool> {
+            Ok(self.1)
+        }
+        async fn run(&self, _server: Arc<dyn Server>, _ui: StepUi) -> anyhow::Result<StepOutcome> {
+            Ok(StepOutcome::Done)
+        }
+    }
+
+    // Lets the steps' tasks report and the wizard go on, until it waits for a click.
+    fn settle(wizard: &mut Wizard, server: &Arc<dyn Server>) {
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            wizard.poll();
+            wizard.go_on(server);
+        }
+    }
+
+    #[test]
+    fn only_the_missing_steps_wait_for_a_click() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let ctx = egui::Context::default();
+        let steps: Vec<Arc<dyn InstallStep>> = vec![
+            Arc::new(Fake("SSH key", true)),
+            Arc::new(Fake("NGINX", true)),
+            Arc::new(Fake("Octane clone", false)),
+            Arc::new(Fake("Emulator", true)),
+            Arc::new(Fake("Traefik", false)),
+            Arc::new(Fake("Octane", true)),
+        ];
+        let mut wizard = Wizard::new(runtime.handle().clone(), &ctx, &Dialogs::new(ctx.clone()), steps, true, Arc::new(|_| Box::new(TextPage(String::new()))), "", "");
+        let server: Arc<dyn Server> = crate::gui::dry_run::connect(aio_remote::ServerLogin::password("hotel.example.com", 22, "root", ""));
+        wizard.open(Some(&server));
+        settle(&mut wizard, &server);
+        // The key and NGINX are there: skipped. The deleted Octane clone waits.
+        assert_eq!(wizard.index, 2);
+        assert!(wizard.already_done[0] && wizard.already_done[1] && !wizard.already_done[2]);
+        // Installed: the Emulator is skipped and the wizard stops at the missing Traefik.
+        wizard.click(Kind::Next, Some(&server));
+        settle(&mut wizard, &server);
+        assert_eq!(wizard.index, 4);
+        assert_eq!(wizard.outcomes[2], Some(StepOutcome::Done));
+        assert_eq!(wizard.outcomes[3], None, "skipped as installed, not run");
+        wizard.click(Kind::Next, Some(&server));
+        settle(&mut wizard, &server);
+        assert!(wizard.on_finish(), "Octane is installed: on to the summary");
+
+        // Without the box: the wizard stays on each step.
+        let mut stays = Wizard::new(runtime.handle().clone(), &ctx, &Dialogs::new(ctx.clone()), vec![Arc::new(Fake("SSH key", true)), Arc::new(Fake("NGINX", true))], true, Arc::new(|_| Box::new(TextPage(String::new()))), "", "");
+        stays.only_missing = false;
+        stays.open(Some(&server));
+        settle(&mut stays, &server);
+        assert_eq!(stays.index, 0);
+    }
 }

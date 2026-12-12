@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -225,11 +237,14 @@ for other in /etc/nginx/sites-enabled/cms-*; do
   rm -f "$other"
   echo "  $(basename "$other") is no longer the website (disabled; its files and sites-available/$(basename "$other") stay)"
 done
-# EpicNext runs a server of its own: off with its site.
-if [ mycms != epicnext ] && [ -d /run/systemd/system ] && systemctl is-enabled --quiet epicnext-cms 2>/dev/null; then
-  systemctl disable --now epicnext-cms >/dev/null 2>&1 || true
-  echo "  epicnext-cms stopped and off at boot (its files stay)"
-fi
+# Octane CMS (and EpicNext CMS of an earlier version) run a server of their own: off with their site.
+for service in octane-cms epicnext-cms; do
+  [ mycms = octanecms ] && [ $service = octane-cms ] && continue
+  if [ -d /run/systemd/system ] && systemctl is-enabled --quiet $service 2>/dev/null; then
+    systemctl disable --now $service >/dev/null 2>&1 || true
+    echo "  $service stopped and off at boot (its files stay)"
+  fi
+done
 if [ -d /run/systemd/system ]; then systemctl reload nginx || systemctl restart nginx; else nginx -s reload 2>/dev/null || service nginx restart; fi
 sleep 1
 code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/" || true)

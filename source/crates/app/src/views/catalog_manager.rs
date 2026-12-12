@@ -1,4 +1,4 @@
-//! The catalogue manager: what the Catalogue explorer does not do - the front page slots, limited series, vouchers,
+//! The catalogue manager: what the Catalogue explorer does not do - the front page slots, club gifts, limited series, vouchers,
 //! checks (duplicate offers, merging pages) and catalogue backups - in the hotel database through the SSH session (the
 //! SQL Editor's tunnel and MariaDB login). Pages and offers are edited in the Catalogue explorer.
 //! **Publish** makes the running emulator load the catalogue again (RCON `updatecatalog`), which tells the players
@@ -6,11 +6,15 @@
 
 use std::sync::Arc;
 
+mod bundles;
+mod club_gifts;
 mod front_page;
+mod merge;
 
 use aio_remote::catalog_admin::{self, CatalogBackup, Catalogue, Featured, LimitedAction, LimitedSeries, Offer, Page, Voucher, VoucherUse};
 use aio_remote::catalog_health::{self, Kind};
 use aio_remote::catalog_journal;
+use aio_remote::catalog_merge;
 use aio_remote::catalog_transfer;
 use aio_remote::sql_session::SqlSession;
 use aio_remote::Server;
@@ -45,11 +49,14 @@ impl Status {
 enum Tab {
     #[default]
     FrontPage,
+    ClubGifts,
+    Bundles,
     Limited,
     Vouchers,
     Checks,
     History,
     Backups,
+    Merge,
 }
 
 /// A front page slot as edited: its expiry as typed.
@@ -75,12 +82,22 @@ struct Transfer {
 
 #[derive(Default)]
 struct State {
+    /// A rip folder to preview as a merge once the database is open (the Catalogue ripper's "Import into the hotel").
+    pending_merge: Option<std::path::PathBuf>,
+    /// The Merge a rip tab.
+    merge: merge::MergeTool,
+    /// The furni interactions merges changed, by the history revision they were written with (for undo).
+    interaction_records: std::collections::BTreeMap<i64, Vec<catalog_merge::InteractionChange>>,
     tab: Tab,
     /// The front page slots as loaded, and as edited (None until the tab is opened).
     featured: Option<Vec<FeaturedRow>>,
     featured_saved: Vec<FeaturedRow>,
     /// The graphical front page: the tile edited, the image picker, the server's images and the page's header.
     front: FrontState,
+    /// The Club gifts tab.
+    gifts_tab: club_gifts::ClubGifts,
+    /// The Bundles tab.
+    bundles: bundles::BundlesTab,
     /// The limited series (None until the tab is opened), the sizes typed per offer, and the search.
     limited: Option<Vec<LimitedSeries>>,
     limited_sizes: std::collections::HashMap<i64, i64>,
@@ -120,6 +137,10 @@ struct State {
     busy: bool,
     /// Saved since the last publish: the hotel still shows the old catalogue.
     unpublished: bool,
+    /// Furni interactions changed since the last publish: Publish also makes the emulator load items_base again.
+    items_unpublished: bool,
+    /// The record of the merges' interactions cannot be read (not just missing): no undo until it can.
+    records_error: Option<String>,
     status: Status,
 }
 
@@ -265,11 +286,14 @@ impl Ctl {
         let tab = self.lock().tab;
         match tab {
             Tab::FrontPage => self.load_featured().await,
+            Tab::ClubGifts => self.load_gifts().await,
+            Tab::Bundles => {}
             Tab::Limited => self.load_limited().await,
             Tab::Vouchers => self.load_vouchers(None).await,
             Tab::Checks => self.load_checks().await,
             Tab::History => self.load_history().await,
             Tab::Backups => self.load_backups().await,
+            Tab::Merge => {}
         }
     }
 
@@ -347,7 +371,7 @@ impl Ctl {
             return;
         };
         let generation = self.lock().generation;
-        let folder = format!("{}/c_images", aio_remote::octane::gamedata());
+        let folder = aio_remote::octane::gamedata_path("images");
         let temp = std::env::temp_dir().join(format!("all-in-1-front-page-{}", std::process::id()));
         loop {
             let batch: Vec<String> = {
@@ -719,8 +743,19 @@ impl Ctl {
         let Some((generation, session, database)) = self.session() else { return };
         self.with(generation, |s| s.busy = true);
         let history = if catalog_journal::has_history(&session, &database).await { catalog_journal::load_history(&session, &database, 150).await.map(Some) } else { Ok(None) };
+        let records = catalog_merge::records(&session, &database).await;
         self.with(generation, |s| {
             s.busy = false;
+            match records {
+                Ok(records) => {
+                    s.interaction_records = records;
+                    s.records_error = None;
+                }
+                Err(error) => {
+                    s.interaction_records.clear();
+                    s.records_error = Some(format!("{error:#}"));
+                }
+            }
             match history {
                 Ok(history) => s.history = Some(history),
                 Err(error) => s.status = Status::error(error.to_string()),
@@ -731,31 +766,57 @@ impl Ctl {
     /// Asks first, then undoes one operation of the history, when its pages and offers are still as it left them.
     async fn undo_operation(self, id: i64) {
         let Some((generation, session, database)) = self.session() else { return };
-        let operation = self.lock().history.clone().flatten().and_then(|h| h.into_iter().find(|o| o.id == id));
+        let (operation, interactions) = {
+            let s = self.lock();
+            if let Some(error) = s.records_error.clone() {
+                drop(s);
+                self.with(generation, |s| s.status = Status::error(tf("Nothing can be undone while the record of the merges' furni interactions cannot be read: {error}", &[("error", &error)])));
+                return;
+            }
+            let operation = s.history.clone().flatten().and_then(|h| h.into_iter().find(|o| o.id == id));
+            let interactions = operation.as_ref().and_then(|o| s.interaction_records.get(&o.revision).cloned()).unwrap_or_default();
+            (operation, interactions)
+        };
         let Some(operation) = operation else { return };
-        match catalog_journal::undo_problem(&session, &database, &operation).await {
-            Ok(None) => {}
-            Ok(Some(problem)) => {
+        let plan = match catalog_merge::undo_plan(&session, &database, &operation, &interactions).await {
+            Ok(catalog_merge::UndoPlan::Blocked(problem)) => {
                 self.with(generation, |s| s.status = Status::error(tf("Operation #{id} cannot be undone: {problem}", &[("id", &id.to_string()), ("problem", &problem)])));
                 return;
             }
+            Ok(plan) => plan,
             Err(error) => {
                 self.with(generation, |s| s.status = Status::error(error.to_string()));
                 return;
             }
+        };
+        let only = plan == catalog_merge::UndoPlan::InteractionsOnly;
+        let options = if only {
+            vec![Choice::new(t("Undo the interactions only"), t("Put the furni interactions the merge changed back as they were."), true).primary(), Choice::new(t("Cancel"), t("Leave it."), false)]
+        } else {
+            vec![Choice::new(t("Undo it"), t("Put every page and offer it changed back as it was before."), true).primary(), Choice::new(t("Cancel"), t("Leave it."), false)]
+        };
+        let mut message = if only {
+            tf("The pages and offers of operation #{id} are already back as they were (undone in Octane's Catalog Studio).", &[("id", &id.to_string())])
+        } else {
+            tf("{count} pages and offers go back to how they were before operation #{id}. The undo is recorded in the history too.", &[("count", &operation.entries.len().to_string()), ("id", &id.to_string())])
+        };
+        if !interactions.is_empty() {
+            message.push(' ');
+            message.push_str(&tf("The interaction of {count} furni goes back too.", &[("count", &interactions.len().to_string())]));
+            message.push(' ');
+            message.push_str(t("Publish afterwards: it also makes the emulator load the furni again."));
         }
-        let options = vec![Choice::new(t("Undo it"), t("Put every page and offer it changed back as it was before."), true).primary(), Choice::new(t("Cancel"), t("Leave it."), false)];
-        let message = tf("{count} pages and offers go back to how they were before operation #{id}. The undo is recorded in the history too.", &[("count", &operation.entries.len().to_string()), ("id", &id.to_string())]);
         if !self.shared.dialogs.choose(t("Undo operation"), &operation.summary, &message, false, options).await {
             return;
         }
         self.with(generation, |s| s.busy = true);
-        let result = catalog_journal::undo(&session, &database, &operation).await;
+        let result = catalog_merge::undo(&session, &database, &operation, &interactions, &plan).await;
         self.with(generation, |s| {
             s.busy = false;
             match result {
                 Ok(()) => {
                     s.unpublished = true;
+                    s.items_unpublished |= !interactions.is_empty();
                     s.status = Status::ok(tf("Operation #{id} undone. Publish to show it in the hotel.", &[("id", &id.to_string())]));
                 }
                 Err(error) => s.status = Status::error(error.to_string()),
@@ -788,12 +849,20 @@ impl Ctl {
 
     /// Reads an SQL file (Octane's Catalog Studio format) and shows what it would change; nothing is written yet.
     async fn import_catalogue(self) {
-        let Some((generation, session, database)) = self.session() else { return };
+        if self.session().is_none() {
+            return;
+        }
         let Some(file) = rfd::AsyncFileDialog::new().set_title(t("Import a catalogue file")).add_filter(t("SQL files"), &["sql", "txt"]).add_filter(t("All files"), &["*"]).pick_file().await else {
             return;
         };
-        let name = file.file_name();
-        let text = match tokio::fs::read(file.path()).await {
+        self.import_path(file.path().to_path_buf()).await;
+    }
+
+    /// Reads the SQL file and shows what it would change; nothing is written yet.
+    async fn import_path(self, path: std::path::PathBuf) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let text = match tokio::fs::read(&path).await {
             Ok(bytes) => String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(&bytes)).into_owned(),
             Err(error) => {
                 self.with(generation, |s| s.status = Status::error(error.to_string()));
@@ -887,15 +956,29 @@ impl Ctl {
             s.busy = true;
             s.status = Status::ok(t("Asking the emulator to load the catalogue again ...").into());
         });
+        // Furni interactions changed (a merge or its undo): items_base first (RCON updateitems), the catalogue after.
+        let items = if self.lock().items_unpublished { Some(catalog_admin::reload_items(&*server).await) } else { None };
         let result = catalog_admin::reload_catalog(&*server).await;
         self.with(generation, |s| {
             s.busy = false;
-            match result {
-                Ok(()) => {
+            match (result, items) {
+                (Ok(()), Some(Err(error))) => {
                     s.unpublished = false;
-                    s.status = Status::ok(t("Published: the emulator loaded the catalogue again and the players online were told to refresh it.").into());
+                    s.status = Status::error(tf(
+                        "The catalogue is published, but the emulator did not load the furni again ({error}): restart the emulator so the new furni interactions count.",
+                        &[("error", &error.to_string())],
+                    ));
                 }
-                Err(error) => s.status = Status::error(error.to_string()),
+                (Ok(()), items) => {
+                    s.unpublished = false;
+                    s.items_unpublished = false;
+                    s.status = Status::ok(if items.is_some() {
+                        t("Published: the emulator loaded the furni and the catalogue again and the players online were told to refresh it.").into()
+                    } else {
+                        t("Published: the emulator loaded the catalogue again and the players online were told to refresh it.").into()
+                    });
+                }
+                (Err(error), _) => s.status = Status::error(error.to_string()),
             }
         });
     }
@@ -908,6 +991,12 @@ impl CatalogManagerView {
 
     fn ctl(&self, shared: &Shared) -> Ctl {
         Ctl { state: self.state.clone(), shared: shared.clone() }
+    }
+
+    /// Opens Merge a rip with this rip folder and previews it as soon as the hotel database is open; nothing is written
+    /// until Apply.
+    pub fn merge_rip(&mut self, folder: std::path::PathBuf) {
+        self.state.lock().open_merge(folder);
     }
 
     fn connect_if_needed(&mut self, shared: &Shared) {
@@ -937,6 +1026,19 @@ enum Action {
     SaveFeatured,
     ListFrontImages,
     FetchFrontImages,
+    OpenBundle(i64),
+    NewBundle,
+    SaveBundle,
+    SearchBundleAdd,
+    ResolveBundle,
+    LoadGifts,
+    MakeGiftPage,
+    FixGiftPage(i64),
+    SearchGiftFurni,
+    AddGifts(Vec<catalog_admin::Furni>),
+    OpenGiftPicker,
+    RemoveGift(i64),
+    SaveGifts,
     LoadLimited,
     ChangeLimited(i64, LimitedAction),
     LoadVouchers,
@@ -956,6 +1058,11 @@ enum Action {
     RestoreBackup(String),
     DeleteBackup(String),
     MergePages(i64, Vec<i64>),
+    PickRip,
+    PickMergeFurniture,
+    PreviewMerge(std::path::PathBuf),
+    ApplyMerge,
+    ImportFile(std::path::PathBuf),
     Publish,
 }
 
@@ -970,6 +1077,13 @@ fn small(text: &str) -> egui::Button<'static> {
 impl View for CatalogManagerView {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
         self.connect_if_needed(shared);
+        let pending = {
+            let mut state = self.state.lock();
+            if state.session.is_some() && !state.busy && !state.opening { state.pending_merge.take() } else { None }
+        };
+        if let Some(folder) = pending {
+            self.ctl(shared).spawn(|ctl| ctl.preview_merge(folder));
+        }
         self.images.new_frame(ui.ctx());
         let ctx = ui.ctx().clone();
         let mut actions = Vec::new();
@@ -997,6 +1111,19 @@ impl View for CatalogManagerView {
                 Action::SaveFeatured => ctl.spawn(|c| c.save_featured()),
                 Action::ListFrontImages => ctl.spawn(|c| c.list_front_images()),
                 Action::FetchFrontImages => ctl.spawn(|c| c.fetch_front_images()),
+                Action::OpenBundle(id) => ctl.spawn(move |c| c.open_bundle(id)),
+                Action::NewBundle => ctl.spawn(|c| c.new_bundle()),
+                Action::SaveBundle => ctl.spawn(|c| c.save_bundle()),
+                Action::SearchBundleAdd => ctl.spawn(|c| c.search_bundle_add()),
+                Action::ResolveBundle => ctl.spawn(|c| async move { c.resolve_bundle().await }),
+                Action::LoadGifts => ctl.spawn(|c| async move { c.load_gifts().await }),
+                Action::MakeGiftPage => ctl.spawn(|c| c.make_gift_page()),
+                Action::FixGiftPage(id) => ctl.spawn(move |c| c.fix_gift_page(id)),
+                Action::SearchGiftFurni => ctl.spawn(|c| c.search_gift_furni()),
+                Action::AddGifts(list) => ctl.spawn(move |c| c.add_gifts(list)),
+                Action::OpenGiftPicker => ctl.spawn(|c| c.open_gift_picker()),
+                Action::RemoveGift(id) => ctl.spawn(move |c| c.remove_gift(id)),
+                Action::SaveGifts => ctl.spawn(|c| c.save_gifts()),
                 Action::LoadLimited => ctl.spawn(|c| async move { c.load_limited().await }),
                 Action::ChangeLimited(offer_id, action) => ctl.spawn(move |c| c.change_limited(offer_id, action)),
                 Action::LoadVouchers => ctl.spawn(|c| async move { c.load_vouchers(None).await }),
@@ -1016,6 +1143,11 @@ impl View for CatalogManagerView {
                 Action::RestoreBackup(file) => ctl.spawn(move |c| c.restore_backup(file)),
                 Action::DeleteBackup(file) => ctl.spawn(move |c| c.delete_backup(file)),
                 Action::MergePages(target, sources) => ctl.spawn(move |c| c.merge_pages(target, sources)),
+                Action::PickRip => ctl.spawn(|c| c.pick_rip()),
+                Action::PickMergeFurniture => ctl.spawn(|c| c.pick_furniture()),
+                Action::PreviewMerge(folder) => ctl.spawn(move |c| c.preview_merge(folder)),
+                Action::ApplyMerge => ctl.spawn(|c| c.apply_merge()),
+                Action::ImportFile(file) => ctl.spawn(move |c| c.import_path(file)),
                 Action::Publish => ctl.spawn(|c| c.publish()),
             }
         }
@@ -1041,7 +1173,12 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             }
             let ready = s.session.is_some() && !s.busy;
             let publish = if s.unpublished { t("Publish changes") } else { t("Publish") };
-            if ui.add_enabled(ready, widgets::primary_button(publish)).on_hover_text(t("The emulator loads the catalogue again and tells the players online to refresh it.")).clicked() {
+            let hint = if s.items_unpublished {
+                t("The emulator loads the furni (items_base, for the furni interactions changed) and the catalogue again and tells the players online to refresh it.")
+            } else {
+                t("The emulator loads the catalogue again and tells the players online to refresh it.")
+            };
+            if ui.add_enabled(ready, widgets::primary_button(publish)).on_hover_text(hint).clicked() {
                 actions.push(Action::Publish);
             }
             if ui.add_enabled(ready, small(t("Refresh"))).clicked() {
@@ -1065,11 +1202,14 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
 
 fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontImages, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        for (tab, label) in [(Tab::FrontPage, t("Front page")), (Tab::Limited, t("Limited")), (Tab::Vouchers, t("Vouchers")), (Tab::Checks, t("Checks")), (Tab::History, t("History")), (Tab::Backups, t("Backups"))] {
+        for (tab, label) in [(Tab::FrontPage, t("Front page")), (Tab::ClubGifts, t("Club gifts")), (Tab::Bundles, t("Bundles")), (Tab::Limited, t("Limited")), (Tab::Vouchers, t("Vouchers")), (Tab::Checks, t("Checks")), (Tab::History, t("History")), (Tab::Backups, t("Backups")), (Tab::Merge, t("Merge a rip"))] {
             if ui.selectable_label(s.tab == tab, RichText::new(label).size(15.0)).clicked() && s.tab != tab {
                 s.tab = tab;
                 if tab == Tab::FrontPage && s.featured.is_none() && s.session.is_some() {
                     actions.push(Action::LoadFeatured);
+                }
+                if tab == Tab::ClubGifts && s.gifts_tab.gifts.is_none() && s.session.is_some() {
+                    actions.push(Action::LoadGifts);
                 }
                 if tab == Tab::Limited && s.limited.is_none() && s.session.is_some() {
                     actions.push(Action::LoadLimited);
@@ -1090,6 +1230,12 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontI
         }
     });
     ui.add_space(6.0);
+    if s.tab == Tab::Merge {
+        egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("catalog-merge").auto_shrink([false, false]).show(ui, |ui| merge::show(ui, palette, s, actions));
+        });
+        return;
+    }
     if s.tab == Tab::History {
         egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("catalog-history").auto_shrink([false, false]).show(ui, |ui| history(ui, palette, s, actions));
@@ -1111,6 +1257,18 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontI
     if s.tab == Tab::Vouchers {
         egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("catalog-vouchers").auto_shrink([false, false]).show(ui, |ui| vouchers(ui, palette, s, actions));
+        });
+        return;
+    }
+    if s.tab == Tab::Bundles {
+        egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("catalog-bundles").auto_shrink([false, false]).show(ui, |ui| bundles::show(ui, palette, s, images, actions));
+        });
+        return;
+    }
+    if s.tab == Tab::ClubGifts {
+        egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("catalog-club-gifts").auto_shrink([false, false]).show(ui, |ui| club_gifts::show(ui, palette, s, images, actions));
         });
         return;
     }
@@ -1538,6 +1696,86 @@ fn sample(s: &mut State) {
         s.front.picker = Some(String::new());
     }
     s.subtitle = "The catalogue of hotel on example.org, through the SSH tunnel.".into();
+    // AIO_SCREENSHOT_TAB=gifts: the Club gifts tab with three gifts, one changed and a search.
+    let tab = std::env::var("AIO_SCREENSHOT_TAB").unwrap_or_default();
+    // AIO_SCREENSHOT_TAB=bundles: a bundle with furni and an offer it follows.
+    if tab == "bundles" {
+        s.tab = Tab::Bundles;
+        let bundle = Page { id: 300, parent_id: 2, caption: "Sunny Café".into(), caption_save: "bundle_sunny_cafe".into(), layout: "single_bundle".into(), visible: true, enabled: true, min_rank: 1, ..Page::default() };
+        s.pages.push(bundle.clone());
+        s.pages.push(Page { id: 301, parent_id: 2, caption: "Dragon Lair".into(), layout: "single_bundle".into(), enabled: true, ..Page::default() });
+        let furni = |id: i64, item: &str, name: &str| catalog_admin::Furni { id, item_name: item.into(), public_name: name.into(), kind: "s".into(), sprite_id: id };
+        let offer = Offer { id: 9100, page_id: 300, catalog_name: "bundle_sunny_cafe".into(), item_ids: "@1234:2;230;5001:4".into(), cost_credits: 45, cost_points: 10, points_type: 5, amount: 1, ..Offer::default() };
+        let texts = aio_remote::bundle_admin::PageTexts {
+            headline: "catalog_bundle_header".into(),
+            teaser: "room_bundle_cafe".into(),
+            text1: "Everything for a sunny café".into(),
+            details: "Open your own <b>café</b> in one go: tables, lamps and a throne for the boss.".into(),
+            teaser_text: "In this bundle:".into(),
+            text2: "The furni go to your inventory.".into(),
+        };
+        let mut furni_map = std::collections::HashMap::new();
+        for f in [furni(230, "throne", "Throne"), furni(5001, "pillow*2", "Pillow"), furni(4501, "rare_dragonlamp*4", "Dragon Lamp")] {
+            furni_map.insert(f.id, f);
+        }
+        let mut offers = std::collections::HashMap::new();
+        offers.insert(1234, aio_remote::bundle_admin::OfferInfo { id: 1234, name: "rare_dragonlamp_4".into(), page: "Rares".into(), item_ids: "4501".into(), amount: 1 });
+        match std::env::var("AIO_SCREENSHOT_BUNDLE").as_deref() {
+            Ok("picture") => s.bundles.picture = Some((bundles::Picture::Teaser, String::new())),
+            Ok("add") => {
+                s.bundles.add = Some(bundles::AddWindow {
+                    kind: bundles::AddKind::Offer,
+                    search: "dragon".into(),
+                    furni: None,
+                    offers: Some(vec![
+                        aio_remote::bundle_admin::OfferInfo { id: 1234, name: "rare_dragonlamp_4".into(), page: "Rares".into(), item_ids: "4501".into(), amount: 1 },
+                        aio_remote::bundle_admin::OfferInfo { id: 1235, name: "rare_dragonlamp_set".into(), page: "Rares".into(), item_ids: "4501;4502;4503".into(), amount: 1 },
+                    ]),
+                })
+            }
+            _ => {}
+        }
+        s.bundles.selected = Some(300);
+        s.bundles.editor = Some(bundles::Editor {
+            page_saved: bundle.clone(),
+            page: bundle,
+            texts_saved: texts.clone(),
+            texts,
+            offer_saved: offer.clone(),
+            offer,
+            offers,
+            furni: furni_map,
+            extra_offers: 0,
+        });
+    }
+    if tab == "gifts" || tab == "giftpicker" {
+        s.tab = Tab::ClubGifts;
+        s.pages.push(Page { id: 212, parent_id: 3, caption: "Clubcadeaus".into(), caption_save: "club_gifts".into(), layout: "club_gift".into(), visible: true, enabled: true, min_rank: 1, ..Page::default() });
+        let furni = |id: i64, item: &str, name: &str| catalog_admin::Furni { id, item_name: item.into(), public_name: name.into(), kind: "s".into(), sprite_id: id };
+        let gift = |id: i64, f: catalog_admin::Furni, days: &str, order: i64| {
+            let offer = Offer { id, page_id: 212, catalog_name: format!("club_gift_{}", f.item_name), item_ids: f.id.to_string(), amount: 1, order_number: order, club_only: true, extradata: days.into(), ..Offer::default() };
+            club_gifts::Gift { saved: offer.clone(), offer, furni: vec![f] }
+        };
+        let mut gifts = vec![
+            gift(9001, furni(4501, "hc_chr", "HC Chair"), "0", 1),
+            gift(9002, furni(4502, "hc_tbl", "HC Table"), "31", 2),
+            gift(9003, furni(4503, "hc_lmp", "HC Lamp"), "365", 3),
+        ];
+        gifts[2].offer.extradata = "186".into();
+        s.gifts_tab.page = Some(212);
+        s.gifts_tab.gifts = Some(gifts);
+        s.gifts_tab.search = "throne".into();
+        s.gifts_tab.results = Some(vec![furni(230, "throne", "Throne"), furni(4501, "hc_chr", "HC Chair")]);
+        // AIO_SCREENSHOT_TAB=giftpicker: the club furni window open, two ticked.
+        if tab == "giftpicker" {
+            let names = [("hc_bkshlf", "Medieval Bookcase"), ("hc_chr", "HC Chair"), ("hc_crtn", "Purple Curtain"), ("hc_dsk", "Study Desk"), ("hc_frplc", "Heavy Fireplace"), ("hc_lmp", "HC Lamp"), ("hc_machine", "Weird Science Machine"), ("hc_rntgn", "X-Ray Divider"), ("hc_tbl", "HC Table"), ("hc_trll", "Drinks Trolley"), ("hc_tv", "Mega TV Set"), ("hc_wall_lamp", "Bubble Lamp")];
+            let list: Vec<catalog_admin::Furni> = names.iter().enumerate().map(|(i, (item, name))| furni(4490 + i as i64, item, name)).collect();
+            let mut ticked = std::collections::BTreeSet::new();
+            ticked.insert(4492);
+            ticked.insert(4494);
+            s.gifts_tab.picker = Some(club_gifts::Picker { furni: Some(list), filter: String::new(), ticked });
+        }
+    }
 }
 
 /// What a health problem is, as a heading.
@@ -1657,20 +1895,30 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
         widgets::muted(ui, palette, t("No changes recorded yet."), 12.5);
         return;
     }
+    if let Some(error) = &s.records_error {
+        let text = tf("The record of the merges' furni interactions cannot be read, so nothing can be undone here until it can: {error}", &[("error", error)]);
+        ui.label(RichText::new(text).size(12.0).color(palette.error_text));
+        ui.add_space(4.0);
+    }
+    let blocked = s.records_error.is_some();
     for operation in history {
+        let interactions = s.interaction_records.get(&operation.revision).map(Vec::len).unwrap_or(0);
         widgets::card_frame(palette).inner_margin(8).corner_radius(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("#{}", operation.revision)).size(12.5).monospace().color(palette.muted));
                 ui.label(RichText::new(&operation.summary).size(13.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!busy && !operation.entries.is_empty(), small(t("Undo ..."))).clicked() {
+                    if ui.add_enabled(!busy && !blocked && (!operation.entries.is_empty() || interactions > 0), small(t("Undo ..."))).clicked() {
                         actions.push(Action::UndoOperation(operation.id));
                     }
                 });
             });
             let who = if operation.actor.is_empty() { t("no player (All-in-1 Manager or a script)").to_string() } else { operation.actor.clone() };
             ui.label(RichText::new(format!("{} · {} · {}", operation.created_at, who, operation.source)).size(11.5).color(palette.muted));
+            if interactions > 0 {
+                ui.label(RichText::new(tf("and the interaction of {count} furni (undone with it here)", &[("count", &interactions.to_string())])).size(11.5).color(palette.muted));
+            }
             egui::CollapsingHeader::new(RichText::new(tf("{count} pages and offers", &[("count", &operation.entries.len().to_string())])).size(12.0))
                 .id_salt(("catalog-history-op", operation.id))
                 .show(ui, |ui| {

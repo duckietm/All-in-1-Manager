@@ -12,7 +12,7 @@ use aio_core::{backup, DatabaseCredentials, ServerLayout};
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
-    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, plus_import,
+    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
     server_status, server_tools, web_access, Server, ServerError,
 };
 
@@ -139,7 +139,10 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::UpdateSystem => update_system(job).await,
         Tool::UpdateEmulator => update_emulator(job).await,
         Tool::UpdateOctane => update_octane(job).await,
+        Tool::SyncOctaneConfig => sync_octane_config(job).await,
+        Tool::RefreshClientCache => refresh_client_cache(job).await,
         Tool::UpdateAtomCms => update_atom_cms(job).await,
+        Tool::UpdateOctaneCms => update_octane_cms(job).await,
         Tool::UpdateTraefik => update_traefik(job).await,
         Tool::UpdateGitea => update_gitea(job).await,
         Tool::UpdateCrowdSec => update_crowdsec(job).await,
@@ -633,6 +636,8 @@ async fn furniture_language_tool(job: &Job) -> Result<()> {
     run.done(if stopped { t("stopped") } else { t("not installed") });
     let work = async {
         let switched = furniture_language::finish(server, prepared, false, &log).await?;
+        // New furniture names (FurnitureData.json, ExternalTexts): every client loads them again at its next start.
+        octane::refresh_gamedata_version_after(server, &log).await;
         aio_remote::catalog_texts::translate(server, crate::views::default_catalog::page_dictionaries(), language.code, language.name, &log).await?;
         run.done(name);
         let old_texts = match &texts {
@@ -991,20 +996,39 @@ async fn update_emulator(job: &Job) -> Result<()> {
         return Ok(());
     }
     let server = job.server();
-    let run = job.start_run(&[n("git pull"), n("build.sh"), n("Start the new version")]);
+    let run = job.start_run(&[n("git pull"), n("New config.ini settings"), n("build.sh"), n("Start the new version")]);
     let log = run.logger();
     let (old_commit, old_version) = server_tools::emulator_version(server).await?;
     let commit = git_clone::update(server, &repository, branch.as_deref(), &log).await?;
     // New images or badge parts in the emulator's Assets/ go to gamedata (missing files only).
     emulator_assets::install(server, &log).await?;
+    octane::refresh_gamedata_version_after(server, &log).await;
     let (new_commit, _) = server_tools::emulator_version(server).await?;
     run.done(&commit);
+    // Settings a newer config.ini.example brought, added to config.ini (the values there stay).
+    let added = emulator::add_new_settings(server, &log).await?;
+    run.done(&if added.is_empty() { t("none").to_string() } else { tf("{count} added", &[("count", &added.len().to_string())]) });
 
     let old_commit_text = old_commit.clone().unwrap_or_default();
     if new_commit == old_commit {
         if let Some(old_version) = &old_version {
             log(&format!("  No new commits: {old_version} stays."));
             run.done(t("not needed"));
+            if !added.is_empty() {
+                // The emulator reads config.ini only when it starts.
+                server_tools::restart_emulator(server, &log).await?;
+                run.done(t("loaded"));
+                run.result(
+                    ResultKind::Success,
+                    t("New settings added to config.ini"),
+                    &tf(
+                        "{version} ({commit}) is the newest version; config.ini got {count} new setting(s) from config.ini.example ({keys}) and the emulator was restarted to read them.",
+                        &[("version", old_version), ("commit", &old_commit_text), ("count", &added.len().to_string()), ("keys", &added.join(", "))],
+                    ),
+                );
+                job.check_quietly().await;
+                return Ok(());
+            }
             run.done(t("not needed"));
             run.result(
                 ResultKind::Success,
@@ -1041,8 +1065,59 @@ async fn update_emulator(job: &Job) -> Result<()> {
             &[("from", old_version.as_deref().unwrap_or("?")), ("to", &new_version_text), ("old", &old_commit_text), ("new", &new_commit_text)],
         )
     };
+    let message = if added.is_empty() {
+        message
+    } else {
+        format!(
+            "{message} {}",
+            tf("config.ini got {count} new setting(s) from config.ini.example: {keys}.", &[("count", &added.len().to_string()), ("keys", &added.join(", "))])
+        )
+    };
     run.result(ResultKind::Success, t("The emulator is updated"), &message);
     job.check_quietly().await;
+    Ok(())
+}
+
+/// Adds the settings the newest examples of Octane's branch have and the hotel's configuration lacks, and makes them
+/// live, without a git pull or a build.
+async fn refresh_client_cache(job: &Job) -> Result<()> {
+    let run = job.start_run(&[n("gamedata.version")]);
+    let log = run.logger();
+    match octane::refresh_gamedata_version(job.server(), &log).await? {
+        Some(version) => {
+            run.done(&version);
+            run.result(
+                ResultKind::Success,
+                t("The client cache is refreshed"),
+                &tf("gamedata.version is {version}: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Players who are in the hotel now get it when they reload the page.", &[("version", &version)]),
+            );
+        }
+        None => {
+            run.done(t("not installed"));
+            run.result(ResultKind::Warning, t("Nothing to refresh"), t("Octane is not installed on this server yet (it has no configuration): run the Octane step first."));
+        }
+    }
+    Ok(())
+}
+
+async fn sync_octane_config(job: &Job) -> Result<()> {
+    let server = job.server();
+    let run = job.start_run(&[n("Configuration for the site")]);
+    let log = run.logger();
+    let state = octane::inspect(server).await?;
+    let Some(site) = state.site.clone() else { fail!("The hotel's address is not known: run the Web access step first.") };
+    if !state.octane_present {
+        fail!("Octane is not cloned on this server.");
+    }
+    let octane_dir = octane::octane();
+    let branch = server_status::chosen_branch(&octane_dir);
+    octane::sync_configuration(server, &site, branch.as_deref(), &log).await?;
+    run.done(&site.client_url());
+    run.result(
+        ResultKind::Success,
+        t("The Octane configuration is in sync"),
+        t("The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration."),
+    );
     Ok(())
 }
 
@@ -1080,6 +1155,8 @@ async fn update_octane(job: &Job) -> Result<()> {
     run.done("dist/");
     octane::publish(server, &site, &log).await?;
     run.done(&site.client_url());
+    // A new client can read the gamedata differently: every client loads it again.
+    octane::refresh_gamedata_version_after(server, &log).await;
     run.result(
         ResultKind::Success,
         &tf("Octane is updated on {url}", &[("url", &site.client_url())]),
@@ -1213,6 +1290,55 @@ async fn update_atom_cms(job: &Job) -> Result<()> {
         None => tf("{commit} is live.", &[("commit", &commit)]),
     };
     run.result(ResultKind::Success, t("AtomCMS is updated"), &message);
+    job.check_quietly().await;
+    Ok(())
+}
+
+async fn update_octane_cms(job: &Job) -> Result<()> {
+    let server = job.server();
+    let directory = octane_cms::directory();
+    let state = octane_cms::inspect(server).await?;
+    if state.origin.is_none() || !state.service_installed {
+        fail!("Octane CMS is not installed on this server ({directory}): install it with Addons → CMS → Octane CMS.");
+    }
+    // The branch from the Settings page (main or dev), the same choice as the CMS step.
+    let branch = server_status::chosen_branch(directory);
+    let message = format!(
+        "{}{}{}",
+        tf("git pull in {directory}", &[("directory", directory)]),
+        branch
+            .as_ref()
+            .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
+            .unwrap_or_default(),
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+    );
+    if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
+        return Ok(());
+    }
+    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
+    let log = run.logger();
+    let commit = git_clone::update(server, directory, branch.as_deref(), &log).await?;
+    run.done(&commit);
+    // A new push can bring settings (such as the avatar generation's paths): added and checked before the build,
+    // which reads them.
+    octane_cms::sync_env(server, state.server.site.as_ref().filter(|s| s.octane_cms), &log).await?;
+    run.done(t("checked"));
+    octane_cms::build(server, &log).await?;
+    run.done(t("built"));
+    octane_cms::restart(server, &log).await?;
+    run.done(octane_cms::SERVICE);
+    match &state.server.site {
+        Some(site) if site.octane_cms => {
+            octane_cms::test(server, site, &log).await?;
+            run.done("OK");
+        }
+        _ => run.done(t("not the website")),
+    }
+    let message = match &state.server.site {
+        Some(site) if site.octane_cms => tf("{commit} is live on {url}.", &[("commit", &commit), ("url", &site.url())]),
+        _ => tf("{commit} is live.", &[("commit", &commit)]),
+    };
+    run.result(ResultKind::Success, t("Octane CMS is updated"), &message);
     job.check_quietly().await;
     Ok(())
 }

@@ -2,6 +2,7 @@
 
     python source/tools/build.py dev        # debug build      -> public/dev/
     python source/tools/build.py release    # release build    -> public/release/ (with Assets/ next to the program)
+    python source/tools/build.py fast       # the same, quick to rebuild while working on it -> public/release/
     python source/tools/build.py dev --run  # and start it
 
 The program keeps its configuration (SSH keys, passwords, history) in configuration/ next to itself, so public/dev and
@@ -20,17 +21,18 @@ EXE = "all-in-1-manager" + (".exe" if os.name == "nt" else "")
 
 def main():
     args = sys.argv[1:]
-    if not args or args[0] not in ("dev", "release"):
+    if not args or args[0] not in ("dev", "release", "fast"):
         print(__doc__.strip())
         return 2
     kind = args[0]
-    command = ["cargo", "build", "-p", "aio-app"] + (["--release"] if kind == "release" else [])
+    profile = {"dev": [], "release": ["--release"], "fast": ["--profile", "fast"]}[kind]
+    command = ["cargo", "build", "-p", "aio-app"] + profile
     print("> " + " ".join(command))
     if subprocess.call(command, cwd=ROOT) != 0:
         return 1
 
-    built = os.path.join(ROOT, "target", "release" if kind == "release" else "debug", EXE)
-    into = os.path.join(ROOT, "public", kind)
+    built = os.path.join(ROOT, "target", "debug" if kind == "dev" else kind, EXE)
+    into = os.path.join(ROOT, "public", "dev" if kind == "dev" else "release")
     os.makedirs(into, exist_ok=True)
     target = os.path.join(into, EXE)
     try:
@@ -38,7 +40,7 @@ def main():
     except PermissionError:
         print(f"{target} is in use: close the installer and run this again.")
         return 1
-    if kind == "release":
+    if kind != "dev":
         # The client images are in the program too; the folder next to it is what Deploy Assets reads first.
         assets = os.path.join(into, "Assets")
         shutil.rmtree(assets, ignore_errors=True)

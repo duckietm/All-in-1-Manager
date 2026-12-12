@@ -46,8 +46,17 @@ its clone, and whether GitHub has something new. That comes from the same `git f
 updates** (right after logging in, and again after every update; **Check again** fetches once more), counted
 against the branches chosen in **Settings → Repository branches**. A component that is behind gets
 **N NEW COMMITS** and an **Update** button, which opens Tools and runs that update (Update emulator, Update Octane,
-or Update AtomCMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
-so both rows run Update Octane. AtomCMS gets a row of its own once it is installed.
+Update AtomCMS or Update Octane CMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
+so both rows run Update Octane. AtomCMS and Octane CMS get a row of their own once they are installed.
+
+**Refresh client cache** (on the same card) sets `gamedata.version` in Octane's configuration (`config/server.jsonc`)
+to the current Unix time. Octane asks for the gamedata (FurnitureData, texts, figure map ...) with that version and
+`cache: 'no-cache'`, so a browser keeps its copy and gets a quick "not modified" while nothing changed; a new version
+makes every client load the gamedata again at its next start. The tool does this by itself after the steps that change
+gamedata or the client: Deploy assets, the Octane step, **Update Octane**, **Update emulator** (new images from its
+`Assets/`), the default catalogue, Import custom furniture, Fix offer IDs and Furniture language. The value is written
+in `public/configuration` (a new build keeps it) and in `dist/configuration` (what the hotel serves, live at once), in
+the file that has the key, else next to `socket.url`; its comments and layout stay.
 
 ## At a glance
 
@@ -56,7 +65,7 @@ so both rows run Update Octane. AtomCMS gets a row of its own once it is install
 - **The whole server in one wizard**: SSH key, NGINX, PHP 8.5, MariaDB 12.3, Node.js, the Polaris / Octane clones,
   the emulator as a service, Traefik with Let's Encrypt (and Cloudflare), the Octane client, hardening and SSH keys
   only. Every step says what it will do first, and can be run again.
-- **Addons**: AtomCMS, EpicNext or your own CMS, Gitea, Fail2Ban, CrowdSec, the default catalogue and a SQL Editor over the SSH
+- **Addons**: AtomCMS, Octane CMS or your own CMS, Gitea, Fail2Ban, CrowdSec, the default catalogue and a SQL Editor over the SSH
   tunnel.
 - **Assets** (its own section in the sidebar): Habbo assets (Habbo's own furniture, clothes, effects, badges and
   game data as .hab and JSON), Nitro retro (a retro's custom furniture and clothes), Asset tools (decompile and
@@ -72,8 +81,9 @@ so both rows run Update Octane. AtomCMS gets a row of its own once it is install
 
 ## Quick start
 
-1. Download `all-in-1-manager-windows-x64.exe` or `all-in-1-manager-linux-x64` from the
-   [releases](https://github.com/duckietm/All-in-1-Manager/releases) and start it (on Linux: `chmod +x` first).
+1. Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or, for a Mac,
+   `all-in-1-manager-macos.zip` from the [releases](https://github.com/duckietm/All-in-1-Manager/releases) and start
+   it (on Linux: `chmod +x` first; on a Mac see [macOS](#macos) the first time).
 2. Log in to your server: its address, `root` (or a user with sudo) and the password or an SSH key.
    The login remembers the last server and the user of each server. With a password, **Remember the password on
    this computer** fills it in next time: it is kept encrypted (AES-256-GCM, with a random key next to it) in the
@@ -91,28 +101,55 @@ too (VMware SVGA 3D, Hyper-V, Microsoft's software renderer). If that fails, the
 OpenGL; if neither works it says so in a message box, and the reason is in `configuration/start-error.log` next to the
 program. Choose one by hand with `--renderer=wgpu` or `--renderer=glow`.
 
+### macOS
+
+`all-in-1-manager-macos.zip` holds **All-in-1 Manager.app**, one app for Apple silicon (M1 and newer) and Intel
+Macs, macOS 11 or newer. Unzip it (double-click) and drag the app to **Applications**. It is signed ad hoc, not by
+an Apple developer account, so the first start is blocked with *"All-in-1 Manager" cannot be opened* (or *Apple
+could not verify ...*):
+
+- **macOS 15 and newer**: click **Done**, open **System Settings → Privacy & Security**, scroll down to *"All-in-1
+  Manager" was blocked* and click **Open Anyway**, then confirm with your password.
+- **macOS 14 and older**: right-click (Control-click) the app → **Open** → **Open**.
+- Or in Terminal: `xattr -dr com.apple.quarantine "/Applications/All-in-1 Manager.app"`.
+
+macOS remembers the choice: later starts and the program's own updates open straight away. The window is drawn with
+Metal (`--renderer=glow` for OpenGL). The configuration folder and the default `Habbo_Assets` folder are in
+`~/Library/Application Support/All-in-1 Manager/` (Finder: **Go → Go to Folder...**), not inside the app, so
+replacing the app keeps them; **Settings** can put `Habbo_Assets` anywhere else.
+
 ## Contents
 
 - [Requirements](#requirements)
 - [Install New Server, step by step](#install-new-server-step-by-step)
 - [Addons](#addons): [CMS](#cms), [Gitea](#gitea), [Fail2Ban](#fail2ban), [CrowdSec](#crowdsec),
   [Habbo assets](#habbo-assets), [Nitro retro](#nitro-retro-custom-assets), [Asset tools](#asset-tools), [Deploy Assets](#deploy-assets), [Asset Explorer](#asset-explorer), [SQL Editor](#sql-editor)
+- [Catalogue ripper](#catalogue-ripper) · [Room ripper](#room-ripper)
 - [Settings](#settings) · [Debug](#debug) · [Tools](#tools) · [Health check and History](#health-check-and-history)
-- [Updating the installer itself](#updating-the-installer-itself) · [Building](#building) ·
+- [macOS](#macos) · [Updating the installer itself](#updating-the-installer-itself) · [Building](#building) ·
   [Project layout](#project-layout) · [Credits](#credits)
 
 ## Requirements
 
-**On your computer** (Windows 10/11 x64 or Linux x64): nothing. The installer is one file, with everything it
-needs inside (fonts, the client images for Deploy Assets). Download `all-in-1-manager-windows-x64.exe` or
-`all-in-1-manager-linux-x64` from the [releases](https://github.com/duckietm/All-in-1-Manager/releases), or
-[build it](#building). On Linux it needs a desktop (X11 or Wayland) and OpenGL.
+**On your computer** (Windows 10/11 x64, Linux x64 or macOS 11+ on Apple silicon or Intel): nothing. The installer
+is one file (on a Mac one app), with everything it needs inside (fonts, the client images for Deploy Assets).
+Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or `all-in-1-manager-macos.zip` from the
+[releases](https://github.com/duckietm/All-in-1-Manager/releases), or [build it](#building). On Linux it needs a
+desktop (X11 or Wayland) and OpenGL. On a Mac see [macOS](#macos) for the first start.
 
 **The server**: a fresh Ubuntu Server (22.04 or newer) or Debian (12 or newer) machine you can reach over SSH as
 root or as a user with sudo rights. Everything else (NGINX, PHP, MariaDB, Java, Node.js, Docker ...) is installed
 by the wizard.
 
 ## Install New Server, step by step
+
+**Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
+installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
+(such as `/var/www/Octane`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a
+run of Install New Server only stops at what has to come back. You still press its install button (its settings are
+shown first); after a step that ran well the next one opens. Without the box, every step waits for **Skip** or
+install. Octane is only rebuilt when something it is built from changed: Octane, Octane-Renderer (their commits and
+local changes), the configuration, `package.json`, Node.js or the client path, or when `dist/` is gone.
 
 ### Logging in (before the steps)
 
@@ -203,7 +240,7 @@ trusts the host key seen during the first login.
 
 `configuration/` is created next to the installer (falling back to
 `%LOCALAPPDATA%\All-in-1 Manager\configuration` or `~/.local/share/All-in-1 Manager/configuration`
-when that folder is read-only). Keys are stored per server:
+when that folder is read-only). The Mac app always uses `~/Library/Application Support/All-in-1 Manager/configuration`. Keys are stored per server:
 
 ```
 configuration/
@@ -444,6 +481,13 @@ What it does:
      emulator account, `db.params=?characterEncoding=utf8&useSSL=false&serverTimezone=<your timezone>`, and
      generated secrets for `nitro.secure.master_key` and `login.remember.jwt.secret`. On a re-run only the
      database settings change; the rest of your `config.ini` is kept (with a `.bak-<date>` copy).
+   - **New settings** of a newer emulator: every `key=value` that `config example/config.ini.example` has and your
+     `config.ini` lacks is added at the end of `config.ini`, with the example's value and the comment above it,
+     under `# Added by All-in-1 Manager from config.ini.example on <date>` (after a `.bak-<date>` copy). A setting
+     already in your `config.ini` is never changed, also when the example has another value, and your own extra
+     settings stay. **Tools → Update emulator** does the same after every `git pull`: with new settings but no new
+     commits it restarts the emulator so it reads them; the log lists each setting it added. A new setting whose
+     example value is `change-me` is pointed out: set it yourself and restart the emulator.
    - Start script `Emulator/emulator`: runs the newest JAR in `target/` with JDK 25 and your memory, logs to
      `/var/log/emu/emulator.log`, keeps the previous log as `emulator.log.<time>` (30 days).
    - `/etc/systemd/system/emulator.service`: `User=emulator`, `SupplementaryGroups=www-data`, after and requiring
@@ -550,6 +594,34 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
 
    A new file also gets `timezone.settings` from the emulator's
    timezone, and in `client-mode.json` obfuscation, secure assets and secure API off.
+
+   **Newer Octane (`config.jsonc` + `config/`).** An Octane that ships `config.example.jsonc` no longer reads
+   `renderer-config.json` and `ui-config.json`: `config.jsonc` lists `config/server.jsonc`, `config/hotel.jsonc`,
+   `config/features.jsonc` and `config/data.jsonc`, loaded in that order (a key in a later file wins). The step (and
+   **Update Octane**) then:
+   - **moves an existing hotel over** once, with Octane's own `yarn config:split` (`scripts/config-split.mjs`): every
+     key the hotel set goes to its section, old key names are renamed, keys no code reads go to the last section of
+     `config/hotel.jsonc`. A new hotel gets `config.example.jsonc` and `config.example/` copied instead;
+   - checks that every file `config.jsonc` lists is there (a missing one is copied from `config.example/`; with no
+     example the step stops, as the client would not load);
+   - sets the URL keys of the table above in the file that holds each one (the last listed file that has it, else
+     its section's file from `configuration-keys.json`), **in place**: comments, sections and layout stay. The keys
+     this client does not read (`hof.furni.url`, `badge.asset.group.url`, `timezone.settings`) are left alone. A file
+     that changes is saved as `.bak-<time>` first;
+   - renames the old `renderer-config.json` and `ui-config.json` (also `.jsonc`), which no longer load, to
+     `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
+     `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
+     `dist/` too;
+   - **adds the settings a newer Octane brought**: every setting `config.example/<file>.jsonc` has and your
+     `config/<file>.jsonc` lacks comes in with its comment and the example's value, right after the setting it follows in
+     the example (your values, comments and own settings stay; the file is kept as `.bak-<time>`). A file
+     `config.example.jsonc` lists that your `config.jsonc` lacks is added to it, and made from its example.
+     **Tools → Sync Octane configuration** does this at any time with the newest examples of the branch;
+   - prints Octane's `yarn config:sync` report (missing install addresses, keys set to the default anyway, old
+     names, keys no code reads). It only reports; the full list: `cd /var/www/Octane && yarn config:sync`.
+
+   A hotel already on the new layout is only checked: a second run changes nothing. The test at the end of the step
+   loads `config.jsonc` and each file it lists through the hotel's address and looks for `socket.url` in them.
 3. **`/var/www/gamedata`**: every folder those URLs point to is created (`config`, `furniture`, `clothes`,
    `effect`, `pets`, `room`, `icons`, `c_images/album1584`, `c_images/catalogue`, … 26 in all), owned by
    `www-data` with the group sticky (`2775`). **The assets themselves are not copied**: put them there with the
@@ -732,8 +804,8 @@ returns to the dashboard and keeps the login (and the SQL Editor's database conn
 
 ### CMS
 
-**Addons → CMS** first asks **Would you like another CMS?**: **AtomCMS** (set up completely, below), **EpicNext
-CMS** (set up completely, see [EpicNext CMS](#epicnext-cms)), **My own CMS** (from a GitHub link or a ZIP file, see
+**Addons → CMS** first asks **Would you like another CMS?**: **Octane CMS** (our own CMS, set up completely and
+recommended, see [Octane CMS](#octane-cms)), **AtomCMS** (set up completely, below), **My own CMS** (from a GitHub link or a ZIP file, see
 [Your own CMS](#your-own-cms)) or **Remove the CMS** (see [Removing the CMS](#removing-the-cms)). They work the same
 way for the hotel: the CMS is the website and Octane moves to **/client**, and all need a finished server installation. One CMS is the
 website at a time; switching keeps the other one's files.
@@ -806,58 +878,74 @@ settings above, which the installer already has filled in. Register your account
 administrator (``UPDATE users SET `rank` = 7 WHERE username = 'YourName';``); the housekeeping is on `/housekeeping`.
 Captcha keys (Turnstile / reCAPTCHA) go in `/var/www/atomcms/.env`. To update AtomCMS later, run the addon again.
 
-### EpicNext CMS
+### Octane CMS
 
-**Addons → CMS → EpicNext CMS** makes [EpicNext CMS](https://gitea.epicnabbo.nl/Remco/EpicNext-Cms) (Next.js, no PHP)
-the hotel's website, like AtomCMS. It runs on the server itself, **not in Docker**. It asks for the hotel's name and where to get EpicNext:
-a repository link, a branch (empty: the default branch) and the folder in the repository with EpicNext's
-`package.json`. By default that is EpicNext's own repository (`https://gitea.epicnabbo.nl/Remco/EpicNext-Cms.git`),
-its top folder. For a folder, the step keeps a sparse checkout of just that folder in
-`/var/www/epicnext-src` and copies it to `/var/www/epicnext`, keeping `.env`, `node_modules`, the build, `storage` and
-imported assets; with an empty folder it clones the repository into `/var/www/epicnext` itself. Then:
+**Addons → CMS → Octane CMS** makes [Octane CMS](https://github.com/duckietm/Octane-CMS) (SvelteKit on Node.js, no
+PHP) the hotel's website, like AtomCMS. It runs on the server itself as a **systemd service**, **not in Docker**. It
+asks for the hotel's name and the branch: **main** (stable) or **dev** (the newest changes), the same choice as
+**Settings → Repository branches**; a change in the step is saved back there, so the dashboard and **Tools → Update
+Octane CMS** follow it. Then:
 
-![EpicNext CMS](public/docs/screenshots/epicnext-step.png)
+![Octane CMS](public/docs/screenshots/octane-cms-step.png)
 
-1. **Get or update** EpicNext in `/var/www/epicnext` (see above; a re-run fetches the newest commit).
-2. **Node.js and pnpm**: EpicNext needs Node.js 26.12.1 or newer (an older Node.js 26 from the Dev tools step is
-   upgraded with apt) and the pnpm version its `package.json` pins, through corepack.
-3. **.env** from `.env.example` (the old one is kept as `.env.bak-<time>`): `DATABASE_URL` to the hotel database
-   (EpicNext reads the emulator's tables) with the first login that works: the `cms` login saved on this computer,
-   the one already in `.env`, AtomCMS' `cms` login, or else a MariaDB account of its own, `epicnext` (made with root,
-   with the cms account's rights on the hotel database only). `REDIS_URL` is left unset when no Valkey/Redis runs, and empty settings from `.env.example` (such as
-   `DISCORD_WEBHOOK_URL=`) are commented out: EpicNext's settings check refuses empty values. Before the migrations
-   the step runs that check (`src/env.ts`) itself, so a wrong setting shows in seconds instead of after the build. `HOTEL_NAME`, `APP_URL`, `NEXT_PUBLIC_APP_URL` and `AUTH_URL` (the site's
-   address), `AUTH_TRUST_HOST=true` (behind Traefik), a random `AUTH_SECRET` (made once, so logins stay valid), and
-   `RCON_HOST`/`RCON_PORT` from the emulator's `config.ini`.
-4. **Build**: `pnpm install --frozen-lockfile` (when EpicNext's lockfile pins versions younger than pnpm's minimum
-   release age, such as a Next.js release of yesterday, the step names them and when the newest was published: run it
-   again once they are old enough; the check is never turned off), the base tables (EpicNext was built on an AtomCMS database and its migrations
-   expect AtomCMS' tables, such as `website_housekeeping_permissions`: the ones the hotel database lacks are made
-   from its own `drizzle/drafts/0000_premium_spirit.sql`, the emulator's tables are not touched),
-   `users.password` widened to `VARCHAR(255)` when it is shorter (Polaris makes it `VARCHAR(64)`, too short for
-   EpicNext's Argon2id hashes; the emulator never reads it), `pnpm db:migrate` (only EpicNext's own tables: `website_*`, `radio_*`, `acl_*`
-   ...; the emulator's stay as they are) and `pnpm build`. The build runs under EpicNext's own memory cap
-   (`scripts/with-memory-cap.sh`, with 1 GB left for MariaDB, the emulator and NGINX) and needs about 3 GB of free
-   memory. The CMS is stopped during the build. It also needs disk space: the step checks for 3 GB free before
-   `pnpm install` and 5 GB before the build (after removing the old build), and else stops with what uses the disk.
-   The build cache is removed again when under 3 GB stays free.
-5. **Octane on /client**, as for AtomCMS.
-6. **Service, NGINX and Traefik**: the systemd service `epicnext-cms` runs `next start` as `www-data` on
-   `127.0.0.1:3002` and starts at boot. EpicNext's NGINX site (see Ports above) passes every request to it,
-   websockets and Server-Sent Events (the radio) included. EpicNext has a page of its own on `/client` that opens
-   Octane, so Traefik sends only `/client/` (with the slash) to the hotel site. `hotel.env` gets `CMS=epicnext`.
-7. **Test** through Traefik: EpicNext on `/` and `/client`, Octane on `/client/` and Polaris' `/api/health`.
+1. **Get or update** Octane CMS in `/var/www/octane-cms` (Settings → Server layout) on the chosen branch; a clone on
+   the other branch is switched over. A folder there that is not a clone of Octane CMS is moved aside after you
+   agree (`.bak-<date>`), never deleted.
+2. **EpicNext CMS of an earlier version** is taken away, if it is there: the `epicnext-cms` service is stopped and its
+   unit deleted, its NGINX site `cms-epicnext` and its git checkout `/var/www/epicnext-src` deleted. Its folder
+   `/var/www/epicnext` (with its `.env` and uploads) stays; delete it yourself when you no longer need it.
+3. **Node.js 22 or newer and npm** (from the Dev tools step).
+4. **.env** from `.env.example` (the old one is kept as `.env.bak-<time>`), with this server's standard values:
+   `ORIGIN` (the site's address), `HOST=127.0.0.1`, `PORT=3003`, `ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1`
+   (behind Traefik, so the visitors' own IPs are seen), `BODY_SIZE_LIMIT=6M`, `SHUTDOWN_TIMEOUT=5`, the hotel
+   database (`DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`) with the first login that works: the
+   `cms` login saved on this computer, the one already in `.env`, AtomCMS' login, or else a MariaDB account of its own,
+   `octanecms` (made with root, with rights on the hotel database only); `APP_KEY` (kept when set, else AtomCMS', else
+   a new random one, so logins stay valid), `RCON_SECRET` from the emulator's `config.ini`, and the gamedata paths:
+   `DRAWN_BADGES_DIR` (the badges folder), `NITRO_EXTERNAL_TEXTS_FILE` (`ExternalTexts.json`) and `ROOM_ADS_DIR`
+   (`<gamedata>/custom`), and `CLIENT_PRELOAD` (while a visitor is on the site, the client and its gamedata are fetched
+   in the background, so entering the hotel is faster): `1`, or `0` when **Settings → Octane CMS → Preload the client**
+   is off. That setting is written on every install and update; changed while logged in, it is written to the server
+   at once and Octane CMS is restarted. Settings of a newer Octane CMS get this server's paths as soon as its `.env.example` has
+   them, such as the avatar generation's `AVATAR_FIGUREDATA` (`FigureData.json`), `AVATAR_FIGUREMAP`
+   (`FigureMap.json`), `AVATAR_ACTIONS` (`HabboAvatarActions.json`), `AVATAR_CLOTHES` (the clothes folder), `AVATAR_EFFECTMAP`
+   (`EffectMap.json`) and `AVATAR_EFFECTS` (the effects folder, `/var/www/gamedata/effect`), all
+   from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
+   value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
+   step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).
+5. **Build**: `npm ci` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+6. **Octane on /client**, as for AtomCMS.
+7. **Service, NGINX and Traefik**: the systemd service `octane-cms` runs `node --env-file=.env build` as `www-data`
+   on `127.0.0.1:3003` and starts at boot. Like the emulator it never hangs a stop or shutdown: `KillMode=mixed`,
+   `TimeoutStopSec=20` and `SuccessExitStatus=143`. Octane CMS makes its own `website_*` tables on its first start;
+   the step then fills its website settings: the hotel name, `nitro_path` `/client`, the same gamedata paths as
+   AtomCMS and the RCON port. Its NGINX site (see Ports above) passes the site to it and serves the built files
+   (`/_app/immutable/`, cached for a year) itself. Traefik sends `/client` and `/client/` to the hotel site.
+   `hotel.env` gets `CMS=octanecms`.
+8. **No PHP**: Octane CMS runs on Node.js, so PHP is not needed. With **Remove PHP from the server (recommended)**
+   ticked (the default), PHP-FPM is stopped and every PHP package and Composer is purged: less memory in use, and
+   nothing on the server that can run a PHP script someone manages to upload. PHP stays while another enabled NGINX
+   site still passes requests to it (the log names it). Choosing AtomCMS or a PHP CMS of your own later: run the PHP
+   step again first. Whether ticked or not, NGINX refuses (404) every request for a PHP script (`.php`, `.php7`,
+   `.phtml`, `.phar`, also `/x.php/...`) on the hotel site and the Octane CMS site, before any location, so a script
+   in gamedata or an upload folder is neither run nor handed out. Only a PHP CMS's own site keeps PHP.
+9. **Test** through Traefik: Octane CMS on `/`, Octane on `/client/` and Polaris' `/api/health`.
+
+Deleted `/var/www/octane-cms` (or it is broken)? Run the addon again: it clones and builds Octane CMS again, keeps
+Octane's build when nothing changed for it, and stops the Octane CMS that still runs from the deleted folder before it
+starts the new one. Only another program on port 3003 stops the step.
 
 Then register on `/register` (or log in with an account the hotel already has), make it admin in the SQL Editor
-(`UPDATE users SET rank = 7 WHERE username = 'yourname';`). The step sets `nitro_client_url` (`/admin` → **CMS
-Settings**) to `/client/index.html` and `gamedata_root` to the hotel's gamedata folder (`/var/www/gamedata`) when they
-are empty, so EpicNext's `/client` page opens Octane on this site with the
-player's SSO ticket (`/client/index.html?sso=<ticket>`). More settings (mail, Valkey, Turnstile, OAuth) go in `/var/www/epicnext/.env`, followed by
-`systemctl restart epicnext-cms`; its log is `journalctl -u epicnext-cms`. To update EpicNext, run the addon again.
-
-EpicNext and AtomCMS both use `website_*` tables. On a hotel database where AtomCMS was installed, tables with the
-same name keep AtomCMS' layout; the step warns about that. Choosing another CMS later stops and disables
-`epicnext-cms`; its files stay.
+(`UPDATE users SET rank = 7 WHERE username = 'yourname';`), log in again and open `/housekeeping` (rank 7 or higher).
+More settings (mail, PayPal, Turnstile) go in `/var/www/octane-cms/.env`, followed by `systemctl restart octane-cms`;
+its log is `journalctl -u octane-cms`. Once installed it has a row on the dashboard with its branch, commit and
+version, and **N NEW COMMITS** with an **Update** button when its branch has something new; **Tools → Update Octane
+CMS** does `git pull`, then brings `.env` in line with the new push: settings the new `.env.example` has and `.env`
+lacks are added, this server's settings (the paths above, `AVATAR_*` included) are filled in where they are empty
+(values you changed stay), and `.env` is checked as in step 4; a required setting that is empty stops the update
+before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm ci`, the
+build and a restart (the website is away for a few seconds). Choosing another CMS
+later stops and disables `octane-cms`; its files stay.
 
 ### Your own CMS
 
@@ -898,12 +986,12 @@ CMS needs (`composer install`, `npm run build`) run in **Tools → SSH terminal*
    `habbicons.asset.root` back to `/habbicons`, Octane's own **login screen on** again (with a CMS the CMS logs
    players in, so it was off), and a rebuild. The hotel is unavailable for about a minute while it builds.
 2. **NGINX**: the hotel site on 127.0.0.1:85 serves Octane on `/` again, and every CMS site (`cms-*`) is disabled.
-   For EpicNext the `epicnext-cms` service is stopped and disabled too.
+   For Octane CMS the `octane-cms` service is stopped and disabled too.
 3. **Traefik**: `/ws` and all of `/api` go to Polaris again, the rest to the hotel site; `hotel.env` gets `CMS=none`.
 4. **Test** through Traefik: the site, Polaris' `/api/health` and the websocket.
 
-The CMS' files stay, unless you tick **Also delete the CMS' folder and its NGINX site file** (for EpicNext also its
-service file and its git checkout). Its database tables
+The CMS' files stay, unless you tick **Also delete the CMS' folder and its NGINX site file** (for Octane CMS also its
+service file). Its database tables
 (such as AtomCMS' `website_*` tables) and the users stay in the hotel database. A CMS again: **Addons → CMS**.
 
 ### Gitea
@@ -951,6 +1039,86 @@ longer reaches Gitea and its port is free again; the hotel, Traefik and NGINX ke
 and settings stay in `/opt/gitea` (installing again brings them back, with the same admin), unless you tick **Also
 delete the repositories, accounts and settings**: then `/opt/gitea`, the image and the saved admin password
 (`gitea.txt`) are deleted too. Remove the domain's A record yourself when you no longer need it.
+
+### Websocket proxy
+
+**Addons → Websocket proxy** lets the game connection go through a proxy server of your own instead of Traefik. The
+website and gamedata stay with Traefik on the hotel's address (`example.com`); only the websocket and Polaris' API go
+to a name of their own, such as `ws.example.com`, which your proxy serves with its own TLS certificate and passes to
+Polaris on this server's port **2096** over plain http (the proxy does the WSS). Fill in that name and your proxy's
+IP addresses (IPv4/IPv6 addresses or ranges); then:
+
+1. **hotel.env** gets `WS_HOST` and `WS_PROXY`, so Web access, Octane and the weekly Cloudflare refresh keep them.
+2. **Firewall**: port 2096 is opened only for your proxy's addresses (ufw rules with the comment `Websocket proxy`;
+   applying again replaces them). The Harden step puts them back after it rebuilds the firewall. Without ufw the port
+   is reachable for everyone (the step says so).
+3. **Polaris**: `ws.ip.header.trusted` gets your proxy's addresses (and Cloudflare's ranges when the site uses
+   Cloudflare), so Polaris reads the visitor's real address in `X-Forwarded-For`; the hotel's own address stays in
+   `ws.whitelist`, so the client on `example.com` may connect (and call the API: CORS).
+4. **Octane**: `socket.url` becomes `wss://ws.example.com` and `api.url` (and `apiBaseUrl`) `https://ws.example.com`,
+   copied to `dist/configuration` at once (no build); players get it when they reload the hotel.
+5. **Test**: a websocket upgrade on `127.0.0.1:2096` (what your proxy reaches), and, best effort, `wss://ws.example.com`
+   through your proxy. When the proxy is not set up yet, the step says so; the finish page has an NGINX example:
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name ws.example.com;
+    location / {
+        proxy_pass http://<this server>:2096;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+**Through Traefik again** (the other choice on the page) removes the firewall rules and the settings: the client
+connects to `wss://example.com/ws` again.
+
+### Development server
+
+**Addons → Development server** sets up a second hotel next to the live one, on a name of its own (such as
+`dev.example.com`, with a DNS record that points at this server), to try out emulator, client and catalogue changes
+without touching the live hotel. Everything lives in **`/var/www/develop`**:
+
+| Part | Development server | Live hotel |
+|------|--------------------|------------|
+| Emulator | `/var/www/develop/emulator` (its own clone and build), service `emulator-dev` | `/var/www/emulator`, service `emulator` |
+| Ports | game 3010, RCON 3011, websocket/API **2097** | 3000, 3001, 2096 |
+| Database | `<database>_dev`, a copy of the hotel's | `<database>` |
+| Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane`, `/var/www/Octane-Renderer` |
+| Logs | `/var/www/develop/logs/emulator.log` | `/var/log/emu/emulator.log` |
+| Website | NGINX site `hotel-develop` on 127.0.0.1 (85-95), Traefik `dynamic/develop.yml` | `hotel`, `dynamic/hotel.yml` |
+
+- **Gamedata is shared** to save space: the dev site serves `/var/www/develop/gamedata` first and the hotel's
+  `/var/www/gamedata` for everything not there. Everything the dev emulator **writes** goes to
+  `/var/www/develop/gamedata`: camera photos and thumbnails, badges (`imager.location.output.*`, custom badges'
+  `badge_path`), profile images, and the furniture editor's furnidata (`items.furnidata.path`, a copy of the hotel's
+  `FurnitureData.json`; `furni.editor.renderer.config.path` points at the dev Octane). The live hotel's files are never
+  changed.
+- **The dev database's settings** point at the dev name: every `emulator_settings` value with the hotel's URL gets the
+  dev URL (`camera.url`, ...), `ws.whitelist` is the dev name, and `ws.port` is 2097.
+- **The dev client** starts from the hotel's configuration (copied once, with the dev name instead of the hotel's
+  address), with Octane's own login screen (no CMS) and `socket.url` `wss://dev.example.com/ws`.
+- Applying again keeps the clones, the database and the configuration and restarts `emulator-dev`. Tick **Copy the
+  hotel's database and furnidata again** for a fresh copy (the dev database is replaced).
+- Working on it: `cd /var/www/develop/emulator/Emulator && ./build.sh && systemctl restart emulator-dev`, and
+  `cd /var/www/develop/Octane && ./build.sh` for the client. The dev clones have the hotel's `origin`, so `git pull`
+  and your own branches work as usual.
+- **Remove the development server** stops and removes `emulator-dev`, the NGINX site and the Traefik route; tick
+  **Also delete** to remove `/var/www/develop` and the dev database too.
+- **With Octane CMS** (when the hotel runs Octane CMS; on by default for a new development server): a copy of the
+  hotel's CMS in `/var/www/develop/octane-cms` (its `.env` copied once, with `ORIGIN` the dev name, `PORT=3013`,
+  `DB_DATABASE` the dev database, `RCON_PORT` 3011, and `DRAWN_BADGES_DIR`/`ROOM_ADS_DIR` in the dev gamedata), its own
+  build and service `octane-cms-dev`. Its database login gets the same rights on the dev database, and the dev
+  database's `website_settings` get the dev name, gamedata and RCON port. The dev site then serves the CMS on `/` and
+  Octane on `/client/` (built with `--base=/client/`, without its own login screen), and only Polaris' `/api` paths go
+  to the dev emulator, as on the hotel. Untick it to go back to Octane on `/` (the service `octane-cms-dev` is removed,
+  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm ci && npm run build && systemctl restart octane-cms-dev`.
 
 ### Fail2Ban
 
@@ -1057,10 +1225,16 @@ emulator and Octane); the furniture files and catalogue icons come from [Deploy 
    folder.
 3. **Stop the emulator**, once, for everything below (players are disconnected). Another furniture language is
    downloaded before this, while the hotel still runs, so a failed download changes nothing.
-4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), the SQL drops and
-   recreates the catalogue tables and `items_base` (and sets the catalogue's item ids in `emulator_settings`), and
-   `FurnitureData.json` goes to `gamedata/config` (an existing one is kept as `.bak-<time>`). A failed import puts the
-   database back.
+4. **Backup and import**: a safety backup of the database (`<db>-before-catalog-<time>.sql.gz`), then the catalogue
+   (the catalogue tables and `items_base`, and the catalogue's item ids in `emulator_settings`) and
+   `FurnitureData.json` to `gamedata/config` (an existing one is kept as `.bak-<time>`). The SQL is loaded into a
+   staging database (`<db>_aio_catalog`, removed afterwards) and only its rows go into the hotel's own tables, so their
+   layout stays the emulator's: a column the emulator's migrations added since (such as `recycler_prizes.chat_style_id`)
+   stays with its default, a column of the catalogue the emulator lacks is left out, and a table the hotel lacks is made
+   as in the catalogue; the log lists them. (Recreating the tables as the SQL has them made Polaris refuse to start:
+   "missing column ...".) Only the tables the export recreates (`DROP TABLE`) are replaced. A table it only adds rows
+   to, `emulator_settings`, is merged: its catalogue settings are added or updated, and every other setting (with its
+   comment) stays as it is. A failed import puts the database back; SQL that cannot be read changes nothing.
 5. **Furniture language** (see below).
 6. **Start the emulator**, once, and wait until it has loaded. It also starts when a step above failed. When it does
    not load with the new catalogue, the database (from the backup of step 4) and the old `FurnitureData.json` go back
@@ -1145,6 +1319,12 @@ tools' `Assets_tools/Original_SWF_Files/<type>`, never into gamedata, so never t
 | Pets | `pets/*.hab` |
 | Effect icons | `c_images/fx_icons` |
 
+**Reception images** are every hotel view and promo image Habbo's external_variables names below `c_images`: written as
+`${image.library.url}reception/...`, and also as a full address (`https://images.habbo.com/c_images/...` or
+`//images.habbo.com/c_images/...`, as the current hotel view backgrounds are), with a slash too many or with a query
+after the name. Octane's own standard pictures (`stretch_blue`, `sun`, `drape`, the country sides) are not at Habbo:
+they come with the Manager and go to the server with **Deploy Assets**.
+
 Habbo has no download link for the effect icons (`fx_icon_<type>` for the avatar editor): they are inside the Habbo
 Classic app, in `habbo-inventory-com.hab` inside its `resources/app.asar`. Choose that `app.asar` (choosing it ticks
 **Effect icons**); **Download all** takes them along when it is set. **Clothes: make every clothing set wearable** turns off `sellable` in
@@ -1176,6 +1356,16 @@ with the same files, a `.swf` is converted (furniture, clothes, pets and effects
 compilers ported to Rust, the JSON and sprite sheet as it makes them; the sheet stays PNG). A `.swf` that cannot be
 converted is kept in `custom/<name>/source/`; **Convert the kept .swf files** tries those again without downloading. The bundle formats and conversions live in their own crate, `aio-assets`, so other parts of the
 installer can use them too.
+
+**Also rip the catalogue (needs G-Earth with the hotel open)** (off by default, remembered) makes **Download** also
+start the [Catalogue ripper](#catalogue-ripper) with its own options, for the same hotel: the profile's
+FurnitureData.json matches the products by class name, and the optional **Client configuration** (the retro's
+`renderer-config.json` or its site, saved with the profile) gives the catalogue image URLs. The rip goes into
+`custom/<name>/catalogue/<hotel>_<time>/`, next to `custom/<name>/gamedata/`. The download never waits for it:
+without G-Earth the rip says what to do and waits, and the page shows its G-Earth state, progress and **Cancel**.
+When both are done, the page lists the furni the ripped catalogue sells that the download did not get (no `.hab` or
+`.nitro` in `gamedata/furniture/`), and **Merge into my catalogue** opens the Catalogue manager's **Merge a rip**
+with that rip (preview, then Apply, then Undo, as always).
 
 ### Asset tools
 
@@ -1218,7 +1408,9 @@ afterwards `gamedata-permissions` gives the emulator and NGINX access again.
 The config JSON files are only added when they are missing: hotels and the emulator edit them (custom furniture,
 badge texts). Tick **Also replace config JSON files** to overwrite them with the downloaded ones. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
-retro's own furni).
+retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
+`interaction_type` from the bundle's logic type (dice, trophy, clothing, ...). Guild furni and badge displays can
+only be bought from a catalogue page with the matching layout (guild_custom_furni / badge_display): move them there.
 
 #### UI texts
 
@@ -1342,18 +1534,52 @@ page has the rest:
   A tile whose end date passed is marked *Ended*: the emulator no longer sends it (an emulator before that fix kept
   showing it for good), so clear the date to show it again, or remove it. **Save front page** replaces the whole set at once. The table is MyISAM, so a save that fails
   halfway is not rolled back: save again.
-- **Limited** (the second tab) lists every limited series: its offer and page, and how many are sold of how many,
+- **Club gifts** (the second tab): the free gifts Habbo Club members choose in the catalogue. A member gets one gift
+  for every started 31 days of HC (all their HC time, earlier memberships too) minus the gifts already taken
+  (`users_settings.hc_gifts_claimed`). The gifts are the offers of the page with the layout `club_gift`: the emulator
+  uses one such page, and only when it is visible, enabled and open to every rank. With no such page, **Make the Club
+  gifts page** makes one (at the top of the catalogue; move it in the Catalogue explorer); a page the emulator does
+  not use says why, with **Show it to every member**. Every gift shows its furni (name, class name and icon, from this
+  computer's gamedata), **Can be chosen** (Straight away, after 1, 3 or 6 months, 1 or 2 years of HC, or any number of
+  days: the offer's `extradata`), the **VIP mark** (`club_only`) and ↑ ↓ for its place in the list (`order_number`);
+  **Save the changes** writes what changed, and **Remove** takes a gift away after asking (who chose it keeps it).
+  **Add a gift**: find a furni by name, class name or `items_base` id and press **Add**; it becomes a free offer named
+  `club_gift_<class name>` (unique on the page, as the game sends that name back), straight away, with the VIP mark.
+  **Choose HC furni ...** opens a window with every furni whose class name starts with `hc` (`hc_chr`, `hc2_...`, ...), as pictures with their
+  names and a filter: click to tick (or **Tick all shown**) and **Add N gifts** adds them all at once, in that order.
+  Furni that already is a gift is greyed out.
+  Every change is in the History tab. Publish afterwards; to try it, give a player Habbo Club on the Players page.
+- **Bundles** (the third tab): bundles (several furni for one price; room bundles too) on pages with the
+  `single_bundle` layout, without SQL. On the left the bundle pages (hidden ones greyed out) and **Make the bundle
+  page** (a name and under which page; it starts hidden). On the right the chosen bundle **as the game shows it**
+  (Octane's single bundle layout: the header picture, the description, the big picture with the price, the special
+  text over a grid of what is in it with the counts, and the bottom text), and its settings:
+  - **What is in it**: furni (**Add furni ...**: by name, class name or id) and **catalogue offers** the bundle
+    follows (**Add an offer ...**: the `@1234` entries of Polaris' bundle references), each with how many (×),
+    ↑ ↓ and ✕. Under it **The buyer gets ...**, worked out as the emulator does (the same furni adds up, a lone furni
+    counts the offer's amount, offers naming offers up to 5 deep, at most 1000 of one furni), and which offers the
+    emulator would leave out (missing, or naming itself).
+  - **Price**: credits, points and their type, HC only, and the offer's name.
+  - **Pictures and texts**: the big picture and the header picture (`c_images/catalogue/<name>.gif`; **Choose ...**
+    shows the pictures of this computer and the server), and the description, special text, bottom text and header
+    text (simple HTML; the rest is taken out on Save).
+
+  **Save** writes the page, its texts and the bundle's offer (made on the first save), all in the History tab;
+  publish afterwards. The `@` entries need an emulator with bundle references (Polaris-Emulator, November 2026); the
+  Catalogue explorer and the health check accept them too, and the health check reports an `@` entry whose offer does
+  not exist.
+- **Limited** (the fourth tab) lists every limited series: its offer and page, and how many are sold of how many,
   with a search. **Grow** makes a series bigger (the emulator makes the new numbers, after the last one, when it loads
   the catalogue); a series never gets smaller, as its numbers already exist. **No longer limited** ends a series of
   which nothing is sold; **Remove with its sales** ends one that sold, after asking, and deletes its numbers and the
   record of who has which one for good (the furni players have keeps its number).
-- **Vouchers** (the third tab): the codes players type in the catalogue, with what each gives (credits, points of a
+- **Vouchers** (the fifth tab): the codes players type in the catalogue, with what each gives (credits, points of a
   type, an offer), how often it was used of how many uses (0: without end) and how often one player may use it (-1:
   without end), and a search. **New voucher**, **Save voucher**, **Delete voucher** (with the record of its uses, after
   asking); a code is 1 to 10 letters, digits, `-` or `_` and is never used twice, as the emulator matches it exactly.
   **Make codes** adds up to 500 vouchers with random codes (an optional prefix, then at least 4 easy-to-read letters and
   digits) that each give what the form shows. A voucher's **Used by** lists who used it and when.
-- **Checks** (the fourth tab) finds **pages with the same internal name** (a `catalog/open/<name>` link reaches only one
+- **Checks** (the sixth tab) finds **pages with the same internal name** (a `catalog/open/<name>` link reaches only one
   of them) and **offers that sell the same furni** (the same furni ids in any order, with the same extra data; for `wallpaper_single`, `floor_single` and
   `landscape_single` offers also the same pattern number in the name, as the emulator reads it from there). Tick
   copies (or **Tick all but the first of each**) and **Delete ticked** removes
@@ -1364,14 +1590,14 @@ page has the rest:
   their song, limited series smaller than what is sold, pages under a missing page, loops in the tree, layouts the
   emulator does not know (it skips those pages), sibling pages with the same order number, wrong `includes`, and
   visible pages under a hidden one (players never reach them). Fix them in the explorers (right-click, Edit).
-- **History** (the fifth tab): every change to pages and offers, by Octane's Catalog Studio and by the Manager (the
+- **History** (the seventh tab): every change to pages and offers, by Octane's Catalog Studio and by the Manager (the
   explorers, Checks, Limited, imports), newest first: the same history Octane shows (`catalog_manager_history`).
   **Undo ...** puts what one operation changed back, in one go, when nothing changed those pages and offers since
   (otherwise it says which one did); the undo is recorded too. The Manager writes its changes there as the emulator
   does, raises `catalog_manager_state.revision` so Octane sees the catalogue changed, and takes the ids of new pages
   and offers from `catalog_id_sequences`, so Octane never makes a page or offer at an id that is already used. An
   emulator older than Catalog Studio has none of these tables: then nothing is recorded.
-- **Backups** (the sixth tab) starts with **Export and import**: the pages and offers of both catalogues as one SQL
+- **Backups** (the eighth tab) starts with **Export and import**: the pages and offers of both catalogues as one SQL
   file in the format of Octane's Catalog Studio, so a file exported there can be imported here and the other way
   round. **Import a file ...** never runs the file as SQL: only `INSERT`, `UPDATE` and `DELETE` of `catalog_pages` and
   `catalog_items` with plain values are read (anything else is refused), and you first see what would be new,
@@ -1383,6 +1609,33 @@ page has the rest:
   optional name. **Roll back** first makes a `before-rollback` backup of the catalogue as it is, then puts the chosen
   one back; publish afterwards. Sold limited numbers (`catalog_items_limited`) and voucher uses (`voucher_history`) are
   never in a backup, so a rollback never takes back what players own or used. **Delete** removes a backup file.
+- **Merge a rip** (the ninth tab) fits a catalogue copied with the [Catalogue ripper](#catalogue-ripper) into this
+  hotel's catalogue (normal and Builders Club apart). Choose the rip folder (the one with `packets/`; the ripper's
+  **Import into the hotel** opens this tab with it) and **Preview the merge**: the Manager reads your pages, offers and
+  `items_base`, and fits the rip into them. A ripped page with the same path as one of yours (the same captions from
+  the root, trimmed, any case) is **joined**: only offers are added to it, never its own settings. The other pages go
+  under a new page **Imported from <hotel>** at the end of the catalogue, keeping the rip's shape. An offer whose furni
+  that page already sells (the same `items_base` ids, a poster, wallpaper, floor or landscape also with the same
+  number; amounts are not compared, so a 5-pack of a furni sold there singly is skipped) is **skipped**; offers whose furni is
+  not in `items_base` are **left out** (give the rip's `missing_furnidata.json` to the furni import first, then merge
+  again). Merging the same rip twice adds nothing. The preview lists the joined and new pages, the skipped and left out
+  offers with the reason, and every page and offer created.
+  **Furniture bundles**: your hotel's `bundled/furniture` folder on this computer (the `.nitro` / `.hab` files, as in
+  Nitro-Files; remembered). With it, the preview also lists **furni interactions**: for every furni of the offers the
+  merge adds (never the furni of offers skipped as already sold) whose `items_base.interaction_type` is `default` (or
+  empty), the interaction its bundle's logic gives (the same mapping as the furni import: dice, trophy, postit, ...).
+  A furni with an interaction of its own is never changed. The preview also says when the ripped hotel's furnidata
+  could not be read (then products are matched by sprite id). **Apply N changes** writes the pages, offers and
+  interactions in one transaction, when nothing changed since the preview (a merge only creates pages and offers:
+  anything else is refused), and records it in the History tab. **Publish** afterwards also asks the emulator to load
+  `items_base` again (RCON `updateitems`), so the new interactions count; if that fails, restart the emulator.
+  **Undo** in the History tab puts the pages and offers back and, in the same go, the old interactions (only where
+  `items_base` still holds what the merge wrote): the Manager keeps them in a small table of its own,
+  `aio_manager_items_history`, made the first time a merge changes an interaction (the MariaDB account needs the
+  CREATE privilege for that; without it the merge says so and writes nothing). Octane's Catalog Studio undoes only
+  pages and offers: after that, **Undo ...** here offers **Undo the interactions only**. When that table exists but
+  cannot be read, the History tab says so and allows no undo. **Import catalog_manager.sql as written ...** imports the file the
+  ripper wrote instead, in its own mode (Replace deletes your whole catalogue first), through the usual import preview.
 - In **Checks**, **Merge into #id** moves the offers, sub-pages and front page tiles of pages that share an internal
   name to the first one, then deletes the others, after asking.
 - **Publish** asks the running emulator over its RCON port (`rcon.port` in `config.ini`, on 127.0.0.1 of the server) to
@@ -1599,6 +1852,9 @@ Catalogue; the changes go to the running emulator over RCON, the way the catalog
   100 of it) and set the Habbo Club days (0 ends it). Below the details: the running temporary rank, the
   **sanctions** of the mod tools' ladder, the **accounts on the same IP** (registered or logged in from one of this
   player's IPs; **Open** shows one), the **IP and mail** behind **Reveal**, and the **staff notes** (add and delete).
+- **Habbo Club** on the player: how many club gifts they took (the count the emulator uses), which gift and when (from
+  `club_gift_claims`, which the gameserver fills since it keeps that record; older gifts are only in the count), and
+  their latest HC paydays.
 
 ### Housekeeping
 
@@ -1625,6 +1881,15 @@ emulator without that command says so at the top; the lists still work.
 - **Support**: the open and picked-up help tickets; reply (and close) or close as resolved, useless or abusive.
 - **Soundboard**: the `soundboard_sounds` catalogue: add, edit, enable, order (up/down), delete, and tell the
   emulator to load it again (`updatesoundboard`).
+- **Habbo Club**: the **HC payday**. On every payday each HC member gets back a percentage of the credits spent in the
+  catalogue since the last one, plus a **streak bonus** for days of HC in a row (the highest step reached counts); an
+  offline member gets it at the next login. Set it on or off, the next payday (`YYYY-MM-DD HH:MM:SS`, server time), how
+  often (every week, 2 weeks, month, or any `<number> <unit>`), the percentage, the currency (credits, diamonds,
+  duckets or a points type), the streak steps, whether spending counts from the start of a new membership, and the
+  message (`%amount%` is the payout). A worked example shows what a member would get. **Save** writes
+  `emulator_settings` (`subscriptions.hc.payday.*`) and `emulator_texts`, and has the emulator read them again
+  (`reloadcontent` config and texts). Under it, the latest paydays (`logs_hc_payday`): who, how long HC, spent, paid,
+  and whether it is paid out or waits for the next login.
 
 Every action asks first and shows the emulator's answer. The emulator checks the staff rank, the limits and the
 permissions itself, and logs every action. The gameserver also gained the RCON commands `banuser`, `unbanuser` and
@@ -1686,6 +1951,162 @@ after reloading the hotel page. Octane's `UITexts.jsonc` is not edited here, bec
 JSON would drop; FigureData is not edited either, because its set, part and palette ids depend on each other and a
 plain field edit easily breaks avatars.
 
+### Client configuration
+
+**HOTEL → Client configuration** edits the Octane client's settings files on the server (`<Octane>/public/configuration`):
+on the left the files with plain names, grouped (**Main**: Connection and assets = `renderer-config.json`, Interface =
+`ui-config.json`, Client mode; **Content**: login news, hot looks, infostand backgrounds, pets, advertising, radio
+stations, soundboard; **Texts**: the housekeeping and rare values texts; **Other**). A file Octane has an example of but
+that is not made yet is marked *not made yet*; one the built client has no copy of, *not served*.
+
+With a newer Octane (`config.jsonc` + `config/`), **Main** lists **Load order** (`config.jsonc`), then **Server**,
+**Hotel**, **Features** and **Data tables** (`config/server.jsonc`, `hotel.jsonc`, `features.jsonc`, `data.jsonc`)
+in the order the client loads them, each with its example from `config.example/`. Their `// ==== Section ====` comments become
+headings in the form, the key comments show as help, and both stay when you save. Once **Update Octane** has moved a hotel over, the old
+`renderer-config.json` and `ui-config.json` are renamed to `.old` and no longer listed; one put back by hand shows
+under **Other**, marked *not loaded*. The newer example names (`client-mode.example.json`, `radio-stations.example.jsonc`,
+...) are recognised as well.
+
+- **Settings** shows the chosen file as a form: the sections of `ui-config` (Login screen, Hotel view, Toolbar, ...),
+  switches for on/off, number fields, text fields (addresses in a fixed-width font), groups that open, and lists with
+  **+ Add** and ✕. The important addresses of `renderer-config` (`socket.url`, `asset.url`, `furnidata.url`, ...) have a
+  short help under them. **Search settings** finds a setting by name or value. A changed setting turns blue, with ↺ to
+  put it back.
+- **Text** shows the file as text, checked while you type (the line and column of a mistake).
+- A `.jsonc` file (JSON with comments, such as the radio and soundboard files, or a hotel's own `ui-config.jsonc`) opens
+  in the form too: its comments show as help above and beside their settings, and a save from the form keeps them where
+  they were (above their setting, after its value, at the top and end of the file) in the file's own indent. A hotel
+  that keeps `ui-config.jsonc` or `renderer-config.jsonc` gets one entry for it, with Octane's example.
+- When this Octane version's example has settings the file lacks, a bar lists them and **Add them** adds them with
+  their example values, in the example's order (your own values and settings stay).
+
+**Save** (or **Make the file** for a new one) first checks the file was not changed on the server since it was loaded,
+keeps the old one as `.bak-<time>`, and writes it to `public/configuration` (what the next build uses) and to
+`dist/configuration` (what the hotel serves), so players get it when they reload the hotel, without a rebuild.
+
+## Catalogue ripper
+
+**Addons → Catalogue ripper** copies the catalogue of official Habbo or of a retro hotel (Flash or Nitro) through
+[G-Earth](https://github.com/G-Realm/G-Earth). It is a G-Earth extension: start G-Earth, log in to the hotel with your
+own client through it, then click **Start**. The ripper asks the hotel for the catalogue index and every page (the
+normal catalogue and, where the hotel has one, Builders Club), a few per second, the way the client does when you
+browse; every other packet passes through unchanged. When G-Earth is not running it offers to download its official
+release into `configuration/plugins/catalog-rip/G-Earth/` and start it: `G-Earth-windows-x64.zip` on Windows (started
+as administrator: for the Flash client G-Earth edits the hosts file, Windows asks first), `G-Earth-linux-x64.tar.gz`
+on Linux, and `G-Earth-mac-x64.zip` on a Mac (`G-Earth.app`, started with `open`; it runs on Apple silicon through
+Rosetta).
+
+- **Hotel profiles** give the packet ids. Official Habbo needs none (G-Earth knows them). Built in: Arcturus
+  Morningstar (`PRODUCTION-201611291003-338511768`) and Nitro retros. **Detect from the connection** picks one by the
+  game server's host, then the client revision, then the client type. Your own profiles are JSON files in
+  `configuration/plugins/catalog-rip/profiles/` (**Profiles folder**); one with a built-in profile's name replaces it.
+- **Output**, in `Catalog/<hotel>_<time>/` next to the configuration folder: `catalog.json`, Arcturus SQL
+  (`catalog_pages.sql`, `catalog_items.sql`), `catalog_manager.sql`, the page images and icons, and `README.txt`.
+  A rip that stops early still saves what it read. A rip started from [Nitro retro](#nitro-retro-custom-assets) goes
+  into that profile's `custom/<name>/catalogue/` instead, and its `README.txt` gets a NITRO RETRO section that points
+  at the download's `gamedata/`. The ripper page shows where a running rip is (waiting for G-Earth, for the hotel,
+  ripping).
+- **Import into the hotel** (when logged in) opens the [Catalogue](#catalogue) manager's **Merge a rip** with the rip
+  folder: the rip is merged into your catalogue (joined pages, new pages under "Imported from <hotel>", offers already
+  sold skipped) and, with your furniture bundles folder, the furni interactions are fixed in the same go. Nothing is
+  written until **Apply**, and it is recorded in the history. The file `catalog_manager.sql` as the ripper wrote it
+  (which replaces the whole catalogue in Replace mode) can still be imported from there. With **Match the furni with
+  items_base** the ripper reads the server's items_base (with the saved MariaDB account) so the offers point at your
+  furni; offers whose furni is not in items_base are left out and listed in the file.
+
+Use it on hotels whose catalogue you may copy, and keep the pause between pages reasonable: a hotel may disconnect a
+client that asks too fast.
+
+## Room ripper
+
+**Addons → Room ripper** copies rooms of official Habbo or of a retro (Flash or Nitro) through G-Earth and imports
+them into your hotel as **new** rooms: the floor plan, door, wallpaper, floor and landscape, name, description and
+tags, every floor and wall furni in its place with its state, and the **wired** with its settings where the hotel lets
+you read them. It shares the Catalogue ripper's G-Earth connection, hotel profiles and furnidata reader.
+
+1. **Capture.** Click **Start**, then walk into the rooms you want with your own client: every room you enter is saved
+   as `configuration/plugins/room-rip/captures/<hotel>_<room id>.json` and listed under **Captured rooms**. The capture
+   only listens and sends nothing by itself (a packet sent with the id of another client version can make a hotel
+   close the connection). The door tile is kept when the hotel sends it (when you open the floor plan editor in that
+   room); otherwise it is guessed from the floor plan and shown for you to check. The packet ids come from G-Earth for
+   official Habbo, and from the profile for a retro: the built-in Arcturus/Nitro ids are only used when the hotel is
+   recognised by its host or client revision, or uses the Nitro client. A Flash retro of another revision needs a
+   profile with its room ids in `extra_headers` (the capture says so and sends nothing). A retro needs its
+   **furnidata** URL for the class names (official Habbo finds its own).
+2. **Read the wired** (optional, in the room you are in). The hotel sends a wired box's settings only to someone who may
+   inspect the room's wired: its owner, someone with rights, or everyone when the owner allows it. The ripper opens the
+   boxes one at a time (400 ms apart) with *Open* only (Polaris and official Habbo: nothing visible). **Double click
+   where Open does not work** (off by default) lets it double click the boxes instead where the hotel does not know
+   *Open* or the first box does not answer it: each box's light then **blinks for everyone in the room**. When the
+   first box does not answer, it stops and says you may not read the wired there (or, with the option off, that you
+   can try again with it). Boxes you open by hand while capturing are kept too.
+3. **Import ...** (logged in to your server; the MariaDB account the other database pages use). Choose the **owner** (a
+   user of your hotel), the **room name** and, if needed, the **door**. **Preview** shows what the import makes and leaves
+   out; **Import** writes it all in one transaction (all or nothing):
+   - a new room of that owner, **open to everyone** (no doorbell or password) with the hotel's default trade setting.
+     Its **category** is chosen in the preview from the hotel's `navigator_flatcats` a normal user may pick
+     (`min_rank` 1, not `public`), the first one by default. The **most users** come from the capture, at most the
+     category's `max_user_count` and Polaris' 200; the **chat settings** (mode, bubble width, speed, hearing distance,
+     flood protection) come from the capture within the ranges Polaris accepts. A room captured before this version
+     has no chat settings: it gets the hotel's;
+   - the hotel's model when it has the same floor plan and door, else a custom one (`room_models_custom`,
+     `override_model`);
+   - the furni, matched with your `items_base` by **class name** (by sprite id when the class name was not known);
+     furni you do not have are left out and listed. They become normal items of the owner, **cleaned** of what belongs
+     to the other hotel: LTD serials (the item is no LTD here), trophy engravings, group links, ads and badge displays,
+     all listed;
+   - **valuables are left out** unless you include them: Polaris has no per-furni "not tradeable" mark (trading checks
+     only `items_base.allow_trade`), so a copied LTD or rare would be one more tradeable piece in your hotel. A valuable
+     is an **LTD** in the capture (it shows a serial); a furni Polaris **redeems for currency** (`CF_`, `CFC_`,
+     `CF_diamond_`, `DF_`, `PF_`, `nft_emerald...`); or a furni that can change hands here (`allow_trade`,
+     `allow_marketplace_sell` or `allow_recycle` in your `items_base`) which the other hotel's furnidata marks `rare`,
+     or which your catalogue sells **only as LTD** or **does not sell** at all. Only offers on pages a player reaches
+     count as sold: the page and every parent up to the root enabled, visible and open to rank 1, and no Builders Club
+     page (`catalog_mode` BUILDER). A name is sold when any `items_base` row of that name is; a colour variant
+     (`name*2`) is a name of its own. The furnidata's rares are known only for rooms captured with the furnidata (the
+     preview says when they could not be checked). The preview lists them by class name and reason; tick a group,
+     every one of a reason, or **Include all**: an included one becomes a normal, tradeable copy (an LTD keeps no
+     serial). A wired box that selected a furni left out points at the others only, and the preview says so;
+   - the wired settings that were read, as Polaris' `wired_data`, their furni pointing at the new items. Converted now:
+     walks on/off furni, enters room, says something, periodically, at a set time, toggle state, move/rotate, show
+     message, teleport, match snapshot (action and condition), furni have users, trigger on furni, reset timers, give
+     score and call stacks. Other boxes, and boxes whose settings were not read, come empty and are listed.
+**Captured rooms → Open the folder** opens `configuration/plugins/room-rip/captures/`.
+
+**Record every packet (developers).** While capturing, this records every packet between your client and the hotel,
+both ways, for building the wired (or anything else) into the emulator. It starts in the **next room you enter**, so
+your login (and its SSO ticket) is never in it, and runs until **Stop recording** (or 500,000 packets). Each recording
+is a folder in `configuration/plugins/room-rip/packets/<hotel>_<time>/` (**Open the recording**):
+- `packets.jsonl`: one packet a line: `t` (ms since the start), `dir` (`out` client → hotel, `in` hotel → client),
+  `header`, `name` (from G-Earth's packet info, or the Room ripper's own names), `length` and `hex` (the body);
+- `wired.txt`: only the wired packets (box settings, the editor's save packets, opening a box, the box lights),
+  readable: the settings decoded where possible and a hex dump with offsets. Open and edit wired boxes with your own
+  client while recording to get the save packets too;
+- `README.txt`: the hotel, its client and revision, the profile and every known packet name with its id.
+
+The packets the ripper sends itself (opening boxes for **Read the wired**) are in it too. The recording holds
+everything sent in those rooms, chat too: share it only with people you trust.
+
+4. **Imported rooms → Undo** removes the room again, but only while it is as it was imported: the room is still in the
+   hotel and still of its owner (`rooms.owner_id`), nobody is in it (`rooms.users` is 0; a count left over when the
+   emulator stopped is cleared when it starts), its owner is offline (`users.online`; Polaris keeps a room loaded
+   while its owner is online), no group has it as its home (`rooms.guild_id`), and every furni that came with it is
+   still in it and still the owner's (`items.room_id` and `items.user_id`). Otherwise Undo lists what is in the way
+   (furni picked up, moved to another room, traded or given; people in the room; the owner online; a group) and
+   removes nothing; furni deleted or recycled since are nobody's, so they do not stop it (they are listed as already
+   gone). Then the emulator unloads the room (Polaris does when a room's owner is set again over RCON, saving its
+   furni): when it refuses, or does not answer while it may be running (its service or process, or its RCON port
+   open), Undo stops; when it is surely not running, nothing has the room loaded and Undo goes on. The room and its
+   furni are read again, then one transaction deletes the room only while it is still the owner's with `rooms.users`
+   at 0 (else everything is rolled back), deletes the furni that came with it only while they are in the room and the
+   owner's, sends furni, bots and pets placed there by others back to their owners' inventories, and drops the room's
+   rights, votes and word filter, as Polaris does when a room is deleted; the custom floor plan is dropped once that
+   transaction is committed (should that fail, the room is gone anyway and Undo says so). `rooms.users` is a count
+   the emulator keeps, so these checks narrow the window for someone entering but cannot rule it out.
+   The record of each import is kept in `configuration/plugins/room-rip/imports/`.
+
+Use it on rooms you may copy.
+
 ## Settings
 
 **The dashboard's component list** shows what runs on the server, compared with what is newest: the emulator;
@@ -1729,9 +2150,25 @@ afterwards so the row shows the new version.
   | NGINX hotel site (file; a file in `sites-available` is linked into `sites-enabled`, one elsewhere such as `conf.d` is read as it is) | `/etc/nginx/sites-available/hotel` |
   | NGINX hotel logs | `/var/log/nginx/hotel` |
   | Traefik (compose, `dynamic/` routes, certificates) / Traefik logs | `/opt/traefik`, `/var/log/traefik` |
-  | EpicNext CMS / EpicNext source | `/var/www/epicnext`, `/var/www/epicnext-src` |
+  | Octane CMS | `/var/www/octane-cms` |
   | Gitea | `/opt/gitea` |
   | CrowdSec | `/opt/crowdsec` |
+
+  **Gamedata layout**, for a hotel whose gamedata has its own structure: where each file and folder is, as a path
+  inside gamedata or a full path starting with `/`. The full server path is shown beside each one, and ↺ puts one back.
+
+  | Setting | Standard |
+  |---|---|
+  | FurnitureData.json, ProductData.json, FigureData.json, FigureMap.json, EffectMap.json, ExternalTexts.json, HabboAvatarActions.json | `config/<name>` |
+  | UITexts.jsonc | `config/UITexts.jsonc` |
+  | Furniture, furniture icons, clothes, pets, effects, sounds | `furniture`, `icons`, `clothes`, `pets`, `effect`, `sounds` |
+  | Images, badges | `c_images`, `c_images/album1584` |
+
+  The editors (gamedata, catalogue images), the imports (custom furniture, default catalogue), the language switches,
+  the UI texts, the emulator's badge folders, AtomCMS's badge and texts settings and **Deploy Assets** use these places:
+  Deploy Assets sends each downloaded folder (laid out the standard way on this computer) to the folder the layout gives
+  it, and each config file to its own place, under its own name. Your client's `renderer-config.json` must point to the
+  same places (the Octane step only writes the standard ones).
 
   **Emulator account** is a list of the server's accounts once you are logged in: `root`, the people's accounts and
   the accounts in group `www-data` (where the emulator's account lives), each with a short note. **+ Create a new
@@ -1745,8 +2182,18 @@ afterwards so the row shows the new version.
   The values go into scripts that run as root, so only plain absolute paths (letters, digits, `.`, `_`, `-`, `/`),
   Linux user names and simple database names are accepted; system folders such as `/var/www` itself and two parts
   in one folder are refused. A change does not move anything on the server (move the folder yourself, or install
-  again) and applies at the next start (**Restart now**). Stored in `configuration/settings.json` under `Layout`.
-- **Repository branches**: the branch for Polaris, Octane and Octane-Renderer: **main** or **dev**. This is the
+  again). Stored in `configuration/settings.json` under `Layout`.
+
+  **Profiles, for servers laid out differently.** The paths above are the **Default** profile. **New profile** makes
+  another one (a copy of the profile shown, e.g. *Test server* with `/home/hotel/Octane`), **Rename** and **Delete**
+  manage it; **Profile** chooses which one the page shows and edits (save or undo changes before switching).
+  **Which profile each server uses** lists the servers of the login list with a profile for each; a server not set
+  uses Default. **Logging in to a server switches every path to its profile**: the status line says so
+  (*Server paths: profile Test server.*) and the card shows *In use now*. Saving the profile in use, or giving the
+  server you are logged in to another profile, applies at once: the next step or tool uses the new paths, no restart
+  needed. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
+  `LayoutProfiles` (name and paths) and `ServerLayouts` (server → profile); the settings backup includes them.
+- **Repository branches**: the branch for Polaris, Octane, Octane-Renderer and Octane CMS: **main** or **dev**. This is the
   one choice the whole program follows: the clone steps of Install New Server, **Tools → Update emulator** and
   **Tools → Update Octane**, and the update check that counts new commits. A clone that is on another branch is
   switched over (`git fetch` + `git checkout`) the next time it is updated, never silently: the clone step and the
@@ -1809,10 +2256,13 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Import Plus database** | a PlusEMU dump (such as Plus' fresh install) into the Polaris hotel database: the reverse of [plus-migrator](https://github.com/plus-emulator/plus-migrator). Choose **Furniture and catalog** or **Furniture only**. It uploads the `.sql` / `.sql.gz`, makes a safety backup (`<db>-before-plus-import-<time>.sql.gz`), stops the emulator, loads the dump into a staging database `plus_import` next to the hotel's, converts, drops the staging database and starts the emulator. See [Import Plus database](#import-plus-database) |
 | **Check multiheight** | compares every floor and wall furni in `items_base` that has a `multiheight` with the states of its `.hab` in `gamedata/furniture` (counted as the converter counts interaction modes: the first visualization with animations, its highest animation id + 1). It lists furni with **too many heights** (the last ones show no graphic, e.g. `0.8;2.0;3.0;4.0;5.0` for 4 states), a wrong `interaction_modes_count`, **too few heights** (states that cannot be reached; add the heights by hand, they are not in the `.hab`) and furni without a readable `.hab`. After a yes, too many heights are cut to one per state (the first heights stay) and `interaction_modes_count` is set to match, in one transaction that only changes rows still as they were read; then the emulator restarts. Needs Node.js on the server (installed with Octane) |
 | **Recover SQL password** | gives MariaDB's root a new random 32-character password (asks first) and saves it in `configuration/database/<server>/mariadb.txt`; a changed file is kept as `mariadb.txt.bak-<time>`. Changes `root@localhost` (its socket login stays) and `root@'%'` when it exists. When root cannot log in through the socket any more, MariaDB is restarted for a moment with `--skip-grant-tables --skip-networking` to change it and then started normally. Then it tests the new password over 127.0.0.1 and the socket. Without a saved file, the CMS and emulator accounts are read from AtomCMS' `.env` and the emulator's `config.ini`, so the new file is complete. The emulator and AtomCMS use their own accounts and are not affected |
-| **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
+| **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer, Octane CMS and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
 | **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed |
-| **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt or restarted |
-| **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first |
+| **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings |
+| **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
+| **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
+| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
+| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
 | **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:1`); the repositories and accounts stay |
@@ -1875,8 +2325,8 @@ recorded.
 ## Updating the installer itself
 
 **Renamed from All-in-1 Installer.** The repository was `duckietm/All-in-1-installer` and the program
-`all-in-1-installer`. Releases still carry `all-in-1-installer-windows-x64.exe` / `-linux-x64` next to the new names,
-so a version from before the rename updates itself to the All-in-1 Manager. Its settings stay: the `configuration`
+`all-in-1-installer`. Releases carry only the new names (`all-in-1-manager-windows-x64.exe` / `-linux-x64`), so a
+version from before the rename no longer finds an update: download the All-in-1 Manager by hand once. Its settings stay: the `configuration`
 folder next to the program, or `All-in-1 Installer\configuration` in the user's data folder while that one exists;
 files the installer wrote on a server are recognised by both names, and the old history files are still read.
 
@@ -1892,7 +2342,9 @@ a repository without releases all mean no question is asked. A debug build (`car
 **About → Check for updates** checks again at any time.
 
 The version it compares is `version` in `[workspace.package]` of `Cargo.toml` against the release's tag. The file it
-downloads is `all-in-1-manager-windows-x64.exe` on Windows and `all-in-1-manager-linux-x64` on Linux.
+downloads is `all-in-1-manager-windows-x64.exe` on Windows, `all-in-1-manager-linux-x64` on Linux and
+`all-in-1-manager-macos-universal` on a Mac (the program inside the app: it replaces
+`All-in-1 Manager.app/Contents/MacOS/all-in-1-manager`).
 
 ## Building
 
@@ -1902,21 +2354,34 @@ Requires Rust (stable, 1.85 or newer) from <https://rustup.rs>. On Linux also th
 sudo apt-get install -y pkg-config libxkbcommon-dev libgl1-mesa-dev libgtk-3-dev
 ```
 
+On a Mac the Xcode command line tools are enough (`xcode-select --install`). `cargo build --release -p aio-app` makes
+the program for that Mac; `sh source/tools/package-macos.sh` makes the app for both kinds of Mac, as the release does
+(it needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin` first).
+
 The quickest way: run the build script in the root of the repository. On Windows double-click **`build.cmd`** for a
 menu, or run it in a terminal; on Linux use `./build.sh`:
 
 ```
 build release      ./build.sh release     # the program to hand out -> public/release/ (with Assets/ next to it)
+build fast         ./build.sh fast        # the same, quick to rebuild while you work on it -> public/release/
 build dev          ./build.sh dev         # debug build             -> public/dev/
 build run          ./build.sh run         # debug build, and start it
 build test         ./build.sh test        # all tests
 ```
+
+`build release` optimises the whole program at once (thin LTO, one codegen unit): the smallest and quickest program,
+but after any change it takes about 4 minutes again. `build fast` (`[profile.fast]` in `Cargo.toml`) is just as
+optimised per crate but without LTO and with incremental compilation: the first time it builds everything once, after
+that a change takes about a minute. Use it while you work on the program, and `build release` for the copy you hand
+out. On Windows a Microsoft Defender exclusion for the repository folder (or putting it on a Dev Drive) saves a good
+part of every build: Defender otherwise scans each of the thousands of files the build writes in `target\`.
 
 On Windows it needs Visual Studio's "Desktop development with C++" (Rust uses its linker). The same with Python:
 
 ```bash
 python source/tools/build.py dev               # debug build    -> public/dev/all-in-1-manager(.exe)
 python source/tools/build.py release           # release build  -> public/release/ (with Assets/ next to it)
+python source/tools/build.py fast              # the same, quick to rebuild -> public/release/
 python source/tools/build.py dev --run         # and start it
 cargo test --workspace                         # all tests, including the parity tests
 ```
@@ -1942,7 +2407,7 @@ no output, so the steps take the path of a fresh server. Use it to read exactly 
 ### Screenshots
 
 `AIO_SCREENSHOT=<file.png>` saves one screenshot of the window and closes it; `AIO_SCREENSHOT_PAGE` picks the page
-(`dashboard`, `install`, `cms`, `customcms`, `epicnext`, `gitea`, `fail2ban`, `crowdsec`, `deploy`, `explorer`, `sql`,
+(`dashboard`, `install`, `cms`, `customcms`, `octanecms`, `gitea`, `fail2ban`, `crowdsec`, `deploy`, `explorer`, `sql`,
 `debug`, `tools`, `status`, `doctor`, `history`, `monitor`, `terminal`, `settings`, `about`, `login`),
 `AIO_SCREENSHOT_STEP=<n>` the n-th step of that page's wizard, `AIO_SCREENSHOT_LANGUAGES=1` opens the language list, `AIO_SCREENSHOT_CONNECT=1` logs in to the dry run
 first (the health check then finds a sample server), and `AIO_SCREENSHOT_THEME=dark|light`,
@@ -1967,13 +2432,16 @@ the C# sources they compile are in the git history up to commit `50dd986`.
 
 ### On GitHub
 
-`.github/workflows/ci.yml` tests and builds both programs on every push to `main` and on every pull request, on
-`windows-latest` and `ubuntu-latest`, and keeps them as workflow artifacts.
+`.github/workflows/ci.yml` tests and builds the program on every push to `main` and on every pull request, on
+`windows-latest`, `ubuntu-latest` and `macos-latest`, and keeps them as workflow artifacts. The Mac build
+(`source/tools/package-macos.sh`) makes one program for Apple silicon and Intel (`lipo`), puts it in
+`All-in-1 Manager.app` with its icon and `Info.plist`, signs it ad hoc and zips it.
 
 Every push to `main` makes a release (`.github/workflows/release.yml`), and the version goes up by itself: when the
 version in `Cargo.toml` already has a release, the last number is raised (2.0.3 → 2.0.4), the bot commits
 `Version 2.0.4` to `main`, and that commit is tested, built and published as `rust-v2.0.4` with
-`all-in-1-manager-windows-x64.exe` and `all-in-1-manager-linux-x64`, the files the update check looks for. A
+`all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64`, `all-in-1-manager-macos.zip` and
+`all-in-1-manager-macos-universal` (each program with its `.sha256`), the files the update check looks for. A
 version you set yourself and that has no release yet (for a bigger step, e.g. 2.1.0) is released as it is. Pushes
 that only change the README, the licence or `public/docs` release nothing. After a release, `git pull` brings the
 bot's version commit to your copy.
@@ -2013,7 +2481,7 @@ source/                          The code
     src/script.rs, prelude.sh    The script runner and the prelude every install script starts with
     src/nginx.rs, php.rs, mariadb.rs, dev_tools.rs, git_clone.rs, emulator.rs, web_access.rs, hotel_site.rs,
     src/octane.rs, harden.rs, ssh_login.rs, root_authorized_keys.rs    The install steps
-    src/atom_cms.rs, custom_cms.rs, epicnext.rs, cms_site.rs, local_ports.rs, gitea.rs, fail2ban.rs, crowdsec.rs
+    src/atom_cms.rs, custom_cms.rs, octane_cms.rs, cms_site.rs, local_ports.rs, gitea.rs, fail2ban.rs, crowdsec.rs
                                  The addons
     src/asset_sync.rs, ui_texts.rs, emulator_assets.rs, gamedata_files.rs   Deploy Assets and the Asset Explorer
     src/sql_session.rs, sql_script.rs  SQL Editor: MariaDB over the SSH tunnel, statements like the mariadb client
@@ -2036,3 +2504,10 @@ source/                          The code
 |---|---|
 | **DuckieTM** | The installer, and the [All-in-1 Converter](https://github.com/duckietm/all-in-1-converter) this look and feel comes from. |
 | **Life** | The branch choice (main / dev) for the clone steps and in Settings, the update check for the hotel's repositories, and the installer's own update at startup. The Rust port: one program for Windows and Linux, the window in nine languages, and the dry-run mode. |
+
+## Community
+
+[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/ErmjWMjZYG)
+
+Need help, want to contribute, or just want to chat?
+

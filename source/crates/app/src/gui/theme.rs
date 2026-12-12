@@ -205,9 +205,17 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 /// Text, widget and selection colours for the current light/dark mode and look.
 pub fn apply(ctx: &egui::Context) {
-    let dark = ctx.style().visuals.dark_mode;
-    let palette = Palette::for_dark(dark);
+    // Called every frame: the style is only built again when the mode or the look changed, or something else set
+    // other visuals (then the panel colour is not the one set here any more).
+    static LAST: std::sync::Mutex<Option<(bool, bool, egui::Color32)>> = std::sync::Mutex::new(None);
+    let current = ctx.style();
+    let (dark, fill) = (current.visuals.dark_mode, current.visuals.panel_fill);
+    drop(current);
     let hotel = hotel();
+    if *LAST.lock().unwrap_or_else(|e| e.into_inner()) == Some((dark, hotel, fill)) {
+        return;
+    }
+    let palette = Palette::for_dark(dark);
     ctx.style_mut(|style| {
         let visuals = &mut style.visuals;
         visuals.panel_fill = palette.surface;
@@ -248,4 +256,5 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(14.0, 8.0);
         style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     });
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((dark, hotel, ctx.style().visuals.panel_fill));
 }

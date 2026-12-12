@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use aio_core::config_dir;
 use aio_core::layout::{AtomCmsPresence, ROOT_ACCOUNT};
-use aio_core::settings::{self as core_settings, BRANCH_CHOICES, HOTEL_LOOK, PROFESSIONAL_LOOK};
-use aio_core::{InstallerSettings, ServerLayout};
+use aio_core::settings::{self as core_settings, LayoutProfile, BRANCH_CHOICES, DEFAULT_LAYOUT_PROFILE, HOTEL_LOOK, PROFESSIONAL_LOOK};
+use aio_core::{GamedataLayout, InstallerSettings, ServerLayout};
 use aio_remote::server_users::{self, ServerUser};
 use aio_remote::{Server, ServerLogin};
 use eframe::egui::{self, RichText};
@@ -36,9 +36,17 @@ struct Inbox {
     /// "Create a new user": the chosen account and what to show.
     account: Option<(String, Banner, bool)>,
     layout_result: Option<Banner>,
+    /// What a path profile dialog decided.
+    profile_action: Option<ProfileAction>,
     import: Option<ImportOutcome>,
     creating: bool,
     importing: bool,
+}
+
+enum ProfileAction {
+    New(String),
+    Rename(String, String),
+    Delete(String),
 }
 
 struct ImportOutcome {
@@ -67,14 +75,45 @@ struct LayoutFields {
     atom_installed: usize,
     backups: String,
     database: String,
-    epicnext: String,
-    epicnext_source: String,
+    octane_cms: String,
     gitea: String,
     traefik: String,
     traefik_logs: String,
     crowdsec: String,
     nginx_site: String,
     nginx_logs: String,
+    /// Where the files and folders are inside gamedata.
+    gamedata_layout: GamedataLayout,
+}
+
+/// A gamedata layout entry's name in Settings.
+/// A profile's name on the page; None is the Default profile.
+fn profile_name(profile: Option<&str>) -> String {
+    const DEFAULT: &str = n("Default");
+    debug_assert_eq!(DEFAULT, DEFAULT_LAYOUT_PROFILE);
+    profile.map(str::to_string).unwrap_or_else(|| t(DEFAULT).to_string())
+}
+
+fn gamedata_label(key: &str) -> &'static str {
+    match key {
+        "furnidata" => t("Furniture data (FurnitureData.json)"),
+        "productdata" => t("Product data (ProductData.json)"),
+        "figuredata" => t("Figure data (FigureData.json)"),
+        "figuremap" => t("Figure map (FigureMap.json)"),
+        "effectmap" => t("Effect map (EffectMap.json)"),
+        "external_texts" => t("External texts (ExternalTexts.json)"),
+        "ui_texts" => t("UI texts (UITexts.jsonc)"),
+        "avatar_actions" => t("Avatar actions (HabboAvatarActions.json)"),
+        "furniture" => t("Furniture (.hab / .nitro)"),
+        "icons" => t("Furniture icons"),
+        "clothes" => t("Clothes"),
+        "pets" => t("Pets"),
+        "effects" => t("Effects"),
+        "sounds" => t("Sounds"),
+        "images" => t("Images (c_images)"),
+        "badges" => t("Badges"),
+        _ => "",
+    }
 }
 
 pub struct SettingsView {
@@ -95,10 +134,19 @@ pub struct SettingsView {
     users: Option<Vec<ServerUser>>,
     users_for: Option<usize>,
     layout_result: Banner,
-    layout_restart: bool,
+    /// The path profile shown (None: the Default one), the other profiles, and what the fields were filled with.
+    profile: Option<String>,
+    profiles: Vec<String>,
+    shown_layout: ServerLayout,
+    /// Each saved server and the profile it uses.
+    server_profiles: Vec<(String, Option<String>)>,
 
     branches: Vec<&'static str>,
     branches_result: Banner,
+    /// Octane CMS: what writing CLIENT_PRELOAD on the server gave (filled in by its task).
+    preload_result: Arc<Mutex<Banner>>,
+    /// Game connection: what setting the websocket encryption on the server gave (filled in by its task).
+    encryption_result: Arc<Mutex<Banner>>,
 
     key_rows: Vec<KeyRow>,
     import_for: String,
@@ -114,6 +162,26 @@ fn session_id(server: &Option<Arc<dyn Server>>) -> Option<usize> {
 
 fn save(settings: &InstallerSettings) -> Result<(), String> {
     settings.save().map_err(|e| e.to_string())
+}
+
+/// [`aio_remote::octane::set_ws_encryption`] for the hotel's address.
+async fn set_encryption(server: &dyn Server, on: bool) -> anyhow::Result<aio_remote::octane::WsEncryption> {
+    let state = aio_remote::octane::inspect(server).await?;
+    let Some(site) = state.site else { anyhow::bail!("{}", t("The hotel's address is not known: run the Web access step first.")) };
+    aio_remote::octane::set_ws_encryption(server, &site, on, &|_| {}).await
+}
+
+fn encryption_banner(outcome: aio_remote::octane::WsEncryption, host: &str) -> Banner {
+    use aio_remote::octane::WsEncryption::*;
+    let h = [("host", host)];
+    match outcome {
+        On => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is encrypted and signed; players get it when they reload the hotel.", &h)),
+        Off => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is not encrypted.", &h)),
+        OffHttp => banner(ResultKind::Warning, t("Saved"), &tf("{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.", &h)),
+        OffOldClient => banner(ResultKind::Warning, t("Saved"), &tf("Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.", &h)),
+        NoClient => banner(ResultKind::Info, t("Saved"), &tf("Octane is not installed on {host}: its install uses this.", &h)),
+        NoEmulator => banner(ResultKind::Info, t("Saved"), &tf("The emulator on {host} is not set up yet: the Octane step sets it once it is.", &h)),
+    }
 }
 
 const ATOM_CHOICES: [&str; 3] = [n("Detect: look on the server"), n("Installed"), n("Not installed")];
@@ -137,16 +205,21 @@ impl SettingsView {
             users: None,
             users_for: None,
             layout_result: None,
-            layout_restart: false,
+            profile: ServerLayout::current_profile().filter(|p| settings.layout_profiles.iter().any(|l| &l.name == p)),
+            profiles: Vec::new(),
+            shown_layout: ServerLayout::default(),
+            server_profiles: Vec::new(),
             branches: Vec::new(),
             branches_result: None,
+            preload_result: Arc::new(Mutex::new(None)),
+            encryption_result: Arc::new(Mutex::new(None)),
             key_rows: Vec::new(),
             import_for: String::new(),
             paste: String::new(),
             import_result: None,
             inbox: Arc::new(Mutex::new(Inbox::default())),
         };
-        view.show_layout(&settings.layout.clone().unwrap_or_default());
+        view.show_layout(&settings.layout_of(view.profile.as_deref()));
         view.reload();
         view
     }
@@ -169,6 +242,19 @@ impl SettingsView {
         }
         self.branches = COMPONENTS.iter().map(|c| core_settings::choice_for(&settings.branch_for(c.2)).branch).collect();
         self.key_rows = key_rows(settings.default_key_path().as_deref());
+        self.show_profiles(&settings);
+    }
+
+    fn show_profiles(&mut self, settings: &InstallerSettings) {
+        self.profiles = settings.layout_profiles.iter().map(|p| p.name.clone()).collect();
+        if self.profile.as_ref().is_some_and(|p| !self.profiles.contains(p)) {
+            self.profile = None;
+            self.show_layout(&settings.layout_of(None));
+        }
+        self.server_profiles = settings.server_list().into_iter().map(|server| {
+            let profile = settings.layout_profile_of(&server);
+            (server, profile)
+        }).collect();
     }
 
     fn show_servers(&mut self, settings: &InstallerSettings) {
@@ -177,6 +263,7 @@ impl SettingsView {
     }
 
     fn show_layout(&mut self, layout: &ServerLayout) {
+        self.shown_layout = layout.clone();
         self.layout = LayoutFields {
             emulator: layout.emulator_repository.clone(),
             logs: layout.emulator_logs.clone(),
@@ -191,14 +278,14 @@ impl SettingsView {
             },
             backups: layout.backups.clone(),
             database: layout.database.clone(),
-            epicnext: layout.epicnext.clone(),
-            epicnext_source: layout.epicnext_source.clone(),
+            octane_cms: layout.octane_cms.clone(),
             gitea: layout.gitea.clone(),
             traefik: layout.traefik.clone(),
             traefik_logs: layout.traefik_logs.clone(),
             crowdsec: layout.crowdsec.clone(),
             nginx_site: layout.nginx_site.clone(),
             nginx_logs: layout.nginx_logs.clone(),
+            gamedata_layout: layout.gamedata_layout.clone(),
         };
         self.account = layout.emulator_account.clone();
     }
@@ -239,6 +326,11 @@ impl SettingsView {
         }
         if let Some(result) = inbox.layout_result.take() {
             self.layout_result = result;
+        }
+        if let Some(action) = inbox.profile_action.take() {
+            drop(inbox);
+            self.profile_action(action, shared);
+            inbox = self.inbox.lock();
         }
         let account = inbox.account.take();
         let import = inbox.import.take();
@@ -510,11 +602,15 @@ impl SettingsView {
     // ---- Server layout ----
 
     fn layout_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        // The screenshot of this card (AIO_SCREENSHOT_TAB=layout) scrolls to it.
+        if std::env::var_os("AIO_SCREENSHOT").is_some() && std::env::var("AIO_SCREENSHOT_TAB").as_deref() == Ok("layout") {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
         card_heading(
             ui,
             palette,
             t("Server layout"),
-            t("Where the hotel lives on the server and the account the emulator runs as. The installer installs to these places, and the tools, addons and the dashboard look for everything there. Changing a value does not move anything on the server: move the folder yourself (or install again). It applies when the installer starts again."),
+            t("Where the hotel lives on the server and the account the emulator runs as. The installer installs to these places, and the tools, addons and the dashboard look for everything there. Changing a value does not move anything on the server: move the folder yourself (or install again). A server laid out differently gets a profile of its own: logging in to it switches to its paths."),
         );
         let session = shared.session();
         let connected = session.is_some();
@@ -522,6 +618,8 @@ impl SettingsView {
         let items = account_items(users, connected, &self.account);
         let mut create = false;
         let creating = self.inbox.lock().creating;
+        ui.add_space(6.0);
+        self.profile_bar(ui, palette, shared);
         ui.add_space(6.0);
         egui::Grid::new("settings-layout").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
             let layout = &mut self.layout;
@@ -587,11 +685,12 @@ impl SettingsView {
             row(ui, t("NGINX hotel logs"), &mut layout.nginx_logs, "/var/log/nginx/hotel");
             row(ui, "Traefik", &mut layout.traefik, "/opt/traefik");
             row(ui, t("Traefik logs"), &mut layout.traefik_logs, "/var/log/traefik");
-            row(ui, "EpicNext CMS", &mut layout.epicnext, "/var/www/epicnext");
-            row(ui, t("EpicNext source"), &mut layout.epicnext_source, "/var/www/epicnext-src");
+            row(ui, "Octane CMS", &mut layout.octane_cms, "/var/www/octane-cms");
             row(ui, "Gitea", &mut layout.gitea, "/opt/gitea");
             row(ui, "CrowdSec", &mut layout.crowdsec, "/opt/crowdsec");
         });
+        ui.add_space(8.0);
+        self.gamedata_layout_section(ui, palette);
         // root works, but the emulator then has every right on the server.
         if self.account == ROOT_ACCOUNT {
             widgets::result_banner(
@@ -604,20 +703,64 @@ impl SettingsView {
         }
         ui.horizontal(|ui| {
             if ui.add(widgets::primary_button(t("Save"))).clicked() {
-                self.save_layout();
+                self.save_layout(shared);
             }
             if ui.add(widgets::secondary_button(t("Defaults"))).clicked() {
+                let shown = self.shown_layout.clone();
                 self.show_layout(&ServerLayout::default());
+                self.shown_layout = shown;
                 self.layout_result = banner(ResultKind::Info, t("The defaults are filled in"), t("Save to use them."));
-            }
-            if self.layout_restart && ui.add(widgets::primary_button(t("Restart now"))).clicked() {
-                shared.request(Request::RestartForLook);
             }
         });
         show_banner(ui, palette, &self.layout_result);
         if create {
             self.create_account(shared, session);
         }
+    }
+
+    /// Where each gamedata file and folder is, for hotels with their own structure: a path inside gamedata, or an
+    /// absolute one. Every tool that reads or writes them (the editors, imports, language switches, Deploy Assets)
+    /// uses these places.
+    fn gamedata_layout_section(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let gamedata = self.layout.gamedata.trim().trim_end_matches('/').to_string();
+        let custom = !self.layout.gamedata_layout.is_standard();
+        let title = if custom { t("Gamedata layout (your own)") } else { t("Gamedata layout (standard)") };
+        egui::CollapsingHeader::new(RichText::new(title).size(14.0).strong()).id_salt("settings-gamedata-layout").default_open(custom).show(ui, |ui| {
+            widgets::muted(
+                ui,
+                palette,
+                t("Where the files and folders are inside gamedata, for a hotel with its own structure. Write a path inside the gamedata folder (config/FurnitureData.json, bundled/furniture) or a full path starting with /. The editors, imports, language switches and Deploy Assets read and write these places. Your client's renderer-config must point to the same places."),
+                12.0,
+            );
+            ui.add_space(4.0);
+            let fields = &mut self.layout.gamedata_layout;
+            egui::Grid::new("settings-gamedata-layout-grid").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
+                for (index, entry) in aio_core::layout::GAMEDATA_ENTRIES.iter().enumerate() {
+                    if index == 8 {
+                        // An empty row between the files and the folders (a grid cannot take plain space).
+                        ui.label("");
+                        ui.end_row();
+                    }
+                    label(ui, palette, gamedata_label(entry.key));
+                    let standard = GamedataLayout::standard(entry.key);
+                    let Some(value) = fields.get_mut(entry.key) else { continue };
+                    // A fixed size: in a grid a wished-for width is held to the column's width of the frame before.
+                    ui.add_sized([300.0, 22.0], egui::TextEdit::singleline(value).hint_text(RichText::new(&standard).color(palette.subtle)).font(egui::TextStyle::Monospace));
+                    let full = GamedataLayout::resolve(if gamedata.is_empty() { "/var/www/gamedata" } else { &gamedata }, if value.trim().is_empty() { &standard } else { value });
+                    let changed = value.trim() != standard;
+                    ui.horizontal(|ui| {
+                        if changed && ui.small_button("↺").on_hover_text(tf("Back to {value}", &[("value", &standard)])).clicked() {
+                            *value = standard.clone();
+                        }
+                        ui.label(RichText::new(full).size(11.5).monospace().color(if changed { palette.accent_text } else { palette.subtle }));
+                    });
+                    ui.end_row();
+                }
+            });
+            if custom && ui.add(widgets::secondary_button(t("All back to the standard layout"))).clicked() {
+                self.layout.gamedata_layout = GamedataLayout::default();
+            }
+        });
     }
 
     /// "Create a new user": asks for the name, and creates the account when logged in.
@@ -673,9 +816,10 @@ impl SettingsView {
         });
     }
 
-    fn save_layout(&mut self) {
+    /// The layout the fields hold now, as written (not normalized yet).
+    fn fields_layout(&self) -> ServerLayout {
         let fields = &self.layout;
-        let mut layout = ServerLayout {
+        ServerLayout {
             emulator_repository: fields.emulator.clone(),
             emulator_account: self.account.clone(),
             emulator_logs: fields.logs.clone(),
@@ -690,38 +834,321 @@ impl SettingsView {
             },
             backups: fields.backups.clone(),
             database: fields.database.clone(),
-            epicnext: fields.epicnext.clone(),
-            epicnext_source: fields.epicnext_source.clone(),
+            octane_cms: fields.octane_cms.clone(),
             gitea: fields.gitea.clone(),
             traefik: fields.traefik.clone(),
             traefik_logs: fields.traefik_logs.clone(),
             crowdsec: fields.crowdsec.clone(),
             nginx_site: fields.nginx_site.clone(),
             nginx_logs: fields.nginx_logs.clone(),
-        };
+            gamedata_layout: fields.gamedata_layout.clone(),
+        }
+    }
+
+    /// The fields differ from the profile they were filled from.
+    fn layout_changed(&self) -> bool {
+        let mut layout = self.fields_layout();
+        layout.normalize();
+        layout != self.shown_layout
+    }
+
+    fn save_layout(&mut self, shared: &Shared) {
+        let mut layout = self.fields_layout();
         layout.normalize();
         if let Some(problem) = layout.validate() {
             self.layout_result = banner(ResultKind::Error, t("Not saved"), t(&problem));
             return;
         }
         let mut settings = InstallerSettings::load();
-        settings.layout = Some(layout.clone());
+        match self.profile.as_deref() {
+            None => settings.layout = Some(layout.clone()),
+            Some(name) => match settings.layout_profiles.iter_mut().find(|p| p.name == name) {
+                Some(profile) => profile.layout = layout.clone(),
+                None => settings.layout_profiles.push(LayoutProfile { name: name.to_string(), layout: layout.clone() }),
+            },
+        }
         if let Err(error) = save(&settings) {
             self.layout_result = banner(ResultKind::Error, t("Not saved"), &error);
             return;
         }
         self.show_layout(&layout);
-        // Like the look, the layout is read once at startup.
-        let changed = &layout != ServerLayout::current();
-        self.layout_restart = changed;
-        self.layout_result = if changed {
-            banner(ResultKind::Info, t("Saved"), t("The installer uses the new layout from its next start: Restart now, or later."))
+        self.layout_result = if self.profile_in_use(&settings, shared) {
+            // The profile in use: the next step or tool already uses the new paths.
+            ServerLayout::use_layout(layout, self.profile.clone());
+            banner(ResultKind::Success, t("Saved"), t("These paths are in use now: the next step or tool uses them."))
         } else {
-            banner(ResultKind::Success, t("Saved"), t("This is the layout the installer uses now."))
+            banner(ResultKind::Success, t("Saved"), &tf("Used when you log in to a server with the profile {profile}.", &[("profile", &profile_name(self.profile.as_deref()))]))
         };
     }
 
+    /// The profile shown is the one in use: the server logged in to has it, or nobody is logged in and it is the
+    /// Default one.
+    fn profile_in_use(&self, settings: &InstallerSettings, shared: &Shared) -> bool {
+        match shared.session() {
+            Some(server) => crate::gui::layout_profile_of(settings, &server.login().host, server.login().port) == self.profile,
+            None => self.profile.is_none(),
+        }
+    }
+
+    // ---- Path profiles ----
+
+    /// The profile chooser with New, Rename and Delete, and which profile each saved server uses.
+    fn profile_bar(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        let changed = self.layout_changed();
+        ui.horizontal(|ui| {
+            label(ui, palette, t("Profile"));
+            let mut chosen: Option<Option<String>> = None;
+            ui.add_enabled_ui(!changed, |ui| {
+                egui::ComboBox::from_id_salt("settings-layout-profile").selected_text(profile_name(self.profile.as_deref())).width(220.0).show_ui(ui, |ui| {
+                    for name in std::iter::once(None).chain(self.profiles.iter().cloned().map(Some)) {
+                        if ui.selectable_label(self.profile == name, profile_name(name.as_deref())).clicked() && self.profile != name {
+                            chosen = Some(name);
+                        }
+                    }
+                });
+            })
+            .response
+            .on_disabled_hover_text(t("Save or undo the changes first."));
+            if let Some(name) = chosen {
+                self.profile = name;
+                self.show_layout(&InstallerSettings::load().layout_of(self.profile.as_deref()));
+                self.layout_result = None;
+            }
+            if ui.add_enabled(!changed, widgets::secondary_button(t("New profile"))).clicked() {
+                self.ask_profile_name(shared, None);
+            }
+            if let Some(name) = self.profile.clone() {
+                if ui.add_enabled(!changed, widgets::secondary_button(t("Rename"))).clicked() {
+                    self.ask_profile_name(shared, Some(name.clone()));
+                }
+                if ui.add_enabled(!changed, widgets::secondary_button(t("Delete"))).clicked() {
+                    self.ask_delete_profile(shared, name);
+                }
+            }
+            if changed && ui.add(widgets::secondary_button(t("Undo changes"))).clicked() {
+                let shown = self.shown_layout.clone();
+                self.show_layout(&shown);
+            }
+        });
+        let settings = InstallerSettings::load();
+        let in_use = match shared.session() {
+            Some(server) => {
+                let login = server.login();
+                tf("In use now: {profile} (logged in to {host}).", &[("profile", &profile_name(crate::gui::layout_profile_of(&settings, &login.host, login.port).as_deref())), ("host", &login.host)])
+            }
+            None => tf("In use now: {profile} (not logged in).", &[("profile", &profile_name(ServerLayout::current_profile().as_deref()))]),
+        };
+        widgets::muted(ui, palette, &in_use, 12.0);
+        if self.server_profiles.is_empty() {
+            return;
+        }
+        egui::CollapsingHeader::new(RichText::new(t("Which profile each server uses")).size(13.0).strong())
+            .id_salt("settings-server-profiles")
+            .default_open(!self.profiles.is_empty())
+            .show(ui, |ui| {
+                widgets::muted(ui, palette, t("The servers of the login list. When you log in to one, the installer uses the paths of its profile."), 12.0);
+                let mut assign: Option<(String, Option<String>)> = None;
+                egui::Grid::new("settings-server-profiles-grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                    for (server, profile) in &self.server_profiles {
+                        ui.label(RichText::new(server).monospace().size(12.5));
+                        egui::ComboBox::from_id_salt(("settings-server-profile", server.as_str())).selected_text(profile_name(profile.as_deref())).width(220.0).show_ui(ui, |ui| {
+                            for name in std::iter::once(None).chain(self.profiles.iter().cloned().map(Some)) {
+                                if ui.selectable_label(*profile == name, profile_name(name.as_deref())).clicked() && *profile != name {
+                                    assign = Some((server.clone(), name));
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                });
+                if let Some((server, profile)) = assign {
+                    self.assign_profile(shared, &server, profile);
+                }
+            });
+    }
+
+    fn assign_profile(&mut self, shared: &Shared, server: &str, profile: Option<String>) {
+        let mut settings = InstallerSettings::load();
+        settings.set_layout_profile(server, profile.as_deref());
+        if let Err(error) = save(&settings) {
+            self.layout_result = banner(ResultKind::Error, t("Not saved"), &error);
+            return;
+        }
+        self.show_profiles(&settings);
+        // The server logged in to: its new profile is in use from now on.
+        let now = shared.session().filter(|s| {
+            let (host, port) = ServerLogin::parse_host(server);
+            host.eq_ignore_ascii_case(&s.login().host) && port == s.login().port
+        });
+        let message = match now {
+            Some(session) => {
+                crate::gui::use_layout_of(session.login());
+                tf("{server} uses the paths of {profile}, from now on.", &[("server", server), ("profile", &profile_name(profile.as_deref()))])
+            }
+            None => tf("{server} uses the paths of {profile} from the next login.", &[("server", server), ("profile", &profile_name(profile.as_deref()))]),
+        };
+        self.layout_result = banner(ResultKind::Success, t("Saved"), &message);
+    }
+
+    /// New profile (`rename` None, a copy of the profile shown) or a new name for `rename`.
+    fn ask_profile_name(&mut self, shared: &Shared, rename: Option<String>) {
+        let dialogs = shared.dialogs.clone();
+        let inbox = self.inbox.clone();
+        let taken: Vec<String> = self.profiles.iter().filter(|p| Some(*p) != rename.as_ref()).cloned().collect();
+        let copy_of = profile_name(self.profile.as_deref());
+        shared.spawn(async move {
+            let check: Box<dyn Fn(&str) -> Option<String> + Send> = Box::new(move |text: &str| {
+                let name = text.trim();
+                if name.is_empty() {
+                    Some(t("Give the profile a name.").to_string())
+                } else if name.eq_ignore_ascii_case(DEFAULT_LAYOUT_PROFILE) || taken.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                    Some(t("There is a profile with this name already.").to_string())
+                } else if name.chars().count() > 40 {
+                    Some(t("Use 40 characters or fewer.").to_string())
+                } else {
+                    None
+                }
+            });
+            let (title, message, value, ok) = match &rename {
+                None => (
+                    t("New path profile"),
+                    tf("A profile for servers laid out differently. It starts as a copy of the paths of {profile}: change what differs and Save, then choose which servers use it.", &[("profile", &copy_of)]),
+                    String::new(),
+                    t("Create"),
+                ),
+                Some(old) => (t("Rename the profile"), tf("A new name for {profile}; the servers that use it keep it.", &[("profile", old)]), old.clone(), t("Rename")),
+            };
+            let Some(name) = dialogs.input(title, title, &message, t("Name"), &value, false, ok, Some(check)).await else { return };
+            let name = name.trim().to_string();
+            inbox.lock().profile_action = Some(match rename {
+                None => ProfileAction::New(name),
+                Some(old) => ProfileAction::Rename(old, name),
+            });
+        });
+    }
+
+    fn ask_delete_profile(&mut self, shared: &Shared, name: String) {
+        let dialogs = shared.dialogs.clone();
+        let inbox = self.inbox.clone();
+        let users: Vec<String> = self.server_profiles.iter().filter(|(_, p)| p.as_deref() == Some(name.as_str())).map(|(s, _)| s.clone()).collect();
+        shared.spawn(async move {
+            let message = if users.is_empty() {
+                tf("{profile} is used by no server.", &[("profile", &name)])
+            } else {
+                tf("{servers} then use the Default profile.", &[("servers", &users.join(", "))])
+            };
+            let options = vec![crate::gui::dialogs::Choice::new(t("Delete"), t("Nothing on a server changes."), true).primary()];
+            if dialogs.choose(t("Delete the profile"), &tf("Delete the path profile {profile}?", &[("profile", &name)]), &message, false, options).await {
+                inbox.lock().profile_action = Some(ProfileAction::Delete(name));
+            }
+        });
+    }
+
+    fn profile_action(&mut self, action: ProfileAction, shared: &Shared) {
+        let mut settings = InstallerSettings::load();
+        let result = match &action {
+            ProfileAction::New(name) => {
+                let layout = settings.layout_of(self.profile.as_deref());
+                settings.layout_profiles.push(LayoutProfile { name: name.clone(), layout });
+                banner(ResultKind::Success, &tf("{profile} is made", &[("profile", name)]), t("Change the paths that differ on that server and Save, then choose below which servers use it."))
+            }
+            ProfileAction::Rename(old, new) => {
+                if !settings.rename_layout_profile(old, new) {
+                    self.layout_result = banner(ResultKind::Error, t("Not saved"), t("There is a profile with this name already."));
+                    return;
+                }
+                banner(ResultKind::Success, t("Saved"), &tf("{old} is now called {new}.", &[("old", old), ("new", new)]))
+            }
+            ProfileAction::Delete(name) => {
+                settings.delete_layout_profile(name);
+                banner(ResultKind::Success, &tf("{profile} is deleted", &[("profile", name)]), t("Its servers use the Default profile."))
+            }
+        };
+        if let Err(error) = save(&settings) {
+            self.layout_result = banner(ResultKind::Error, t("Not saved"), &error);
+            return;
+        }
+        match action {
+            ProfileAction::New(name) | ProfileAction::Rename(_, name) => self.profile = Some(name),
+            ProfileAction::Delete(_) => self.profile = None,
+        }
+        self.show_layout(&settings.layout_of(self.profile.as_deref()));
+        self.show_profiles(&settings);
+        // A renamed or deleted profile may be the one in use.
+        if let Some(server) = shared.session() {
+            crate::gui::use_layout_of(server.login());
+        }
+        self.layout_result = result;
+    }
+
     // ---- Branches ----
+
+    fn octane_cms_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        card_heading(
+            ui,
+            palette,
+            "Octane CMS",
+            t("While a visitor is on the site, Octane CMS fetches the client (app.js, app.css and its files) and the gamedata (FurnitureData, texts, figure map ...) in the background, so entering the hotel is faster. It is CLIENT_PRELOAD in Octane CMS' .env."),
+        );
+        let mut on = !InstallerSettings::load().client_preload_off;
+        if ui.checkbox(&mut on, t("Preload the client while visitors are on the site (recommended)")).changed() {
+            let mut settings = InstallerSettings::load();
+            settings.client_preload_off = !on;
+            if let Err(error) = save(&settings) {
+                *self.preload_result.lock() = banner(ResultKind::Error, t("Not saved"), &error);
+            } else if let Some(server) = shared.session() {
+                // Logged in: on the server at once (.env, and a restart of Octane CMS, which reads it when it starts).
+                let host = server.login().host.clone();
+                *self.preload_result.lock() = banner(ResultKind::Info, t("Saved"), &tf("Setting CLIENT_PRELOAD on {host} ...", &[("host", &host)]));
+                let result = self.preload_result.clone();
+                shared.spawn(async move {
+                    let value = if on { "1" } else { "0" };
+                    let done = match aio_remote::octane_cms::set_client_preload(server.as_ref(), on, &|_| {}).await {
+                        Ok(true) => banner(ResultKind::Success, t("Saved"), &tf("CLIENT_PRELOAD={value} on {host}; Octane CMS is restarted.", &[("value", value), ("host", &host)])),
+                        Ok(false) => banner(ResultKind::Info, t("Saved"), &tf("Octane CMS is not installed on {host}: its install uses this.", &[("host", &host)])),
+                        Err(error) => banner(ResultKind::Error, t("Saved here, not on the server"), &error.to_string()),
+                    };
+                    *result.lock() = done;
+                });
+            } else {
+                *self.preload_result.lock() = banner(ResultKind::Success, t("Saved"), t("Octane CMS gets it at its next install or update (or log in and change it again to set it at once)."));
+            }
+        }
+        let result = self.preload_result.lock().clone();
+        show_banner(ui, palette, &result);
+    }
+
+    fn encryption_card(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
+        card_heading(
+            ui,
+            palette,
+            t("Game connection"),
+            t("Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment)."),
+        );
+        let mut on = !InstallerSettings::load().ws_encryption_off;
+        if ui.checkbox(&mut on, t("Encrypt the game connection, signed (recommended)")).changed() {
+            let mut settings = InstallerSettings::load();
+            settings.ws_encryption_off = !on;
+            if let Err(error) = save(&settings) {
+                *self.encryption_result.lock() = banner(ResultKind::Error, t("Not saved"), &error);
+            } else if let Some(server) = shared.session() {
+                let host = server.login().host.clone();
+                *self.encryption_result.lock() = banner(ResultKind::Info, t("Saved"), &tf("Setting the websocket encryption on {host} ...", &[("host", &host)]));
+                let result = self.encryption_result.clone();
+                shared.spawn(async move {
+                    let done = match set_encryption(server.as_ref(), on).await {
+                        Ok(outcome) => encryption_banner(outcome, &host),
+                        Err(error) => banner(ResultKind::Error, t("Saved here, not on the server"), &error.to_string()),
+                    };
+                    *result.lock() = done;
+                });
+            } else {
+                *self.encryption_result.lock() = banner(ResultKind::Success, t("Saved"), t("The Octane step sets it (or log in and change it again to set it at once)."));
+            }
+        }
+        let result = self.encryption_result.lock().clone();
+        show_banner(ui, palette, &result);
+    }
 
     fn branches_card(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         card_heading(
@@ -848,6 +1275,10 @@ impl SettingsView {
         widgets::card(ui, palette, margin, |ui| self.layout_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.branches_card(ui, palette));
+        ui.add_space(18.0);
+        widgets::card(ui, palette, margin, |ui| self.octane_cms_card(ui, palette, shared));
+        ui.add_space(18.0);
+        widgets::card(ui, palette, margin, |ui| self.encryption_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.keys_card(ui, palette, shared));
     }

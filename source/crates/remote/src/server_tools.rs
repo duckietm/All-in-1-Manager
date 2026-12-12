@@ -342,7 +342,7 @@ pub async fn import_database(server: &dyn Server, remote_file: &str, log: Log<'_
 
 const UPDATE_SYSTEM: &str = r#"set -o pipefail
 echo "> apt-get update"
-apt_update 2>&1 | grep -E '^(Get|Err|E:|W:)' | grep -vE '^Get:[0-9]+ .*(Translation|Packages|Contents)' || true
+apt_update force 2>&1 | grep -E '^(Get|Err|E:|W:)' | grep -vE '^Get:[0-9]+ .*(Translation|Packages|Contents)' || true
 for action in upgrade dist-upgrade; do
   echo "> apt-get $action"
   rc=$(mktemp)

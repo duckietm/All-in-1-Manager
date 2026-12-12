@@ -3,7 +3,7 @@
 //! (ServerConnection.cs)
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +15,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::known_hosts;
+
+/// A download larger than this is read in parts of this size, [`DOWN_PARTS`] of them at once.
+const DOWN_PART: u64 = 2 * 1024 * 1024;
+const DOWN_PARTS: usize = 8;
+/// Files downloaded at once.
+const DOWN_FILES: usize = 4;
 use crate::server::{
     first_line, root_command_line, shell_quote, CommandResult, ConnectStage, Elevation, Log, OnLine, OsInfo, PortForward, Progress,
     Result, Server, ServerError, ServerLogin, ShellChannel, ShellInput,
@@ -396,10 +402,22 @@ impl SshServer {
         let _ = self.run_as_root(&format!("rm -rf -- {}", shell_quote(folder))).await;
     }
 
-    async fn copy_down(&self, sftp: &russh_sftp::client::SftpSession, remote: &str, local: &Path, done_before: u64, progress: Progress<'_>) -> Result<u64> {
+
+}
+
+/// Copies one file down. An SFTP file handle has one read on its way at a time, so a file larger than a part is
+/// read in parts of [`DOWN_PART`] over several handles at once ([`DOWN_PARTS`]): the wait for the server is shared
+/// instead of paid per read (a 100 MB backup over a 50 ms line: about 8 times faster). `done` counts the bytes
+/// for the progress across all files.
+async fn copy_down(sftp: &russh_sftp::client::SftpSession, remote: &str, local: &Path, done: &AtomicU64, progress: Progress<'_>) -> Result<u64> {
+    use futures::{StreamExt, TryStreamExt};
+    use tokio::io::{AsyncSeekExt, SeekFrom};
+    let size = sftp.metadata(remote).await.map_err(ssh_error)?.size.unwrap_or(0);
+    let mut output = tokio::fs::File::create(local).await?;
+    if size <= DOWN_PART {
+        // Small (or of unknown size): one handle, to its end.
         let mut file = sftp.open(remote).await.map_err(ssh_error)?;
-        let mut output = tokio::fs::File::create(local).await?;
-        let mut buffer = vec![0u8; 64 * 1024];
+        let mut buffer = vec![0u8; 256 * 1024];
         let mut copied = 0u64;
         loop {
             let read = file.read(&mut buffer).await?;
@@ -408,11 +426,68 @@ impl SshServer {
             }
             output.write_all(&buffer[..read]).await?;
             copied += read as u64;
-            progress(done_before + copied);
+            progress(done.fetch_add(read as u64, Ordering::Relaxed) + read as u64);
         }
         output.flush().await?;
-        Ok(copied)
+        return Ok(copied);
     }
+    let parts = (0..size).step_by(DOWN_PART as usize).map(|start| (start, DOWN_PART.min(size - start)));
+    let mut reads = futures::stream::iter(parts)
+        .map(|(start, length)| async move {
+            let mut file = sftp.open(remote).await.map_err(ssh_error)?;
+            file.seek(SeekFrom::Start(start)).await?;
+            let mut bytes = vec![0u8; length as usize];
+            let mut filled = 0;
+            while filled < bytes.len() {
+                let read = file.read(&mut bytes[filled..]).await?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            // A file that got shorter since its size was read ends there.
+            bytes.truncate(filled);
+            anyhow::Ok((start, bytes))
+        })
+        .buffer_unordered(DOWN_PARTS);
+    let mut copied = 0u64;
+    while let Some((start, bytes)) = reads.try_next().await? {
+        output.seek(SeekFrom::Start(start)).await?;
+        output.write_all(&bytes).await?;
+        copied += bytes.len() as u64;
+        progress(done.fetch_add(bytes.len() as u64, Ordering::Relaxed) + bytes.len() as u64);
+    }
+    output.flush().await?;
+    Ok(copied)
+}
+
+/// The files down over one SFTP session, [`DOWN_FILES`] at once.
+async fn download_with(sftp: &russh_sftp::client::SftpSession, files: &[(String, std::path::PathBuf)], progress: Progress<'_>, cancel: &CancellationToken) -> Result<()> {
+    use futures::{StreamExt, TryStreamExt};
+    let done = AtomicU64::new(0);
+    // Several files at once: a small file costs a few round trips (open, read, close), which then overlap.
+    let (sftp_ref, done_ref, cancel_ref) = (sftp, &done, cancel);
+    type Copy<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<u64>> + Send + 'a>>;
+    let copies: Vec<Copy<'_>> = files
+        .iter()
+        .map(|(remote, local)| -> Copy<'_> {
+            Box::pin(async move {
+                if cancel_ref.is_cancelled() {
+                    return Err(ServerError("Cancelled.".into()).into());
+                }
+                if let Some(folder) = local.parent() {
+                    tokio::fs::create_dir_all(folder).await?;
+                }
+                copy_down(sftp_ref, remote, local, done_ref, progress).await
+            })
+        })
+        .collect();
+    let result = futures::stream::iter(copies)
+        .buffer_unordered(DOWN_FILES)
+        .try_for_each(|_| async { Ok(()) })
+        .await;
+    progress(done.load(Ordering::Relaxed));
+    result
 }
 
 #[async_trait]
@@ -571,7 +646,7 @@ impl Server for SshServer {
                 }
             }
             let sftp = self.sftp().await?;
-            self.copy_down(&sftp, &source, local_path, 0, progress).await?;
+            copy_down(&sftp, &source, local_path, &AtomicU64::new(0), progress).await?;
             let _ = sftp.close().await;
             anyhow::Ok(())
         }
@@ -584,19 +659,9 @@ impl Server for SshServer {
 
     async fn download_files(&self, files: &[(String, std::path::PathBuf)], progress: Progress<'_>, cancel: CancellationToken) -> Result<()> {
         let sftp = self.sftp().await?;
-        let mut done = 0u64;
-        for (remote, local) in files {
-            if cancel.is_cancelled() {
-                return Err(ServerError("Cancelled.".into()).into());
-            }
-            if let Some(folder) = local.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            done += self.copy_down(&sftp, remote, local, done, progress).await?;
-            progress(done);
-        }
+        let result = download_with(&sftp, files, progress, &cancel).await;
         let _ = sftp.close().await;
-        Ok(())
+        result
     }
 
     async fn read_file(&self, remote_path: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
@@ -731,5 +796,118 @@ impl Server for SshServer {
     async fn disconnect(&self) {
         self.connected.store(false, Ordering::SeqCst);
         let _ = self.handle.disconnect(Disconnect::ByApplication, "", "en").await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use russh_sftp::protocol::{Attrs, Data, FileAttributes, Handle as SftpHandle, OpenFlags, Status, StatusCode, Version};
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicUsize;
+
+    /// An SFTP server in memory that serves `files` and counts the reads.
+    #[derive(Clone)]
+    struct Files {
+        files: Arc<HashMap<String, Vec<u8>>>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl russh_sftp::server::Handler for Files {
+        type Error = StatusCode;
+
+        fn unimplemented(&self) -> Self::Error {
+            StatusCode::OpUnsupported
+        }
+
+        async fn init(&mut self, _version: u32, _extensions: HashMap<String, String>) -> std::result::Result<Version, Self::Error> {
+            Ok(Version::new())
+        }
+
+        async fn open(&mut self, id: u32, filename: String, _flags: OpenFlags, _attrs: FileAttributes) -> std::result::Result<SftpHandle, Self::Error> {
+            if self.files.contains_key(&filename) {
+                Ok(SftpHandle { id, handle: filename })
+            } else {
+                Err(StatusCode::NoSuchFile)
+            }
+        }
+
+        async fn close(&mut self, id: u32, _handle: String) -> std::result::Result<Status, Self::Error> {
+            Ok(Status { id, status_code: StatusCode::Ok, error_message: "Ok".into(), language_tag: "en-US".into() })
+        }
+
+        async fn read(&mut self, id: u32, handle: String, offset: u64, len: u32) -> std::result::Result<Data, Self::Error> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            let bytes = self.files.get(&handle).ok_or(StatusCode::NoSuchFile)?;
+            let start = offset as usize;
+            if start >= bytes.len() {
+                return Err(StatusCode::Eof);
+            }
+            let end = (start + len as usize).min(bytes.len());
+            Ok(Data { id, data: bytes[start..end].to_vec() })
+        }
+
+        async fn stat(&mut self, id: u32, path: String) -> std::result::Result<Attrs, Self::Error> {
+            let bytes = self.files.get(&path).ok_or(StatusCode::NoSuchFile)?;
+            Ok(Attrs { id, attrs: FileAttributes { size: Some(bytes.len() as u64), ..Default::default() } })
+        }
+    }
+
+    async fn session(files: HashMap<String, Vec<u8>>) -> (russh_sftp::client::SftpSession, Arc<AtomicUsize>) {
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let reads = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(russh_sftp::server::run(server, Files { files: Arc::new(files), reads: reads.clone() }));
+        (russh_sftp::client::SftpSession::new(client).await.unwrap(), reads)
+    }
+
+    fn pattern(length: usize, seed: u8) -> Vec<u8> {
+        (0..length).map(|i| ((i * 31 + i / 997) as u8).wrapping_add(seed)).collect()
+    }
+
+    #[tokio::test]
+    async fn downloads_arrive_byte_for_byte_in_parts_and_at_once() {
+        let part = DOWN_PART as usize;
+        let mut files = HashMap::new();
+        for (name, length, seed) in [
+            ("/empty", 0, 0),
+            ("/one", 1, 1),
+            ("/small", 70_000, 2),
+            ("/part", part, 3),
+            ("/part-and-one", part + 1, 4),
+            ("/big", part * 4 + 12_345, 5),
+        ] {
+            files.insert(name.to_string(), pattern(length, seed));
+        }
+        for i in 0..40 {
+            files.insert(format!("/icons/{i}.png"), pattern(500 + i * 13, i as u8));
+        }
+        let expected = files.clone();
+        let (sftp, _) = session(files).await;
+        let folder = std::env::temp_dir().join(format!("aio-sftp-test-{}", std::process::id()));
+        let list: Vec<(String, std::path::PathBuf)> = expected.keys().map(|name| (name.clone(), folder.join(name.trim_start_matches('/')))).collect();
+        let total: u64 = expected.values().map(|b| b.len() as u64).sum();
+        let last = AtomicU64::new(0);
+        let progress = |n: u64| {
+            last.fetch_max(n, Ordering::Relaxed);
+        };
+        download_with(&sftp, &list, &progress, &CancellationToken::new()).await.unwrap();
+        for (name, local) in &list {
+            assert_eq!(&std::fs::read(local).unwrap(), &expected[name], "{name}");
+        }
+        assert_eq!(last.load(Ordering::Relaxed), total, "the progress reaches the total");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_fails_and_a_cancel_stops() {
+        let (sftp, _) = session(HashMap::from([("/a".to_string(), vec![1, 2, 3])])).await;
+        let folder = std::env::temp_dir().join(format!("aio-sftp-missing-{}", std::process::id()));
+        let list = vec![("/a".to_string(), folder.join("a")), ("/gone".to_string(), folder.join("gone"))];
+        assert!(download_with(&sftp, &list, &|_| {}, &CancellationToken::new()).await.is_err());
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let error = download_with(&sftp, &list[..1], &|_| {}, &cancel).await.unwrap_err();
+        assert!(error.to_string().contains("Cancelled"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

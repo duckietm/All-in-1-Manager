@@ -35,9 +35,12 @@ impl GamedataFile {
         }
     }
 
-    /// Where it is on the server (gamedata/config).
+    /// Where it is on the server (Settings → Gamedata layout; gamedata/config as standard).
     pub fn path(self) -> String {
-        format!("{}/config/{}", octane::gamedata(), self.file_name())
+        match self {
+            GamedataFile::Furnidata => octane::furnidata(),
+            GamedataFile::Texts => octane::gamedata_path("external_texts"),
+        }
     }
 }
 
@@ -684,7 +687,7 @@ mod tests {
     /// The script runs on the Linux server: on Windows, Git's bash gets `C:\...` paths it cannot use, so it is not run
     /// there.
     #[test]
-    #[cfg_attr(windows, ignore = "the save script is for the Linux server; Windows paths do not work in it")]
+    #[cfg_attr(not(target_os = "linux"), ignore = "the save script is for the Linux server (GNU stat and sha256sum)")]
     fn save_script_in_bash() {
         let has = |tool: &str| std::process::Command::new("sh").arg("-c").arg(format!("command -v {tool}")).output().is_ok_and(|o| o.status.success());
         if !has("bash") || !has("sha256sum") {

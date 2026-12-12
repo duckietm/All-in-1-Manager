@@ -53,11 +53,11 @@ pub struct CatalogResult {
 
 /// The marker this addon writes: the version of the catalogue it installed.
 pub fn marker() -> String {
-    format!("{}/config/.all-in-1-catalog", octane::gamedata())
+    format!("{}/.all-in-1-catalog", octane::parent_folder(&octane::furnidata()))
 }
 
 pub fn furniture_data() -> String {
-    format!("{}/config/FurnitureData.json", octane::gamedata())
+    octane::furnidata()
 }
 
 /// What the packed catalogue has where the hotel's name goes (page texts, a bot's motto).
@@ -115,7 +115,7 @@ pub async fn inspect(server: &dyn Server) -> Result<CatalogState> {
         INSPECT,
         &[
             ("DatabaseName", &server_tools::database_name()),
-            ("Gamedata", &shell_quote(&octane::gamedata())),
+            ("Gamedata", &shell_quote(&octane::gamedata())), ("Furnidata", &crate::server::shell_quote(&crate::octane::furnidata())),
             ("Directory", &emulator::directory()),
             ("Marker", &shell_quote(&marker())),
         ],
@@ -142,7 +142,10 @@ const INSTALL: &str = r#"set -o pipefail
 sql={{SqlFile}}
 json={{JsonFile}}
 out=$(mktemp)
-cleanup() { rm -f "$sql" "$json" "$out"; }
+copy=$(mktemp)
+# The catalogue goes into this staging database first; the hotel's own tables keep the emulator's layout.
+stage="${db}_aio_catalog"
+cleanup() { rm -f "$sql" "$json" "$out" "$copy"; mariadb -e "DROP DATABASE IF EXISTS \`$stage\`" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 [ -s "$sql" ] && [ -s "$json" ] || fail "The uploaded catalogue files are missing or empty."
 chmod 600 "$sql" "$json"
@@ -153,7 +156,8 @@ for table in items_base catalog_pages catalog_items items permission_ranks; do
     fail "$db has no $table table: run the Emulator step first (the emulator creates its tables when it starts)."
 done
 gamedata={{Gamedata}}
-config="$gamedata/config"
+furnidata={{Furnidata}}
+config=$(dirname "$furnidata")
 [ -d "$gamedata" ] || fail "$gamedata does not exist: run the Octane step first."
 
 echo "> Safety backup of $db first"
@@ -181,25 +185,72 @@ restore_database() {
 
 echo "> Importing the catalogue ({{VersionText}}, $(du -h "$sql" | cut -f1)) into $db"
 start=$(date +%s)
-if ! mariadb "$db" < "$sql" > "$out" 2>&1; then
+# Catalog_Export.sql drops and recreates its tables with the layout of the hotel it came from. Straight into $db
+# that would take away columns the emulator's migrations added since (Polaris then refuses to start: "missing
+# column ..."). So it is loaded into a staging database, and only its rows go into $db's own tables: the columns
+# both have; a column only $db has keeps its default; a table $db lacks is made as in the catalogue.
+mariadb -e "DROP DATABASE IF EXISTS \`$stage\`; CREATE DATABASE \`$stage\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci" ||
+  fail "The staging database $stage could not be made."
+if ! mariadb "$stage" < "$sql" > "$out" 2>&1; then
   # MariaDB's own error lines, not the statement it quotes (an INSERT line can be megabytes).
+  { grep -E '^ERROR' "$out" || tail -n 3 "$out"; } | head -n 5 | cut -c1-300 | sed 's/^/  /'
+  restart
+  fail "Reading the catalogue failed (see above). The hotel database was not changed."
+fi
+columns() { mariadb -N -e "SELECT column_name FROM information_schema.columns WHERE table_schema = '$1' AND table_name = '$2' ORDER BY ordinal_position"; }
+# Only the tables the export recreates (DROP TABLE) are the catalogue's to replace. Others it only adds rows to, such as
+# emulator_settings (its catalogue settings, "added or updated; every other setting of the target hotel stays"): those
+# rows are merged in, and the rest of the hotel's table stays as it is.
+replaced=" $(grep -oE '^DROP TABLE IF EXISTS `[A-Za-z0-9_]+`' "$sql" | cut -d'`' -f2 | paste -sd' ' -) "
+{
+  echo "SET FOREIGN_KEY_CHECKS = 0; SET UNIQUE_CHECKS = 0; SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';"
+  for t in $(mariadb -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$stage' ORDER BY table_name"); do
+    if [ "$(mariadb -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$db' AND table_name = '$t'")" = 1 ]; then
+      mine=$(columns "$db" "$t")
+      theirs=$(columns "$stage" "$t")
+      both=$(printf '%s\n' "$theirs" | grep -Fxf <(printf '%s\n' "$mine") | sed 's/.*/`&`/' | paste -sd, - || true)
+      kept=$(printf '%s\n' "$mine" | grep -vFxf <(printf '%s\n' "$theirs") | paste -sd' ' - || true)
+      dropped=$(printf '%s\n' "$theirs" | grep -vFxf <(printf '%s\n' "$mine") | paste -sd' ' - || true)
+      [ -n "$dropped" ] && echo "  $t: columns of the catalogue this emulator does not have are left out: $dropped" >&2
+      case "$replaced" in
+        *" $t "*)
+          [ -n "$kept" ] && echo "  $t: the hotel's own columns stay with their defaults: $kept" >&2
+          echo "DELETE FROM \`$db\`.\`$t\`;"
+          echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\`;"
+          ;;
+        *)
+          echo "  $t: $(mariadb -N -e "SELECT COUNT(*) FROM \`$stage\`.\`$t\`") row(s) added or updated; the hotel's other rows stay" >&2
+          update=$(printf '%s\n' "$both" | tr ',' '\n' | sed 's/.*/& = VALUES(&)/' | paste -sd, -)
+          echo "INSERT INTO \`$db\`.\`$t\` ($both) SELECT $both FROM \`$stage\`.\`$t\` ON DUPLICATE KEY UPDATE $update;"
+          ;;
+      esac
+    else
+      echo "  $t: new in $db, made as in the catalogue" >&2
+      echo "CREATE TABLE \`$db\`.\`$t\` LIKE \`$stage\`.\`$t\`;"
+      echo "INSERT INTO \`$db\`.\`$t\` SELECT * FROM \`$stage\`.\`$t\`;"
+    fi
+  done
+} > "$copy" 2> "$out"
+cat "$out"
+if ! mariadb "$db" < "$copy" > "$out" 2>&1; then
   { grep -E '^ERROR' "$out" || tail -n 3 "$out"; } | head -n 5 | cut -c1-300 | sed 's/^/  /'
   restore_database
   restart
   fail "Importing the catalogue failed (see above). The hotel database is as it was before."
 fi
+mariadb -e "DROP DATABASE IF EXISTS \`$stage\`" >/dev/null 2>&1 || true
 echo "  done in $(( $(date +%s) - start )) seconds"
 
-echo "> $config/FurnitureData.json"
+echo "> $furnidata"
 install -d -o www-data -g www-data -m 2775 "$config"
 old=
-if [ -f "$config/FurnitureData.json" ]; then
-  old="$config/FurnitureData.json.bak-$(date +%Y%m%d-%H%M%S)"
-  cp -p "$config/FurnitureData.json" "$old"
+if [ -f "$furnidata" ]; then
+  old="$furnidata.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$furnidata" "$old"
   echo "  The old one is kept as $old"
   echo "OLD=$old"
 fi
-install -o www-data -g www-data -m 664 "$json" "$config/FurnitureData.json"
+install -o www-data -g www-data -m 664 "$json" "$furnidata"
 
 pages=$(mariadb -N "$db" -e 'SELECT COUNT(*) FROM catalog_pages')
 items=$(mariadb -N "$db" -e 'SELECT COUNT(*) FROM catalog_items')
@@ -217,7 +268,7 @@ if [ -n "$emulator" ]; then
   if ! (wait_loaded); then
     echo "> The emulator does not start with the new catalogue"
     restore_database
-    if [ -n "$old" ]; then cp -p "$old" "$config/FurnitureData.json"; else rm -f "$config/FurnitureData.json"; fi
+    if [ -n "$old" ]; then cp -p "$old" "$furnidata"; else rm -f "$furnidata"; fi
     start_emulator
     (wait_loaded) || true
     fail "The emulator does not start with the new catalogue (its log is above). The database and FurnitureData.json are as they were."
@@ -240,7 +291,7 @@ pub async fn install(server: &dyn Server, sql_file: &str, json_file: &str, versi
         INSTALL,
         &[
             ("DatabaseName", &server_tools::database_name()),
-            ("Gamedata", &shell_quote(&octane::gamedata())),
+            ("Gamedata", &shell_quote(&octane::gamedata())), ("Furnidata", &crate::server::shell_quote(&crate::octane::furnidata())),
             ("BackupDirectory", &server_tools::backup_directory()),
             ("Directory", &emulator::directory()),
             ("LogDirectory", &emulator::log_directory()),
@@ -273,16 +324,17 @@ pub async fn install(server: &dyn Server, sql_file: &str, json_file: &str, versi
 
 const RESTORE: &str = r#"set -o pipefail
 safety={{Safety}}
-config={{Gamedata}}/config
+furnidata={{Furnidata}}
+config=$(dirname "$furnidata")
 [ -s "$safety" ] || fail "The safety backup $safety is missing: import a backup with Tools → Import full database."
 echo "> Putting the database back as it was ($(basename "$safety"))"
 gunzip -c "$safety" | mariadb || fail "Restoring failed: import $safety with Tools → Import full database."
 old={{Old}}
 if [ -n "$old" ] && [ -f "$old" ]; then
-  cp -p "$old" "$config/FurnitureData.json"
+  cp -p "$old" "$furnidata"
   echo "  FurnitureData.json as it was ($(basename "$old"))"
 elif [ -z "$old" ]; then
-  rm -f "$config/FurnitureData.json"
+  rm -f "$furnidata"
 fi
 rm -f {{Markers}}
 true"#;
@@ -293,7 +345,7 @@ pub async fn restore(server: &dyn Server, safety: &str, old: Option<&str>, log: 
     let body = fill(
         RESTORE,
         &[
-            ("Gamedata", &shell_quote(&octane::gamedata())),
+            ("Gamedata", &shell_quote(&octane::gamedata())), ("Furnidata", &crate::server::shell_quote(&crate::octane::furnidata())),
             ("Markers", &format!("{} {}", shell_quote(&marker()), shell_quote(&crate::furniture_language::marker()))),
             ("Old", &shell_quote(old.unwrap_or(""))),
             ("Safety", &shell_quote(safety)),
@@ -314,6 +366,15 @@ mod tests {
         );
         assert_eq!(version_of("SET NAMES utf8mb4;"), None);
         assert_eq!(version_of(""), None);
+    }
+
+    #[test]
+    fn only_the_tables_the_export_recreates_are_replaced() {
+        // emulator_settings is only added to by the export: merged, never emptied (the hotel's other settings stay).
+        assert!(INSTALL.contains("^DROP TABLE IF EXISTS"));
+        assert!(INSTALL.contains("ON DUPLICATE KEY UPDATE $update;"));
+        let replace = INSTALL.find("DELETE FROM").unwrap();
+        assert!(INSTALL[..replace].contains("*\" $t \"*)"), "DELETE only in the branch of the recreated tables");
     }
 
     #[test]

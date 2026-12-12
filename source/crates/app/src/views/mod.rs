@@ -9,10 +9,13 @@ pub mod get_assets;
 pub mod atom_cms;
 pub mod catalog_explorer;
 pub mod catalog_manager;
+pub mod catalog_rip;
+pub mod room_rip;
 pub mod content_manager;
 pub mod logs_view;
 pub mod players_view;
 pub mod housekeeping_view;
+pub mod client_config;
 pub mod gamedata_editor;
 pub mod hotel_view_manager;
 pub mod clone;
@@ -23,13 +26,14 @@ pub mod default_catalog;
 pub mod import_assets;
 pub mod offer_fix;
 pub mod item_fix;
+pub mod clothing_sync;
 pub mod debug;
 pub mod deploy;
 pub mod dev_tools;
+pub mod develop;
 pub mod doctor;
 pub mod emulator_monitor;
 pub mod emulator;
-pub mod epicnext;
 pub mod fail2ban;
 pub mod finished;
 pub mod gitea;
@@ -40,6 +44,7 @@ pub mod login;
 pub mod mariadb;
 pub mod nginx;
 pub mod octane;
+pub mod octane_cms;
 pub mod php;
 pub mod remove_cms;
 pub mod remove_crowdsec;
@@ -54,6 +59,7 @@ pub mod terminal;
 pub mod tools;
 pub mod update_dialog;
 pub mod web_access;
+pub mod ws_proxy;
 
 use std::sync::Arc;
 
@@ -84,10 +90,12 @@ pub(crate) fn wizards(shared: &Shared) -> crate::gui::Wizards {
         ),
         atom: atom_cms::wizard(shared),
         custom_cms: custom_cms::wizard(shared),
-        epicnext: epicnext::wizard(shared),
+        octane_cms: octane_cms::wizard(shared),
         remove_cms: remove_cms::wizard(shared),
         gitea: gitea::wizard(shared),
         remove_gitea: remove_gitea::wizard(shared),
+        ws_proxy: ws_proxy::wizard(shared),
+        develop: develop::wizard(shared),
         fail2ban: fail2ban::wizard(shared),
         remove_fail2ban: remove_fail2ban::wizard(shared),
         crowdsec: crowdsec::wizard(shared),
@@ -98,5 +106,6 @@ pub(crate) fn wizards(shared: &Shared) -> crate::gui::Wizards {
         import_custom: import_assets::wizard(shared, import_assets::Mode::Custom),
         offer_fix: offer_fix::wizard(shared),
         item_fix: item_fix::wizard(shared),
+        clothing_sync: clothing_sync::wizard(shared),
     }
 }

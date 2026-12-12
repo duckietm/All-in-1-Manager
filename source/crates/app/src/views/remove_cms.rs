@@ -1,10 +1,10 @@
-//! Removes the CMS (AtomCMS, EpicNext or your own): Octane is the site again, as after the server installation.
+//! Removes the CMS (AtomCMS, Octane CMS or your own): Octane is the site again, as after the server installation.
 //! (RemoveCmsStep.cs, InstallerWindow._removeCmsWizard)
 
 use std::sync::Arc;
 
 use aio_remote::web_access::{self, WebAccessSettings};
-use aio_remote::{atom_cms, cms_site, custom_cms, epicnext, fail, hotel_site, octane, Server};
+use aio_remote::{atom_cms, cms_site, custom_cms, fail, hotel_site, octane, octane_cms, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -52,8 +52,8 @@ impl RemoveCmsStep {
 fn cms(site: &WebAccessSettings) -> Option<(String, String)> {
     if site.atom_cms {
         Some((atom_cms::SITE_NAME.into(), atom_cms::directory()))
-    } else if site.epic_next {
-        Some((epicnext::SITE_NAME.into(), epicnext::directory().into()))
+    } else if site.octane_cms {
+        Some((octane_cms::SITE_NAME.into(), octane_cms::directory().into()))
     } else {
         match &site.custom_cms {
             Some(name) if custom_cms::name_problem(name).is_none() => Some((name.clone(), custom_cms::directory(name))),
@@ -65,7 +65,7 @@ fn cms(site: &WebAccessSettings) -> Option<(String, String)> {
 /// What ticking the box deletes, under it.
 fn delete_what(site: &WebAccessSettings) -> String {
     let Some((site_name, folder)) = cms(site) else { return String::new() };
-    let service = if site.epic_next { tf(", and the {service} service", &[("service", epicnext::SERVICE)]) } else { String::new() };
+    let service = if site.octane_cms { tf(", and the {service} service", &[("service", octane_cms::SERVICE)]) } else { String::new() };
     tf("Deletes {folder} and {file}{service}.", &[("folder", &folder), ("file", &cms_site::file(&site_name)), ("service", &service)])
 }
 
@@ -95,8 +95,8 @@ impl InstallStep for RemoveCmsStep {
             bullets: vec![
                 t("Octane moves back to /: vite without --base, client-mode.json with /configuration/, its own login screen on again, and a rebuild.").into(),
                 tf(
-                    "NGINX: the hotel site serves Octane on / again (127.0.0.1:{port}); the CMS' own NGINX site is disabled (and EpicNext's {service} service stopped).",
-                    &[("port", hotel_site::PORT), ("service", epicnext::SERVICE)],
+                    "NGINX: the hotel site serves Octane on / again (127.0.0.1:{port}); the CMS' own NGINX site is disabled (and Octane CMS' {service} service stopped).",
+                    &[("port", hotel_site::PORT), ("service", octane_cms::SERVICE)],
                 ),
                 t("Traefik: /ws and all of /api go to Polaris again, everything else to the hotel site.").into(),
                 t("The CMS' files stay unless you tick the box below. Its database tables (such as AtomCMS' website_* tables) and users stay in the hotel database.").into(),
@@ -174,7 +174,7 @@ impl InstallStep for RemoveCmsStep {
             let form = self.form.lock();
             form.delete_files && form.delete_enabled
         } && cms.is_some();
-        let site = WebAccessSettings { atom_cms: false, custom_cms: None, epic_next: false, cms_port: 0, ..current.clone() };
+        let site = WebAccessSettings { atom_cms: false, custom_cms: None, octane_cms: false, cms_port: 0, ..current.clone() };
         let current_name = current.cms_name();
         if current.has_cms() {
             log(&format!("  {} is the website of {}: setting Octane back on /", current_name.clone().unwrap_or_default(), current.url()));
@@ -193,9 +193,12 @@ impl InstallStep for RemoveCmsStep {
         octane::publish(server, &site, &log).await?;
         ui.done(t("Octane on /"));
 
-        // EpicNext's own server stops first: nothing serves it any more.
-        if current.epic_next {
-            epicnext::remove_service(server, delete, &log).await?;
+        // Octane CMS' own server stops first: nothing serves it any more. An old EpicNext install goes too.
+        if current.octane_cms {
+            octane_cms::remove_service(server, delete, &log).await?;
+        }
+        if current.custom_cms.as_deref() == Some("epicnext") {
+            octane_cms::remove_old_epicnext(server, &log).await?;
         }
         let site_name = cms.as_ref().map(|(name, _)| name.as_str());
         let folder = if delete { cms.as_ref().map(|(_, folder)| folder.as_str()) } else { None };
@@ -253,10 +256,10 @@ mod tests {
         let mut site = WebAccessSettings::new("hotel.example", true, false);
         assert_eq!(cms(&site), None);
         assert_eq!(delete_what(&site), "");
-        site.epic_next = true;
-        assert_eq!(cms(&site), Some((epicnext::SITE_NAME.to_string(), epicnext::directory().to_string())));
-        assert!(delete_what(&site).contains(epicnext::SERVICE));
-        site.epic_next = false;
+        site.octane_cms = true;
+        assert_eq!(cms(&site), Some((octane_cms::SITE_NAME.to_string(), octane_cms::directory().to_string())));
+        assert!(delete_what(&site).contains(octane_cms::SERVICE));
+        site.octane_cms = false;
         site.custom_cms = Some("mycms".into());
         assert_eq!(cms(&site).map(|c| c.0), Some("mycms".to_string()));
         site.custom_cms = Some("Bad Name".into());

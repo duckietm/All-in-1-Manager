@@ -40,10 +40,12 @@ pub enum Page {
     Addons,
     AtomCms,
     CustomCms,
-    EpicNext,
+    OctaneCms,
     RemoveCms,
     Gitea,
     RemoveGitea,
+    WsProxy,
+    Develop,
     Fail2Ban,
     RemoveFail2Ban,
     CrowdSec,
@@ -54,11 +56,14 @@ pub enum Page {
     ImportCustom,
     OfferFix,
     ItemFix,
+    ClothingSync,
     GetAssets,
     RetroAssets,
     AssetTools,
     AssetExplorer,
     SqlEditor,
+    CatalogRip,
+    RoomRip,
     CatalogManager,
     CatalogExplorer,
     BuildersExplorer,
@@ -68,6 +73,7 @@ pub enum Page {
     Housekeeping,
     HotelView,
     Gamedata,
+    ClientConfig,
     Debug,
     Tools,
     ServerStatus,
@@ -104,6 +110,8 @@ pub enum Request {
     RestartForLook,
     /// Fetch GitHub again for the dashboard's card.
     CheckUpdates,
+    /// Refresh client cache on the Tools page (the dashboard's button).
+    RefreshClientCache,
     /// Read the installed versions again (after an update).
     ReloadVersions,
 }
@@ -153,10 +161,12 @@ pub(crate) struct Wizards {
     pub(crate) install: Wizard,
     pub(crate) atom: Wizard,
     pub(crate) custom_cms: Wizard,
-    pub(crate) epicnext: Wizard,
+    pub(crate) octane_cms: Wizard,
     pub(crate) remove_cms: Wizard,
     pub(crate) gitea: Wizard,
     pub(crate) remove_gitea: Wizard,
+    pub(crate) ws_proxy: Wizard,
+    pub(crate) develop: Wizard,
     pub(crate) fail2ban: Wizard,
     pub(crate) remove_fail2ban: Wizard,
     pub(crate) crowdsec: Wizard,
@@ -167,6 +177,7 @@ pub(crate) struct Wizards {
     pub(crate) import_custom: Wizard,
     pub(crate) offer_fix: Wizard,
     pub(crate) item_fix: Wizard,
+    pub(crate) clothing_sync: Wizard,
 }
 
 impl Wizards {
@@ -175,10 +186,12 @@ impl Wizards {
             Page::Install => &mut self.install,
             Page::AtomCms => &mut self.atom,
             Page::CustomCms => &mut self.custom_cms,
-            Page::EpicNext => &mut self.epicnext,
+            Page::OctaneCms => &mut self.octane_cms,
             Page::RemoveCms => &mut self.remove_cms,
             Page::Gitea => &mut self.gitea,
             Page::RemoveGitea => &mut self.remove_gitea,
+            Page::WsProxy => &mut self.ws_proxy,
+            Page::Develop => &mut self.develop,
             Page::Fail2Ban => &mut self.fail2ban,
             Page::RemoveFail2Ban => &mut self.remove_fail2ban,
             Page::CrowdSec => &mut self.crowdsec,
@@ -189,19 +202,22 @@ impl Wizards {
             Page::ImportCustom => &mut self.import_custom,
             Page::OfferFix => &mut self.offer_fix,
             Page::ItemFix => &mut self.item_fix,
+            Page::ClothingSync => &mut self.clothing_sync,
             _ => return None,
         })
     }
 
-    fn all(&self) -> [&Wizard; 17] {
+    fn all(&self) -> [&Wizard; 20] {
         [
             &self.install,
             &self.atom,
             &self.custom_cms,
-            &self.epicnext,
+            &self.octane_cms,
             &self.remove_cms,
             &self.gitea,
             &self.remove_gitea,
+            &self.ws_proxy,
+            &self.develop,
             &self.fail2ban,
             &self.remove_fail2ban,
             &self.crowdsec,
@@ -212,6 +228,7 @@ impl Wizards {
             &self.import_custom,
             &self.offer_fix,
             &self.item_fix,
+            &self.clothing_sync,
         ]
     }
 }
@@ -236,9 +253,12 @@ pub struct App {
     housekeeping: views::housekeeping_view::HousekeepingView,
     hotel_view: views::hotel_view_manager::HotelViewManager,
     gamedata: views::gamedata_editor::GamedataEditor,
+    client_config: views::client_config::ClientConfigView,
     debug: views::debug::DebugView,
     history: views::history::HistoryView,
     about: views::about::AboutView,
+    catalog_rip: views::catalog_rip::CatalogRipView,
+    room_rip: views::room_rip::RoomRipView,
     dashboard: views::dashboard::Dashboard,
     /// The connection was lost: the login opens again as soon as nothing runs any more.
     login_pending: bool,
@@ -288,9 +308,12 @@ impl App {
             housekeeping: views::housekeeping_view::HousekeepingView::new(&shared),
             hotel_view: views::hotel_view_manager::HotelViewManager::new(&shared),
             gamedata: views::gamedata_editor::GamedataEditor::new(&shared),
+            client_config: views::client_config::ClientConfigView::new(&shared),
             debug: views::debug::DebugView::new(&shared),
             history: views::history::HistoryView::new(&shared),
             about: views::about::AboutView::new(&shared),
+                    catalog_rip: views::catalog_rip::CatalogRipView::new(&shared),
+                    room_rip: views::room_rip::RoomRipView::new(&shared),
             dashboard: views::dashboard::Dashboard::new(&shared),
             shared,
             login_pending: false,
@@ -319,7 +342,10 @@ impl App {
             || self.housekeeping.busy()
             || self.hotel_view.busy()
             || self.gamedata.busy()
+            || self.client_config.busy()
             || self.settings.busy()
+            || self.catalog_rip.busy()
+            || self.room_rip.busy()
     }
 
     /// Opens the login (at startup, from a Log in button, or after a lost connection).
@@ -353,7 +379,11 @@ impl App {
             self.shared.spawn(async move { old.disconnect().await });
         }
         let who = if user == "root" { "root".to_string() } else { tf("{user} (root through sudo)", &[("user", &user)]) };
-        self.shared.set_status(&tf("Connected to {host} as {who}.", &[("host", &login.host), ("who", &who)]));
+        let status = tf("Connected to {host} as {who}.", &[("host", &login.host), ("who", &who)]);
+        match use_layout_of(&login) {
+            Some(profile) => self.shared.set_status(&format!("{status} {}", tf("Server paths: profile {profile}.", &[("profile", &profile)]))),
+            None => self.shared.set_status(&status),
+        }
     }
 
     /// Notices a connection the server dropped, and opens the login again once nothing runs any more.
@@ -389,6 +419,7 @@ impl App {
         self.housekeeping.session_changed(&shared);
         self.hotel_view.session_changed(&shared);
         self.gamedata.session_changed(&shared);
+        self.client_config.session_changed(&shared);
         self.debug.session_changed(&shared);
         self.history.session_changed(&shared);
         self.settings.session_changed(&shared);
@@ -419,7 +450,7 @@ impl App {
     /// Addons → CMS, Gitea, Fail2Ban and CrowdSec ask first what to do, unless one of their wizards runs.
     fn ask_addon(&mut self, addon: Page) {
         let choices: &[(Page, bool)] = match addon {
-            Page::AtomCms => &[(Page::AtomCms, true), (Page::EpicNext, true), (Page::CustomCms, true), (Page::RemoveCms, true)],
+            Page::AtomCms => &[(Page::AtomCms, true), (Page::OctaneCms, true), (Page::CustomCms, true), (Page::RemoveCms, true)],
             Page::Gitea => &[(Page::Gitea, true), (Page::RemoveGitea, true)],
             Page::Fail2Ban => &[(Page::Fail2Ban, true), (Page::RemoveFail2Ban, true)],
             _ => &[(Page::CrowdSec, true), (Page::RemoveCrowdSec, true)],
@@ -435,10 +466,10 @@ impl App {
             Page::AtomCms => (
                 "CMS",
                 t("Would you like another CMS?"),
-                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and EpicNext CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
+                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and Octane CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
                 vec![
-                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely (recommended)."), Some(Page::AtomCms)).primary(),
-                    Choice::new("EpicNext CMS", t("The Next.js CMS of gitea.epicnabbo.nl/Remco/EpicNext-Cms, built and run on the server (no PHP, no Docker)."), Some(Page::EpicNext)),
+                    Choice::new("Octane CMS", t("Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended)."), Some(Page::OctaneCms)).primary(),
+                    Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely."), Some(Page::AtomCms)),
                     Choice::new(t("My own CMS"), t("Another CMS or website: from a GitHub link or a ZIP file."), Some(Page::CustomCms)),
                     Choice::new(t("Remove the CMS"), t("Octane is the website again, with its own login; NGINX and Traefik as after the server installation."), Some(Page::RemoveCms)),
                     Choice::new(t("Cancel"), t("Stay on this page."), None),
@@ -500,9 +531,11 @@ impl App {
             ),
             Page::AtomCms => ("AtomCMS".into(), t("Addon: AtomCMS as the hotel's website, Octane on /client.").into()),
             Page::CustomCms => (t("Your own CMS").into(), t("Addon: your own CMS as the hotel's website, Octane on /client.").into()),
-            Page::EpicNext => ("EpicNext CMS".into(), t("Addon: EpicNext CMS (Next.js) as the hotel's website, Octane on /client.").into()),
+            Page::OctaneCms => ("Octane CMS".into(), t("Addon: Octane CMS as the hotel's website, Octane on /client.").into()),
             Page::Gitea => ("Gitea".into(), t("Addon: your own Git server in Docker, on a domain of its own behind Traefik.").into()),
             Page::RemoveGitea => (t("Remove Gitea").into(), t("Addon: Gitea's container and route away; its data only when you choose.").into()),
+            Page::WsProxy => (t("Websocket proxy").into(), t("Addon: the game connection through your own proxy server on a name of its own.").into()),
+            Page::Develop => (t("Development server").into(), t("Addon: a second hotel on a name of its own, with its own emulator, database and Octane.").into()),
             Page::Fail2Ban => ("Fail2Ban".into(), t("Addon: bans addresses that guess SSH passwords; your whitelist is never banned.").into()),
             Page::RemoveFail2Ban => (t("Remove Fail2Ban").into(), t("Addon: fail2ban stopped and uninstalled; every ban is lifted.").into()),
             Page::CrowdSec => ("CrowdSec".into(), t("Addon: blocks attackers in Traefik, with the community's blocklist; Cloudflare aware.").into()),
@@ -559,9 +592,9 @@ impl App {
             Page::CatalogManager => (
                 t("Catalogue").into(),
                 if session.is_none() {
-                    t("The catalogue's front page, limited series, vouchers, checks and backups; pages and offers are in the Catalogue explorer.").into()
+                    t("The catalogue's front page, club gifts, bundles, limited series, vouchers, checks and backups; pages and offers are in the Catalogue explorer.").into()
                 } else {
-                    tf("The catalogue of {host}: front page, limited series, vouchers, checks and backups; pages and offers are in the Catalogue explorer.", &[("host", &host)])
+                    tf("The catalogue of {host}: front page, club gifts, bundles, limited series, vouchers, checks and backups; pages and offers are in the Catalogue explorer.", &[("host", &host)])
                 },
             ),
             Page::Logs => (
@@ -604,6 +637,14 @@ impl App {
                     tf("The gamedata files of {host}: furnidata and texts.", &[("host", &host)])
                 },
             ),
+            Page::ClientConfig => (
+                t("Client configuration").into(),
+                if session.is_none() {
+                    t("The Octane client's settings files (renderer-config, ui-config, news and more), as forms that are easy to read, saved with a backup and live at once.").into()
+                } else {
+                    tf("The Octane client's settings on {host}.", &[("host", &host)])
+                },
+            ),
             Page::Content => (
                 t("Content").into(),
                 if session.is_none() {
@@ -632,6 +673,10 @@ impl App {
                 t("Fix items_base").into(),
                 t("sprite_id, size, sit / lay / walk and interaction modes of the furni in items_base, as FurnitureData.json and the .hab files give them.").into(),
             ),
+            Page::ClothingSync => (
+                t("Sync clothing").into(),
+                t("catalog_clothing in line with the clothing furni of FurnitureData.json and the sellable sets of FigureData.json.").into(),
+            ),
             Page::Debug => (
                 "Debug".into(),
                 if session.is_none() {
@@ -656,6 +701,14 @@ impl App {
             ),
             Page::History => (t("History").into(), t("What ran on which server, with its log: every install step and tool.").into()),
             Page::About => (t("About").into(), "All-in-1 Manager".into()),
+            Page::CatalogRip => (
+                t("Catalogue ripper").into(),
+                t("Copies the catalogue of Habbo or a retro hotel through G-Earth, as files and ready to import.").into(),
+            ),
+            Page::RoomRip => (
+                t("Room ripper").into(),
+                t("Copies rooms of Habbo or a retro hotel through G-Earth, with their furni and wired, into your hotel.").into(),
+            ),
             Page::Settings => (t("Settings").into(), t("The look, the settings backup, your servers and default SSH key, and your own SSH keys.").into()),
             Page::Dashboard => (t("Dashboard").into(), t("Set up a complete hotel server over SSH.").into()),
             Page::Addons => (t("Addons").into(), t("Everything that goes on top of a finished server: pick one.").into()),
@@ -701,16 +754,20 @@ impl App {
                         Page::Addons
                             | Page::AtomCms
                             | Page::CustomCms
-                            | Page::EpicNext
+                            | Page::OctaneCms
                             | Page::RemoveCms
                             | Page::Gitea
                             | Page::RemoveGitea
+                            | Page::WsProxy
+                            | Page::Develop
                             | Page::Fail2Ban
                             | Page::RemoveFail2Ban
                             | Page::CrowdSec
                             | Page::RemoveCrowdSec
                             | Page::DefaultCatalog
                             | Page::SqlEditor
+                            | Page::CatalogRip
+                            | Page::RoomRip
                     ),
                     Page::Tools => matches!(current, Page::Tools | Page::ServerStatus | Page::EmulatorMonitor | Page::Terminal | Page::Doctor),
                     other => current == other,
@@ -744,10 +801,11 @@ impl App {
                                 (t("Import custom furniture"), Icon::Cube, Page::ImportCustom),
                                 (t("Fix offer IDs"), Icon::Shopping, Page::OfferFix),
                                 (t("Fix items_base"), Icon::Wrench, Page::ItemFix),
+                                (t("Sync clothing"), Icon::Star, Page::ClothingSync),
                                 ("Asset Explorer", Icon::FolderSync, Page::AssetExplorer),
                             ],
                         ),
-                        ("sidebar:hotel", t("HOTEL"), vec![(t("Catalogue"), Icon::Shopping, Page::CatalogManager), (t("Catalogue explorer"), Icon::FolderSync, Page::CatalogExplorer), (t("Builders Club explorer"), Icon::Cube, Page::BuildersExplorer), (t("Content"), Icon::Star, Page::Content), (t("Logs"), Icon::History, Page::Logs), (t("Players"), Icon::Account, Page::Players), (t("Housekeeping"), Icon::Shield, Page::Housekeeping), (t("Hotel view"), Icon::Image, Page::HotelView), (t("Gamedata"), Icon::File, Page::Gamedata)]),
+                        ("sidebar:hotel", t("HOTEL"), vec![(t("Catalogue"), Icon::Shopping, Page::CatalogManager), (t("Catalogue explorer"), Icon::FolderSync, Page::CatalogExplorer), (t("Builders Club explorer"), Icon::Cube, Page::BuildersExplorer), (t("Content"), Icon::Star, Page::Content), (t("Logs"), Icon::History, Page::Logs), (t("Players"), Icon::Account, Page::Players), (t("Housekeeping"), Icon::Shield, Page::Housekeeping), (t("Hotel view"), Icon::Image, Page::HotelView), (t("Gamedata"), Icon::File, Page::Gamedata), (t("Client configuration"), Icon::Cog, Page::ClientConfig)]),
                         ("sidebar:tools", t("TOOLS"), vec![(t("Tools"), Icon::Wrench, Page::Tools), ("Debug", Icon::Bug, Page::Debug), (t("History"), Icon::History, Page::History)]),
                         ("sidebar:general", t("GENERAL"), vec![(t("Settings"), Icon::Cog, Page::Settings), (t("About"), Icon::Info, Page::About)]),
                     ];
@@ -829,7 +887,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let wizard_status = match self.page {
-                        Page::Dashboard | Page::Tools | Page::Settings | Page::About | Page::AssetExplorer | Page::GetAssets | Page::RetroAssets | Page::AssetTools | Page::SqlEditor | Page::CatalogManager | Page::CatalogExplorer | Page::BuildersExplorer | Page::Content | Page::Logs | Page::Players | Page::Housekeeping | Page::HotelView | Page::Gamedata | Page::Debug | Page::History => None,
+                        Page::Dashboard | Page::Tools | Page::Settings | Page::About | Page::AssetExplorer | Page::GetAssets | Page::RetroAssets | Page::AssetTools | Page::SqlEditor | Page::CatalogManager | Page::CatalogExplorer | Page::BuildersExplorer | Page::Content | Page::Logs | Page::Players | Page::Housekeeping | Page::HotelView | Page::Gamedata | Page::ClientConfig | Page::Debug | Page::History | Page::CatalogRip | Page::RoomRip => None,
                         _ => Some(()),
                     }
                     .and_then(|_| self.wizards.all().into_iter().find(|w| w.is_busy()).map(|w| w.status()))
@@ -858,10 +916,12 @@ impl App {
             Page::Install => &self.wizards.install,
             Page::AtomCms => &self.wizards.atom,
             Page::CustomCms => &self.wizards.custom_cms,
-            Page::EpicNext => &self.wizards.epicnext,
+            Page::OctaneCms => &self.wizards.octane_cms,
             Page::RemoveCms => &self.wizards.remove_cms,
             Page::Gitea => &self.wizards.gitea,
             Page::RemoveGitea => &self.wizards.remove_gitea,
+            Page::WsProxy => &self.wizards.ws_proxy,
+            Page::Develop => &self.wizards.develop,
             Page::Fail2Ban => &self.wizards.fail2ban,
             Page::RemoveFail2Ban => &self.wizards.remove_fail2ban,
             Page::CrowdSec => &self.wizards.crowdsec,
@@ -872,6 +932,7 @@ impl App {
             Page::ImportCustom => &self.wizards.import_custom,
             Page::OfferFix => &self.wizards.offer_fix,
             Page::ItemFix => &self.wizards.item_fix,
+            Page::ClothingSync => &self.wizards.clothing_sync,
             _ => return None,
         };
         Some(wizard.status()).filter(|s| s != t("Ready."))
@@ -907,6 +968,7 @@ impl App {
             Page::Housekeeping => Some(t("Housekeeping reaches the hotel database and the emulator through the login to the server.").to_string()),
             Page::HotelView => Some(t("The hotel view editor reaches the hotel database through the login to the server.").to_string()),
             Page::Gamedata => Some(t("The gamedata editor reads and writes the files on the server through the login to the server.").to_string()),
+            Page::ClientConfig => Some(t("The client configuration is read and written on the server through the login to the server.").to_string()),
             _ => None,
         };
         if let (Some(message), None) = (&needs_login, &session) {
@@ -919,8 +981,27 @@ impl App {
             Page::AssetExplorer => self.explorer.show(ui, palette, &shared),
             Page::AssetTools => scroll(ui, |ui| self.asset_tools.show(ui, palette, &shared)),
             Page::GetAssets | Page::RetroAssets => {
-                self.get_assets.set_retro(page == Page::RetroAssets);
-                scroll(ui, |ui| self.get_assets.show(ui, palette, &shared))
+                let retro = page == Page::RetroAssets;
+                self.get_assets.set_retro(retro);
+                let mut click = None;
+                scroll(ui, |ui| {
+                    self.get_assets.show(ui, palette, &shared);
+                    // Nitro retro: the catalogue rip that goes with the download, with the Catalogue ripper's job.
+                    if retro {
+                        if let Some(request) = self.get_assets.take_rip_request() {
+                            // Not started (a rip is running, or no catalogue is chosen): the card says why.
+                            let _ = self.catalog_rip.start_with(&shared, Some(request));
+                        }
+                        let download = self.get_assets.finished_retro_download();
+                        click = self.catalog_rip.retro_panel(ui, palette, &shared, download.as_ref());
+                    }
+                });
+                if let Some(views::catalog_rip::Click::Merge(folder)) = click {
+                    self.go(Page::CatalogManager);
+                    if self.page == Page::CatalogManager {
+                        self.catalog.merge_rip(folder);
+                    }
+                }
             }
             Page::SqlEditor => self.sql.show(ui, palette, &shared),
             Page::CatalogManager => self.catalog.show(ui, palette, &shared),
@@ -932,6 +1013,7 @@ impl App {
             Page::Housekeeping => self.housekeeping.show(ui, palette, &shared),
             Page::HotelView => self.hotel_view.show(ui, palette, &shared),
             Page::Gamedata => self.gamedata.show(ui, palette, &shared),
+            Page::ClientConfig => self.client_config.show(ui, palette, &shared),
             Page::Debug => self.debug.show(ui, palette, &shared),
             Page::History => self.history.show(ui, palette, &shared),
             Page::Tools | Page::ServerStatus | Page::EmulatorMonitor | Page::Terminal | Page::Doctor => {
@@ -944,6 +1026,17 @@ impl App {
                 scroll(ui, |ui| self.settings.show_with(ui, palette, &shared, |ui| tools.settings_backup_card(ui, palette, &shared)))
             }
             Page::About => scroll(ui, |ui| self.about.show(ui, palette, &shared)),
+            Page::CatalogRip => {
+                let mut click = None;
+                scroll(ui, |ui| click = self.catalog_rip.show(ui, palette, &shared));
+                if let Some(views::catalog_rip::Click::Merge(folder)) = click {
+                    self.go(Page::CatalogManager);
+                    if self.page == Page::CatalogManager {
+                        self.catalog.merge_rip(folder);
+                    }
+                }
+            }
+            Page::RoomRip => scroll(ui, |ui| self.room_rip.show(ui, palette, &shared)),
             Page::Addons => {
                 let mut clicked = None;
                 scroll(ui, |ui| clicked = views::addons::show(ui, palette));
@@ -979,6 +1072,12 @@ impl App {
                     if !self.any_busy() && self.shared.session().is_some() {
                         self.go(Page::Tools);
                         self.tools.restart(component, &self.shared);
+                    }
+                }
+                Request::RefreshClientCache => {
+                    if !self.any_busy() && self.shared.session().is_some() {
+                        self.go(Page::Tools);
+                        self.tools.refresh_client_cache(&self.shared);
                     }
                 }
                 Request::CheckUpdates => {
@@ -1045,8 +1144,9 @@ impl eframe::App for App {
         let mut screenshot = std::mem::replace(&mut self.screenshot, screenshot::Screenshot::from_env());
         screenshot.tick(self, ctx);
         self.screenshot = screenshot;
-        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going.
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        // The live pages (status, logs) and tasks ask for repaints themselves; this keeps the session watch going (it
+        // looks every 3 seconds), so an idle window draws once in 3 seconds instead of every second.
+        ctx.request_repaint_after(std::time::Duration::from_secs(3));
     }
 }
 
@@ -1116,6 +1216,28 @@ fn logo(ui: &mut egui::Ui) {
     }
 }
 
+/// Switches the server paths to the profile Settings gives this server (the Default profile when it has none) and
+/// returns the profile's name when it is not the Default one.
+pub fn use_layout_of(login: &aio_remote::ServerLogin) -> Option<String> {
+    let settings = aio_core::InstallerSettings::load();
+    let profile = layout_profile_of(&settings, &login.host, login.port);
+    aio_core::ServerLayout::use_layout(settings.layout_of(profile.as_deref()), profile.clone());
+    profile
+}
+
+/// The path profile Settings gives a server (None: the Default profile). The server is matched as the login list
+/// writes it, "host" or "host:port".
+pub fn layout_profile_of(settings: &aio_core::InstallerSettings, host: &str, port: u16) -> Option<String> {
+    settings
+        .server_layouts
+        .keys()
+        .find(|server| {
+            let (h, p) = aio_remote::ServerLogin::parse_host(server);
+            h.eq_ignore_ascii_case(host) && p == port
+        })
+        .and_then(|server| settings.layout_profile_of(server))
+}
+
 pub fn open_url(url: &str) {
     #[cfg(windows)]
     let result = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
@@ -1136,9 +1258,11 @@ pub enum Renderer {
 }
 
 impl Renderer {
-    /// The first one tried: DirectX on Windows, OpenGL elsewhere (Linux desktops have it, and it starts faster).
+    /// The first one tried: DirectX on Windows, Metal on macOS (both through wgpu), OpenGL on Linux (desktops have it,
+    /// and it starts faster).
     pub fn preferred() -> Self {
-        if cfg!(windows) { Renderer::Wgpu } else { Renderer::Glow }
+        // Metal through wgpu on macOS, where OpenGL is deprecated.
+        if cfg!(any(windows, target_os = "macos")) { Renderer::Wgpu } else { Renderer::Glow }
     }
 
     pub fn other(self) -> Self {

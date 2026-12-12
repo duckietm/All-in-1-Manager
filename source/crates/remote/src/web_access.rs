@@ -6,7 +6,7 @@
 use crate::script::ScriptValues;
 use crate::server::{Result, Server};
 
-/// How the hotel is reached from the internet. With a CMS (AtomCMS, EpicNext, or your own CMS in /var/www/<custom_cms>)
+/// How the hotel is reached from the internet. With a CMS (AtomCMS, Octane CMS, or your own CMS in /var/www/<custom_cms>)
 /// the CMS is the site and Octane moves to /client. `cms_port` is the CMS' own NGINX site on 127.0.0.1 (85-95); 0 for
 /// an AtomCMS set up before that, which the hotel site on port 85 still serves itself.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -17,7 +17,13 @@ pub struct WebAccessSettings {
     pub atom_cms: bool,
     pub custom_cms: Option<String>,
     pub cms_port: i64,
-    pub epic_next: bool,
+    pub octane_cms: bool,
+    /// Addons → Websocket proxy: the game connection and Polaris' API go to this name (ws.example.com), which a proxy
+    /// of the owner's own serves with TLS and passes to Polaris' port 2096 over plain http. None: through Traefik.
+    pub ws_host: Option<String>,
+    /// The proxy's addresses (IPs or CIDR ranges): the only ones the firewall lets reach port 2096, and the ones
+    /// Polaris reads the visitor's address past (X-Forwarded-For).
+    pub ws_proxies: Vec<String>,
 }
 
 impl WebAccessSettings {
@@ -34,7 +40,7 @@ impl WebAccessSettings {
     }
 
     pub fn has_cms(&self) -> bool {
-        self.atom_cms || self.epic_next || self.custom_cms.is_some()
+        self.atom_cms || self.octane_cms || self.custom_cms.is_some()
     }
 
     /// The CMS has its own NGINX site; Traefik sends it everything except /client, /gamedata, /custom and Polaris.
@@ -42,12 +48,12 @@ impl WebAccessSettings {
         self.has_cms() && self.cms_port > 0
     }
 
-    /// "AtomCMS", "EpicNext CMS", the custom CMS' folder name, or None.
+    /// "AtomCMS", "Octane CMS", the custom CMS' folder name, or None.
     pub fn cms_name(&self) -> Option<String> {
         if self.atom_cms {
             Some("AtomCMS".into())
-        } else if self.epic_next {
-            Some("EpicNext CMS".into())
+        } else if self.octane_cms {
+            Some("Octane CMS".into())
         } else {
             self.custom_cms.clone()
         }
@@ -107,9 +113,17 @@ impl WebAccessSettings {
             https: values.get("conf_SCHEME") == Some("https"),
             cloudflare: values.yes("conf_CLOUDFLARE"),
             atom_cms: cms == Some("atom"),
-            custom_cms: if cms == Some("custom") { values.string("conf_CMS_NAME") } else { None },
+            // EpicNext CMS of an earlier version is in /var/www/epicnext with its NGINX site cms-epicnext: it counts as a
+            // CMS of your own there, so Remove CMS takes it away and Octane CMS replaces it.
+            custom_cms: match cms {
+                Some("custom") => values.string("conf_CMS_NAME"),
+                Some("epicnext") => Some("epicnext".into()),
+                _ => None,
+            },
             cms_port: values.int("conf_CMS_PORT"),
-            epic_next: cms == Some("epicnext"),
+            octane_cms: cms == Some("octanecms"),
+            ws_host: values.string("conf_WS_HOST"),
+            ws_proxies: values.or_empty("conf_WS_PROXY").split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_string).collect(),
         })
     }
 }
@@ -176,11 +190,10 @@ pub fn compose_script() -> String {
 /// every player gets a Cloudflare address. Without Cloudflare nothing extra is trusted (127.0.0.1 always is).
 /// Cloudflare's ranges, comma separated, behind Cloudflare; "" otherwise. (PolarisTrustedProxiesAsync)
 pub async fn polaris_trusted_proxies(server: &dyn Server, settings: &WebAccessSettings) -> Result<String> {
-    if settings.cloudflare {
-        Ok(cloudflare_ranges(server).await?.join(","))
-    } else {
-        Ok(String::new())
-    }
+    let mut trusted = if settings.cloudflare { cloudflare_ranges(server).await? } else { Vec::new() };
+    // A websocket proxy of the owner's own passes the visitor's address in X-Forwarded-For too.
+    trusted.extend(settings.ws_proxies.iter().cloned());
+    Ok(trusted.join(","))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -514,6 +527,8 @@ CLOUDFLARE={{cloudflare}}
 CMS={{cms}}
 CMS_NAME={{cmsName}}
 CMS_PORT={{cmsPort}}
+WS_HOST={{wsHost}}
+WS_PROXY={{wsProxy}}
 EOF{{www}}"#;
 
 // The hotel's second name (www.example.com, or example.com for www.example.com): its own router that redirects to the
@@ -601,12 +616,11 @@ fn routes_script(settings: &WebAccessSettings) -> String {
     } else {
         String::new()
     };
-    // Whole folders only: a CMS page such as /customize or /clients stays the CMS'. EpicNext has a page of its own on
-    // /client (it loads Octane from /client/), so only /client/ goes to the hotel site there.
+    // Whole folders only: a CMS page such as /customize or /clients stays the CMS'.
     let hotel_rule = if own {
         let folders = ["client", "gamedata", "custom"]
             .iter()
-            .map(|f| if *f == "client" && settings.epic_next { "PathPrefix(`/client/`)".to_string() } else { format!("Path(`/{f}`) || PathPrefix(`/{f}/`)") })
+            .map(|f| format!("Path(`/{f}`) || PathPrefix(`/{f}/`)"))
             .collect::<Vec<_>>()
             .join(" || ");
         format!("{host}({folders})")
@@ -620,8 +634,8 @@ fn routes_script(settings: &WebAccessSettings) -> String {
     };
     let cms = if settings.atom_cms {
         "atom"
-    } else if settings.epic_next {
-        "epicnext"
+    } else if settings.octane_cms {
+        "octanecms"
     } else if settings.custom_cms.is_some() {
         "custom"
     } else {
@@ -648,6 +662,8 @@ fn routes_script(settings: &WebAccessSettings) -> String {
             ("cms", cms),
             ("cmsName", settings.custom_cms.as_deref().unwrap_or("")),
             ("cmsPort", &if own { settings.cms_port.to_string() } else { String::new() }),
+            ("wsHost", settings.ws_host.as_deref().unwrap_or("")),
+            ("wsProxy", &settings.ws_proxies.join(",")),
             ("www", &www_route_script(settings, entry_point, tls)),
         ],
     )
@@ -745,6 +761,9 @@ log={{EmulatorLogDirectory}}/emulator.log
 db=$(grep -sE '^db.database=' "$d/config.ini" | cut -d= -f2)
 if [ -n "$db" ]; then
   want=$(echo "$ranges" | paste -sd, -)
+  # A websocket proxy of the owner's own (Addons → Websocket proxy) stays trusted too.
+  proxy=$(grep -sE '^WS_PROXY=' {{TraefikDirectory}}/hotel.env | cut -d= -f2 | tr -d '[:space:]')
+  want="$want${proxy:+,$proxy}"
   current=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header.trusted'" 2>/dev/null)
   if [ -z "$current" ]; then
     echo "  Polaris: not set up for Cloudflare (Tools → Fix visitor IPs does that)"

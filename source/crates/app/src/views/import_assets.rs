@@ -15,7 +15,7 @@ use aio_core::settings::RetroProfile;
 use aio_remote::furni_import::{self, DbState, ImportResult, NewFurni, Plan};
 use aio_remote::furni_merge::{self, MergeState, Merged};
 use aio_remote::habbo_assets::{self, retro};
-use aio_remote::{fail, server_tools, Server};
+use aio_remote::{fail, octane, server_tools, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -864,7 +864,7 @@ impl InstallStep for ImportAssetsStep {
             form.set_plan(Some(plan));
         }
         let skipped =
-            if no_bundle > 0 { format!(" {}", tf("{count} more are missing but have no .hab file in the download.", &[("count", &no_bundle.to_string())])) } else { String::new() };
+            if no_bundle > 0 { format!(" {}", tf("{count} more are missing but have no .hab or .nitro file in the download.", &[("count", &no_bundle.to_string())])) } else { String::new() };
         if new == 0 {
             ui.detected(ResultKind::Success, t("Every downloaded Habbo furniture is in the database"), &format!("{now}{skipped}"));
             // Done, unless the option for the furniture without a catalogue item has something to do.
@@ -977,6 +977,8 @@ impl InstallStep for ImportAssetsStep {
                 let remote_json = format!("{directory}/import-assets-{stamp}.json");
                 server.upload(&merged_file, &remote_json, &|_| {}).await?;
                 let old = furni_import::put_furniture_data(server, &remote_json, &log).await?;
+                // A new FurnitureData.json: every client loads it again at its next start.
+                octane::refresh_gamedata_version_after(server, &log).await;
                 output.furnidata = Some((merged_file.clone(), old));
                 ui.done(t("on the server"));
             } else {
@@ -985,7 +987,8 @@ impl InstallStep for ImportAssetsStep {
             }
         }
         // Which of their files the server lacks: the finish page offers to upload them.
-        let files = furni_import::client_files(&plan.new, &client_gamedata);
+        // Furni that only have a .nitro get a .hab converted into Import_SQL/hab_from_nitro.
+        let files = furni_import::client_files(&plan.new, &client_gamedata, &local_dir.join("hab_from_nitro"));
         match furni_import::missing_on_server(server, &files).await {
             Ok(missing) => {
                 if !missing.is_empty() {
@@ -1105,6 +1108,9 @@ pub fn upload_missing(shared: &Shared, files: Vec<furni_import::ClientFile>, sta
             ctx.request_repaint();
         };
         let result = furni_import::upload_client_files(server.as_ref(), &files, &progress).await;
+        if result.is_ok() {
+            octane::refresh_gamedata_version_after(server.as_ref(), &|_| {}).await;
+        }
         let mut s = state.lock();
         s.running = false;
         s.result = Some(match result {

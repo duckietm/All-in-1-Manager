@@ -186,6 +186,34 @@ fn running_check() -> String {
     )
 }
 
+/// Prints `yes` when the emulator may be running: its service or process ([`running_check`]), any
+/// `jar-with-dependencies` process, or anything accepting connections on its RCON port (config.ini `rcon.port`,
+/// default 3001). `[j]ar` keeps pgrep from finding the shell that runs this script, whose command line holds the
+/// pattern.
+pub fn maybe_running_script() -> String {
+    format!(
+        r#"if {check}; then echo yes; exit 0; fi
+# Any emulator process, except the development server's (Addons → Development server), which has its own database.
+for pid in $(pgrep -f '[j]ar-with-dependencies'); do
+  case "$(readlink /proc/$pid/cwd 2>/dev/null)" in {develop}/*) ;; *) echo yes; exit 0 ;; esac
+done
+port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+port=${{port:-3001}}
+if timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then echo yes; fi
+true"#,
+        check = running_check(),
+        dir = directory(),
+        develop = crate::develop::ROOT
+    )
+}
+
+/// Whether the emulator may be running ([`maybe_running_script`]), for a tool that may go on only when it surely is
+/// not.
+pub async fn maybe_running(server: &dyn Server) -> Result<bool> {
+    let result = server.run_as_root(&maybe_running_script()).await?;
+    Ok(result.output.lines().any(|line| line.trim() == "yes"))
+}
+
 /// "key=value,..." sorted by key (ordinal).
 fn settings_line(settings: &[(String, String)]) -> String {
     let mut sorted: Vec<&(String, String)> = settings.iter().collect();
@@ -404,9 +432,14 @@ echo "JAR=$d/$jar""#;
 
 /// Runs Emulator/build.sh as the emulator account. Returns the built JAR.
 pub async fn build(server: &dyn Server, java_home: &str, log: Log<'_>) -> Result<String> {
+    build_in(server, &directory(), java_home, log).await
+}
+
+/// [`build`] for the emulator in `directory` (the development server's own clone).
+pub async fn build_in(server: &dyn Server, directory: &str, java_home: &str, log: Log<'_>) -> Result<String> {
     let body = fill(
         BUILD,
-        &[("Directory", &directory()), ("Account", &account()), ("AccountHome", &account_home()), ("javaHome", java_home)],
+        &[("Directory", directory), ("Account", &account()), ("AccountHome", &account_home()), ("javaHome", java_home)],
     );
     let values = script::run_capturing(server, &script::with_prelude(&body), log, "Building the emulator failed", &["JAR"], None).await?;
     Ok(values.or_empty("JAR").to_string())
@@ -552,26 +585,66 @@ pub async fn configure(
     script::run(server, &script::with_prelude(&body), log, "Configuring the emulator failed", Some(&stdin)).await
 }
 
+const NEW_SETTINGS: &str = r#"ini={{Directory}}/config.ini
+example="{{Repository}}/config example/config.ini.example"
+if [ ! -f "$ini" ] || [ ! -f "$example" ]; then
+  echo "> config.ini: no config.ini or config.ini.example to compare, nothing added"
+  exit 0
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Every key=value of the example that config.ini lacks, with the comment lines right above it. A setting already in
+# config.ini is never changed, also when the example has another value.
+awk -v keys="$work/keys" '
+  { sub(/\r$/, "") }
+  FNR == NR { if ($0 !~ /^[ \t]*[#;]/ && index($0, "=") > 0) { k = substr($0, 1, index($0, "=") - 1); gsub(/^[ \t]+|[ \t]+$/, "", k); have[k] = 1 }
+              next }
+  /^[ \t]*[#;]/ { comment = comment $0 "\n"; next }
+  index($0, "=") == 0 { comment = ""; next }
+  { k = substr($0, 1, index($0, "=") - 1); gsub(/^[ \t]+|[ \t]+$/, "", k)
+    if (k != "" && !(k in have) && !(k in added)) { printf "%s%s\n", comment, $0; added[k] = 1; print k > keys }
+    comment = "" }
+' "$ini" "$example" > "$work/new"
+if [ ! -s "$work/keys" ]; then
+  echo "> config.ini: has every setting of config.ini.example"
+  exit 0
+fi
+cp -p "$ini" "$ini.bak-$(date +%Y%m%d-%H%M%S)"
+{ printf '\n# Added by All-in-1 Manager from config.ini.example on %s\n' "$(date +%Y-%m-%d)"; cat "$work/new"; } >> "$ini"
+echo "> config.ini: $(wc -l < "$work/keys") new setting(s) from config.ini.example added with the example's value (a backup was made):"
+grep -vE '^[[:space:]]*[#;]' "$work/new" | sed 's/^/  /'
+grep -qi 'change-me' "$work/new" && echo "  A new setting has a change-me value: set it in $ini and restart the emulator."
+echo "ADDED=$(tr '\n' ' ' < "$work/keys")""#;
+
+/// Adds the settings `config.ini.example` has and `config.ini` lacks (a newer emulator brought them), with the
+/// example's value and comment, at the end of config.ini; the values already there stay. Returns the keys added.
+pub async fn add_new_settings(server: &dyn Server, log: Log<'_>) -> Result<Vec<String>> {
+    let body = fill(NEW_SETTINGS, &[("Directory", &directory()), ("Repository", &repository())]);
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Adding the new config.ini settings failed", &["ADDED"], None).await?;
+    Ok(values.or_empty("ADDED").split_whitespace().map(str::to_string).collect())
+}
+
 /// Camera and badge imager settings for emulator_settings.
 pub fn imager_settings(site_url: &str) -> Vec<(String, String)> {
     let camera = crate::hotel_site::camera();
-    let gamedata = crate::octane::gamedata();
+    let badges = crate::octane::gamedata_path("badges");
+    let images = crate::octane::gamedata_path("images");
     vec![
         ("camera.url".into(), format!("{site_url}/gamedata/camera/")),
         ("imager.location.output.camera".into(), camera.clone()),
         ("imager.location.output.thumbnail".into(), format!("{camera}/thumb/")),
         ("camera.render.mode".into(), "auto".into()),
-        ("imager.location.output.badges".into(), format!("{gamedata}/c_images/album1584/")),
-        ("imager.location.badgeparts".into(), format!("{gamedata}/c_images/groupbadge/badgeparts/")),
+        ("imager.location.output.badges".into(), format!("{badges}/")),
+        ("imager.location.badgeparts".into(), format!("{images}/groupbadge/badgeparts/")),
     ]
 }
 
-const IMAGER_FOLDERS: &str = r#"install -d -m 2775 -o www-data -g www-data {{Camera}} {{Camera}}/thumb {{g}}/c_images {{g}}/c_images/album1584 \
-  {{g}}/c_images/groupbadge {{g}}/c_images/groupbadge/badge {{g}}/c_images/groupbadge/badgeparts"#;
+const IMAGER_FOLDERS: &str = r#"install -d -m 2775 -o www-data -g www-data {{Camera}} {{Camera}}/thumb {{i}} {{b}} \
+  {{i}}/groupbadge {{i}}/groupbadge/badge {{i}}/groupbadge/badgeparts"#;
 
 /// Writes [`imager_settings`] via [`set_settings`] and creates their folders.
 pub async fn configure_imager(server: &dyn Server, site_url: &str, log: Log<'_>) -> Result<bool> {
-    let folders = fill(IMAGER_FOLDERS, &[("Camera", &crate::hotel_site::camera()), ("g", &crate::octane::gamedata())]);
+    let folders = fill(IMAGER_FOLDERS, &[("Camera", &crate::hotel_site::camera()), ("i", &crate::octane::gamedata_path("images")), ("b", &crate::octane::gamedata_path("badges"))]);
     set_settings(server, &imager_settings(site_url), "camera and badge imager", log, &folders).await
 }
 
@@ -633,6 +706,14 @@ pub async fn start(server: &dyn Server, whitelist: &str, log: Log<'_>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maybe_running_looks_at_the_service_any_jar_and_the_rcon_port() {
+        let script = maybe_running_script();
+        assert!(script.contains(&running_check()));
+        assert!(script.contains("pgrep -f '[j]ar-with-dependencies'") && script.contains("/var/www/develop/*) ;;"));
+        assert!(script.contains("port=${port:-3001}") && script.contains("/dev/tcp/127.0.0.1/$port"));
+    }
 
     #[test]
     fn state_parsing() {

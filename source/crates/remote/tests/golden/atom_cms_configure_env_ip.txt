@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -122,13 +134,16 @@ env_set APP_URL 'http://192.0.2.10'
 env_set LOG_LEVEL 'warning'
 env_set DB_CONNECTION 'mariadb'
 env_set DB_HOST '127.0.0.1'
-env_set DB_PORT '3306'
 env_set FORCE_HTTPS 'false'
 env_set SESSION_SECURE_COOKIE 'false'
 env_set SANCTUM_STATEFUL_DOMAINS '192.0.2.10'
 env_set RCON_HOST '127.0.0.1'
 rcon=$(grep -sE '^rcon.port=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]')
 env_set RCON_PORT "${rcon:-3001}"
+# The emulator's port is MariaDB's: not always 3306.
+port=$(grep -sE '^db.port=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]')
+case "$port" in ''|*[!0-9]*) port=3306 ;; esac
+env_set DB_PORT "$port"
 grep -qE '^DB_PASSWORD=.+' .env && ! grep -qE '^DB_USERNAME=atomcms$' .env ||
   fail "The database login for AtomCMS is unknown: the MariaDB passwords of this server are not saved on this computer (configuration/database/<server>/mariadb.txt). Run the MariaDB step from this computer first."
 chmod 640 .env

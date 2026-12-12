@@ -7,7 +7,7 @@ use std::sync::Arc;
 use aio_remote::default_catalog::{self, CatalogResult};
 use aio_remote::external_texts::{self, PreparedTexts};
 use aio_remote::furniture_language::{self, FurniLanguage, SwitchResult};
-use aio_remote::{fail, server_tools, Server};
+use aio_remote::{fail, octane, server_tools, Server};
 use async_trait::async_trait;
 use eframe::egui;
 use parking_lot::Mutex;
@@ -217,7 +217,7 @@ impl InstallStep for DefaultCatalogStep {
             ),
             bullets: vec![
                 t("Replaces the catalogue tables and items_base in the hotel database (Catalog_Export.sql).").into(),
-                tf("Puts FurnitureData.json in {folder}; an existing one is kept next to it as .bak-<time>.", &[("folder", &format!("{}/config", aio_remote::octane::gamedata()))]),
+                tf("Puts FurnitureData.json in {folder}; an existing one is kept next to it as .bak-<time>.", &[("folder", &aio_remote::octane::parent_folder(&aio_remote::octane::furnidata()))]),
                 tf("A backup of the database comes first ({folder}). If the import or the emulator's start fails, everything goes back.", &[("folder", &server_tools::backup_directory())]),
                 t("The emulator is stopped during the import and started again: the players are disconnected for a moment.").into(),
                 t("Meant for a new hotel: furniture players already own keeps its number, so on a hotel with a different furniture list it would turn into other furniture.").into(),
@@ -404,6 +404,8 @@ impl InstallStep for DefaultCatalogStep {
         ui.done(if stopped { t("stopped") } else { t("not installed") });
         let work = async {
             let result = default_catalog::install(server, &remote_sql, &remote_json, &catalog.version, false, &log).await?;
+            // A new FurnitureData.json: every client loads it again at its next start.
+            octane::refresh_gamedata_version_after(server, &log).await;
             ui.done(&tf("{pages} pages", &[("pages", &result.pages.to_string())]));
             {
                 let mut output = self.output.lock();

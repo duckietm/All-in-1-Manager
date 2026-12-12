@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["source/crates/core", "source/crates/assets", "source/crates/remote", "source/crates/terminal", "source/crates/app"]
+members = ["source/crates/core", "source/crates/assets", "source/crates/remote", "source/crates/terminal", "source/crates/catalog_rip", "source/crates/app"]
 
 [workspace.package]
-version = "2.0.20"
+version = "2.0.37"
 edition = "2021"
 license = "GPL-3.0-only"
 
@@ -12,6 +12,7 @@ aio-core = { path = "source/crates/core" }
 aio-assets = { path = "source/crates/assets" }
 aio-remote = { path = "source/crates/remote" }
 aio-terminal = { path = "source/crates/terminal" }
+aio-catalog-rip = { path = "source/crates/catalog_rip" }
 
 anyhow = "1"
 thiserror = "2"
@@ -42,7 +43,6 @@ zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2"
 mysql_async = { version = "0.35.1", default-features = false, features = ["minimal", "rustls-tls"] }
-vte = "0.15"
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "x11", "wayland"] }
 egui_extras = { version = "0.31.1", features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "ico", "webp", "bmp"] }
@@ -56,5 +56,20 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Development builds: line numbers in backtraces of our own code, no full debug info (the debug binary was about
+# 930 MB, 780 MB of it debug info, which made every link slow). The release build is not affected.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+# `build fast`: the release program, quick to rebuild while working on it. Thin LTO with one codegen unit makes the
+# release build redo the whole optimisation of the program after any change (4 minutes and more); without them and
+# with incremental compilation a change costs about a minute. A bit bigger and a bit slower: hand out `build release`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

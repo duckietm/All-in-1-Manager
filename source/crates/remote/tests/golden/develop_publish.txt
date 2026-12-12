@@ -1,0 +1,298 @@
+=== stream
+set -e
+export DEBIAN_FRONTEND=noninteractive
+. /etc/os-release
+codename="${VERSION_CODENAME:-$(lsb_release -cs 2>/dev/null)}"
+fail() { echo "ERROR: $*"; exit 1; }
+# docker compose in a folder, with the owner's own compose.override.yaml when there is one (it survives reruns).
+compose_in() {
+  if [ -f "$1/compose.override.yaml" ]; then docker compose -f "$1/compose.yaml" -f "$1/compose.override.yaml" "${@:2}"
+  else docker compose -f "$1/compose.yaml" "${@:2}"; fi
+}
+
+# apt refuses repository files dated in the future ("Release file ... is not valid yet"), so a server
+# clock that runs behind breaks every apt-get update. Compare it with the Date header of a trusted
+# HTTPS server and correct it once, before the first update.
+clock_checked=
+fix_clock() {
+  [ -n "$clock_checked" ] && return 0
+  clock_checked=1
+  remote=""
+  for url in https://deb.debian.org/ https://archive.ubuntu.com/; do
+    if command -v curl >/dev/null 2>&1; then
+      remote=$(curl -fsSI --max-time 10 "$url" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    elif command -v wget >/dev/null 2>&1; then
+      remote=$(wget -qS --spider -T 10 "$url" 2>&1 | tr -d '\r' | awk 'tolower($1)=="date:" {sub(/^[^:]*: */, ""); print; exit}')
+    fi
+    [ -n "$remote" ] && break
+  done
+  [ -n "$remote" ] || { echo "  (could not check the server clock: no curl/wget or no internet)"; return 0; }
+  real=$(date -d "$remote" +%s 2>/dev/null) || return 0
+  skew=$((real - $(date +%s)))
+  if [ "${skew#-}" -gt 120 ]; then
+    echo "  The server clock is off by $skew seconds: setting it to $remote"
+    date -u -s "@$real" >/dev/null || fail "The server clock is off by $skew seconds and could not be corrected. Set the right time, then try again."
+    hwclock --systohc >/dev/null 2>&1 || true
+    if command -v timedatectl >/dev/null 2>&1 && [ -d /run/systemd/system ] && timedatectl set-ntp true >/dev/null 2>&1; then
+      echo "  Automatic time sync (NTP) is on"
+    else
+      echo "  Automatic time sync could not be switched on: install systemd-timesyncd or chrony to keep the time right"
+    fi
+  fi
+}
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
+
+# Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
+# without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
+# /proc/locks (by inode), not guessed from process names. DPkg::Lock::Timeout covers one starting just after the check.
+apt_locked() {
+  for lock in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock; do
+    [ -e "$lock" ] || continue
+    awk -v inode="$(stat -c %i "$lock")" '{ split($6, id, ":"); if (id[3] == inode) found = 1 } END { exit !found }' /proc/locks 2>/dev/null && return 0
+  done
+  return 1
+}
+wait_for_apt() {
+  apt_locked || return 0
+  echo "  Another apt is busy (often Ubuntu's automatic updates after a boot): waiting until it is done ..."
+  waited=0
+  while apt_locked; do
+    [ "$waited" -ge 1800 ] && fail "apt is still busy after 30 minutes (another process holds its lock). Wait until it is done, or reboot the server, then try again."
+    sleep 5
+    waited=$((waited + 5))
+    [ $((waited % 60)) -eq 0 ] && echo "  still waiting ($((waited / 60)) min)"
+  done
+  echo "  apt is free again"
+}
+apt-get() { wait_for_apt; command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
+dpkg() {
+  case "$1" in -i|--install|--configure|-r|--remove|-P|--purge|--unpack) wait_for_apt ;; esac
+  command dpkg "$@"
+}
+
+# download URL FILE, with timeouts and retries and a last attempt over IPv4. Tools that download by
+# themselves (composer-setup.php, mvnw) have no timeout and hang forever on a broken IPv6 route.
+download() {
+  curl -fsSL --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1" && return 0
+  echo "  Trying again over IPv4 ..."
+  curl -fsSL -4 --connect-timeout 20 --max-time 900 --retry 2 --retry-delay 5 -o "$2" "$1"
+}
+
+# Opens ports when ufw is active, unless the harden step manages the firewall.
+ufw_allow() {
+  if [ -f /etc/ufw/all-in-1-hardened ]; then
+    echo "  The firewall is managed by the Harden step: no port opened (run that step again to change it)"
+    return 0
+  fi
+  command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active' || return 0
+  echo "> ufw is active: allowing $*"
+  for port in "$@"; do ufw allow "$port"; done
+}
+
+# Sets $ranges to Cloudflare's published IP ranges, one per line. $1 is added to the error message.
+load_cloudflare_ranges() {
+  fix_clock
+  echo "> Downloading Cloudflare's IP ranges (www.cloudflare.com/ips-v4, ips-v6)"
+  ranges=$( (curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6) \
+    | grep -E '^[0-9a-f.:]+/[0-9]+$' ) || true
+  [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
+  echo "  $(echo "$ranges" | grep -c .) ranges"
+}
+port_container() {
+  command -v docker >/dev/null 2>&1 || return 0
+  docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Name}} {{range $p, $c := .HostConfig.PortBindings}}{{range $c}}{{.HostPort}} {{end}}{{end}}' 2>/dev/null | grep -E " $1( |$)" | head -1 | awk '{print $1}' | tr -d /
+}
+port_taken() {
+  container=$(port_container "$1")
+  # This app's own port (a run again) is not taken.
+  [ -n "${self_container:-}" ] && [ "$container" = "$self_container" ] && return 1
+  who=$(ss -Hltnp "sport = :$1" 2>/dev/null | grep -oE 'users:\(\("[^"]+"' | head -1 | cut -d'"' -f2)
+  if ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; then
+    [ -n "${self_file:-}" ] && [ "$who" = nginx ] && grep -qsE "listen[[:space:]]+([^;[:space:]]*:)?$1([[:space:]]|;)" "$self_file" && return 1
+    echo "in use by ${who:-a program}"; return 0
+  fi
+  other=$(grep -rlsE "^[^#]*listen[[:space:]]+([^;[:space:]]*:)?$1([[:space:]]|;)" /etc/nginx 2>/dev/null | grep -vx "${self_file:-/nonexistent}" | head -1)
+  [ -n "$other" ] && { echo "used by $other"; return 0; }
+  [ -n "$container" ] && { echo "published by the Docker container $container"; return 0; }
+  return 1
+}
+pick_port() {
+  port=$1
+  if [ -n "$port" ] && reason=$(port_taken "$port"); then
+    echo "  Port $port, which this had, is $reason now: choosing another one"
+    port=
+  fi
+  if [ -z "$port" ]; then
+    for p in $(seq 85 95); do
+      if reason=$(port_taken "$p"); then echo "  Port $p: $reason"; continue; fi
+      port=$p; break
+    done
+  fi
+  [ -n "$port" ] || fail "Ports 85 to 95 are all in use on this server: free one and try again."
+}
+f=/etc/nginx/sites-available/hotel-develop
+self_file=$f
+previous=$(grep -sE '^PORT=' /var/www/develop/develop.env | cut -d= -f2)
+pick_port "$previous"
+echo "> $f: 127.0.0.1:$port"
+cat > "$f" <<'SITE'
+# The development server (written by All-in-1 Manager, Addons → Development server).
+# Traefik answers for https://dev.hotel.example.com and passes it to 127.0.0.1:@PORT@; /ws and /api go to the development emulator
+# on 127.0.0.1:2097. /gamedata is /var/www/develop/gamedata first (what the development emulator writes), then the
+# hotel's /var/www/gamedata.
+
+map $http_origin $develop_cors_origin {
+    default "";
+    "~^https?://dev\.hotel\.example\.com$" $http_origin;
+}
+
+server {
+    listen 127.0.0.1:@PORT@;
+    server_name dev.hotel.example.com;
+
+    root /var/www/develop/Octane/dist;
+    index index.html;
+
+    autoindex     off;
+    server_tokens off;
+    # No PHP on this site: a request for a PHP script is refused, wherever the file is.
+    if ($uri ~* "\.(php[0-9]*|phtml|phar)(/|$)") {
+        return 404;
+    }
+
+    include /etc/nginx/hotel-real-ip.conf;
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Robots-Tag           "noindex, nofollow" always;
+
+    gzip            on;
+    gzip_vary       on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_types      application/json application/javascript text/css text/plain text/xml application/xml image/svg+xml font/ttf font/otf application/wasm;
+
+    access_log /var/log/nginx/hotel/develop-access.log;
+    error_log  /var/log/nginx/hotel/develop-error.log;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+
+    location = /.vite/manifest.json {
+        try_files $uri =404;
+        default_type application/json;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # Build output with a hash in the name never changes.
+    location ~* ^/(assets|src/assets)/.+-[a-zA-Z0-9_]+\.(js|css|woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|avif|map)$ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable" always;
+    }
+
+    # Octane's runtime configuration: always the current version.
+    location /configuration/ {
+        try_files $uri =404;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # The development server's own gamedata first, then the hotel's.
+    location /gamedata/ {
+        root /var/www/develop;
+        if ($request_method = OPTIONS) {
+            add_header Access-Control-Allow-Origin   $develop_cors_origin always;
+            add_header Access-Control-Allow-Methods  "GET, POST, OPTIONS" always;
+            add_header Access-Control-Allow-Headers  "DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range" always;
+            add_header Access-Control-Max-Age        1728000 always;
+            add_header Vary                          Origin always;
+            add_header Content-Length                0;
+            return 204;
+        }
+        add_header Access-Control-Allow-Origin $develop_cors_origin always;
+        add_header Vary                        Origin               always;
+        try_files $uri @hotel_gamedata;
+    }
+
+    location @hotel_gamedata {
+        rewrite ^/gamedata/(.*)$ /$1 break;
+        root /var/www/gamedata;
+        add_header Access-Control-Allow-Origin $develop_cors_origin always;
+        add_header Vary                        Origin               always;
+    }
+
+    # Room ads and other custom files: the development server's first, then the hotel's.
+    location /custom/ {
+        root /var/www/develop;
+        try_files /gamedata$uri @hotel_custom;
+    }
+
+    location @hotel_custom {
+        root /var/www/gamedata;
+    }
+}
+SITE
+sed -i "s#@PORT@#$port#g" "$f"
+case "$f" in /etc/nginx/sites-available/*) ln -sfn "$f" "/etc/nginx/sites-enabled/$(basename "$f")" ;; esac
+nginx -t 2>&1 | sed 's/^/  /'
+nginx -t >/dev/null 2>&1 || fail "nginx -t refuses the configuration (see above)."
+systemctl reload nginx || systemctl restart nginx
+
+t=/opt/traefik
+[ -d "$t/dynamic" ] || fail "Traefik is not set up in $t. Run the Web access step first."
+echo "> $t/dynamic/develop.yml: https://dev.hotel.example.com: /ws and /api to the development emulator, the rest to NGINX"
+cat > "$t/dynamic/develop.yml" <<EOF
+# The development server's routes (written by All-in-1 Manager, Addons → Development server).
+http:
+  routers:
+    develop-polaris:
+      rule: "Host(\`dev.hotel.example.com\`) && (PathPrefix(\`/ws\`) || PathPrefix(\`/api\`))"
+      entryPoints: [websecure]
+      service: develop-polaris
+      # Above the hotel's routes (100 and below), which for a hotel on an IP address match any name.
+      priority: 210
+      tls:
+        certResolver: letsencrypt
+    develop:
+      rule: "Host(\`dev.hotel.example.com\`)"
+      entryPoints: [websecure]
+      service: develop-nginx
+      priority: 200
+      tls:
+        certResolver: letsencrypt
+  services:
+    develop-polaris:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:2097"
+    develop-nginx:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:$port"
+EOF
+
+cat > /var/www/develop/develop.env <<EOF
+# The development server (written by All-in-1 Manager).
+ADDRESS=dev.hotel.example.com
+PORT=$port
+DATABASE=habbo_dev
+CMS=no
+EOF

@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -114,11 +126,21 @@ yarn install && yarn build
 BUILD
 chmod 755 /var/www/Octane/build.sh
 cd /var/www/Octane
-echo "> cd /var/www/Octane && yarn build"
-start=$(date +%s)
-rc=$(mktemp)
-(yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
-code=$(cat "$rc"); rm -f "$rc"
-[ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
-[ -f /var/www/Octane/dist/index.html ] || fail "yarn build did not create /var/www/Octane/dist/index.html (see above)."
-echo "  dist/ is $(du -sh /var/www/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+# What the build is made from: both clones (commit and local changes), the configuration, package.json, Node.js and
+# the client path. The same as last time and dist/ is there: the build is skipped (a re-run of a step, or a CMS step
+# that only had to put the CMS back). A git pull, a changed setting or a deleted dist/ builds again.
+tree() { git -c safe.directory="$1" -C "$1" rev-parse 'HEAD^{tree}' 2>/dev/null; git -c safe.directory="$1" -C "$1" status --porcelain 2>/dev/null; git -c safe.directory="$1" -C "$1" diff HEAD 2>/dev/null; }
+stamp=$({ tree /var/www/Octane; tree /var/www/Octane-Renderer; find /var/www/Octane/public/configuration /var/www/Octane/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
+if [ -f /var/www/Octane/dist/index.html ] && [ "$(cat /var/www/Octane/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/Octane/dist)"
+else
+  echo "> cd /var/www/Octane && yarn build"
+  start=$(date +%s)
+  rc=$(mktemp)
+  (yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
+  code=$(cat "$rc"); rm -f "$rc"
+  [ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
+  [ -f /var/www/Octane/dist/index.html ] || fail "yarn build did not create /var/www/Octane/dist/index.html (see above)."
+  echo "$stamp" > /var/www/Octane/.git/all-in-1-build
+  echo "  dist/ is $(du -sh /var/www/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+fi

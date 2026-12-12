@@ -110,6 +110,11 @@ pub fn mime_type(name: &str) -> &'static str {
     }
 }
 
+/// PNG, WebP, GIF or JPEG: stored as they are.
+fn is_compressed_image(data: &[u8]) -> bool {
+    data.starts_with(&[0x89, b'P', b'N', b'G']) || data.starts_with(b"RIFF") || data.starts_with(b"GIF8") || data.starts_with(&[0xFF, 0xD8, 0xFF])
+}
+
 fn zlib(data: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
@@ -123,9 +128,11 @@ pub fn write(name: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut data = Vec::new();
     let mut entries = Vec::with_capacity(files.len());
     for (file, bytes) in files {
-        let deflated = zlib(bytes);
-        let compress = deflated.len() < bytes.len();
-        let stored = if compress { deflated } else { bytes.clone() };
+        // An image is compressed already: deflate (at its slowest level) almost never makes it smaller, and a sheet of
+        // a few MB took up to 150 ms to find that out. Text (the JSON) is still deflated.
+        let deflated = if is_compressed_image(bytes) { None } else { Some(zlib(bytes)).filter(|d| d.len() < bytes.len()) };
+        let compress = deflated.is_some();
+        let stored: &[u8] = deflated.as_deref().unwrap_or(bytes);
         entries.push(serde_json::json!({
             "name": file,
             "mimeType": mime_type(file),
@@ -134,7 +141,7 @@ pub fn write(name: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
             "originalLength": bytes.len(),
             "compression": if compress { "deflate" } else { "none" },
         }));
-        data.extend_from_slice(&stored);
+        data.extend_from_slice(stored);
     }
     let raw = serde_json::to_vec(&serde_json::json!({ "format": "hab", "version": 1, "name": name, "entries": entries })).expect("json");
     let index = zlib(&raw);

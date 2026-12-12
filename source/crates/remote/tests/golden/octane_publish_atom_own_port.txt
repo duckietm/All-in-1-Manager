@@ -40,7 +40,19 @@ fix_clock() {
     fi
   fi
 }
-apt_update() { fix_clock; apt-get update; }
+# apt-get update, skipped when this already ran in the last 15 minutes and no repository was added or changed since
+# (an install runs it before and after adding each of its repositories). "apt_update force" always runs it.
+apt_update() {
+  fix_clock
+  stamp=/var/lib/apt/lists/.all-in-1-updated
+  if [ "$1" != force ] && [ -f "$stamp" ] && [ -z "$(find "$stamp" -mmin +15 2>/dev/null)" ] &&
+    [ -z "$(find /etc/apt/sources.list /etc/apt/sources.list.d -newer "$stamp" 2>/dev/null | head -1)" ]; then
+    echo "  (package lists are up to date: updated less than 15 minutes ago, no repository changed since)"
+    return 0
+  fi
+  apt-get update || return
+  touch "$stamp"
+}
 
 # Another apt holds its locks (Ubuntu's unattended-upgrades runs right after an install or a boot, apt-daily later):
 # without waiting, apt-get stops with "Could not get lock /var/lib/dpkg/lock-frontend". The locks are read from
@@ -162,6 +174,10 @@ server {
 
     autoindex     off;
     server_tokens off;
+    # No PHP on this site: a request for a PHP script is refused, wherever the file is.
+    if ($uri ~* "\.(php[0-9]*|phtml|phar)(/|$)") {
+        return 404;
+    }
 
     # The visitor's address from X-Forwarded-For, read from the right past the trusted proxies: Traefik on
     # 127.0.0.1 and, behind Cloudflare, Cloudflare's ranges (in the real-IP file).
@@ -309,9 +325,27 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 echo "$page" | grep -q 'configuration/bootstrap.js' || fail "$client does not serve Octane's dist/index.html."
 echo "  index.html OK"
-echo "> ${client}configuration/renderer-config.json"
-socket=$(c "${client}configuration/renderer-config.json" | grep -oE '"socket.url": *"[^"]*"' || true)
-[ -n "$socket" ] || fail "${client}configuration/renderer-config.json is not served."
+# config.jsonc and the files it lists, or (an older Octane) renderer-config.json. A missing file can come back as
+# index.html, so the check is on the content.
+base=$(c "${client}configuration/config.jsonc" || true)
+if echo "$base" | grep -q '"config.files"'; then
+  echo "> ${client}configuration/config.jsonc"
+  files=$(echo "$base" | grep -vE '^[[:space:]]*//' | grep -oE '"[A-Za-z0-9_./-]+\.jsonc?"' | tr -d '"')
+  [ -n "$files" ] || fail "${client}configuration/config.jsonc lists no configuration files."
+  socket=""
+  for f in $files; do
+    body=$(c "${client}configuration/$f" || true)
+    echo "$body" | grep -q '^[[:space:]]*[{]' || fail "${client}configuration/$f is not served, but config.jsonc lists it: the client cannot load its configuration."
+    found=$(echo "$body" | grep -oE '"socket.url": *"[^"]*"' || true)
+    [ -n "$found" ] && socket=$found
+    echo "  $f OK"
+  done
+  [ -n "$socket" ] || fail "socket.url is in none of the files config.jsonc lists."
+else
+  echo "> ${client}configuration/renderer-config.json"
+  socket=$(c "${client}configuration/renderer-config.json" | grep -oE '"socket.url": *"[^"]*"' || true)
+  [ -n "$socket" ] || fail "${client}configuration/renderer-config.json is not served."
+fi
 echo "  $socket"
 echo "> $url/gamedata/"
 echo "  HTTP $(c -o /dev/null -w '%{http_code}' "$url/gamedata/config/" || true) (403/404 until the assets are copied in)"

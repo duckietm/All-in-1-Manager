@@ -6,7 +6,7 @@ use aio_remote::crowdsec::{self, CrowdSecResult};
 use aio_remote::fail2ban::{self, Fail2BanSettings};
 use aio_remote::gitea::{self, GiteaResult, GiteaSettings};
 use aio_remote::web_access::WebAccessSettings;
-use aio_remote::{atom_cms, custom_cms, emulator, epicnext, octane};
+use aio_remote::{atom_cms, custom_cms, emulator, octane, octane_cms};
 use eframe::egui::{self, Color32, RichText};
 
 use crate::gui::icons::{self, Icon};
@@ -396,8 +396,8 @@ pub fn custom_cms(
     })
 }
 
-/// The CMS addon with EpicNext: the first admin, the client URL and where its settings are. (BuildEpicNext)
-pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps) -> Box<dyn FinishPage> {
+/// The CMS addon with Octane CMS: the first admin, the housekeeping and where its settings are.
+pub fn octane_cms(site: Option<WebAccessSettings>, steps: Steps) -> Box<dyn FinishPage> {
     Page::boxed(move |ui, palette| {
         let ok = clean(&steps);
         let url = site.as_ref().map(|s| s.url()).unwrap_or_else(|| t("your hotel").into());
@@ -405,24 +405,13 @@ pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps
         let message = if !ok {
             t("Run the step again when the server is ready (see the step for what went wrong).").to_string()
         } else {
-            let mut text = tf("Octane is on {client}. Make yourself admin and set the client URL below.", &[("client", &client)]);
-            if atom_tables {
-                text.push(' ');
-                text.push_str(t("The hotel database has AtomCMS' website_* tables: tables with the same name keep AtomCMS' layout, so some EpicNext pages may fail."));
-            }
-            text
+            tf("Octane is on {client}; the CMS' Play button opens it with the player's SSO ticket. Make yourself admin below.", &[("client", &client)])
         };
         widgets::result_banner(
             ui,
             palette,
-            if !ok {
-                ResultKind::Error
-            } else if atom_tables {
-                ResultKind::Warning
-            } else {
-                ResultKind::Success
-            },
-            &if ok { tf("EpicNext is the website of {url}", &[("url", &url)]) } else { t("EpicNext was not installed").into() },
+            if ok { ResultKind::Success } else { ResultKind::Error },
+            &if ok { tf("Octane CMS is the website of {url}", &[("url", &url)]) } else { t("Octane CMS was not installed").into() },
             &message,
         );
         step_list(ui, palette, &steps);
@@ -437,32 +426,114 @@ pub fn epicnext(site: Option<WebAccessSettings>, atom_tables: bool, steps: Steps
             );
             code(ui, palette, "UPDATE users SET rank = 7 WHERE username = 'yourname';");
         });
-        section(ui, t("2. Client URL"), |ui| {
-            widgets::text(
-                ui,
-                t("EpicNext's /client page opens Octane with the player's SSO ticket. The step set nitro_client_url (Admin → CMS Settings) to Octane on this site:"),
-                13.0,
-            );
-            code(ui, palette, "/client/index.html");
-            colored(ui, t("Change it only for a client somewhere else."), 12.0, palette.subtle);
+        section(ui, t("2. Housekeeping"), |ui| {
+            widgets::text(ui, &tf("Log in again and open {url}/housekeeping (rank 7 or higher). Its Website settings hold the hotel name, the client path (/client) and the gamedata paths the step filled in.", &[("url", &url)]), 13.0);
         });
         section(ui, t("3. Later"), |ui| {
-            widgets::text(ui, t("Updating: run this addon again (git pull, pnpm install, migrate and build; the site is down during the build)."), 13.0);
+            widgets::text(ui, t("Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm ci, build and restart."), 13.0);
             widgets::text(
                 ui,
                 &tf(
-                    "More settings (mail, Valkey, Turnstile, OAuth ...) are in {directory}/.env; afterwards: systemctl restart {service}.",
-                    &[("directory", epicnext::directory()), ("service", epicnext::SERVICE)],
+                    "More settings (mail, PayPal, Turnstile ...) are in {directory}/.env; afterwards: systemctl restart {service}.",
+                    &[("directory", octane_cms::directory()), ("service", octane_cms::SERVICE)],
                 ),
                 13.0,
             );
             colored(
                 ui,
-                &tf("Its log: journalctl -u {service}. Back to AtomCMS: choose AtomCMS in Addons → CMS.", &[("service", epicnext::SERVICE)]),
+                &tf("Its log: journalctl -u {service}. Back to AtomCMS: choose AtomCMS in Addons → CMS.", &[("service", octane_cms::SERVICE)]),
                 12.0,
                 palette.subtle,
             );
         });
+    })
+}
+
+/// The websocket proxy addon: where the game connects, and the NGINX block for the owner's proxy.
+pub fn ws_proxy(outcome: super::ws_proxy::Outcome, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let ok = clean(&steps);
+        let host = outcome.site.as_ref().and_then(|s| s.ws_host.clone());
+        let (kind, heading, message) = match (&host, ok) {
+            (_, false) => (ResultKind::Error, t("The websocket proxy was not applied").to_string(), t(RUN_AGAIN).to_string()),
+            (None, true) => (ResultKind::Success, t("The game connects through Traefik again").to_string(), t("Players get it when they reload the hotel.").to_string()),
+            (Some(host), true) if outcome.through_proxy => (
+                ResultKind::Success,
+                tf("The game connects through wss://{host}", &[("host", host)]),
+                t("Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.").to_string(),
+            ),
+            (Some(host), true) => (
+                ResultKind::Warning,
+                tf("The client connects to wss://{host}", &[("host", host)]),
+                tf("Set up your proxy below and point {host}'s DNS at it; until then players cannot enter the hotel.", &[("host", host)]),
+            ),
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if let Some(host) = &host {
+            section(ui, t("Your proxy"), |ui| {
+                widgets::text(
+                    ui,
+                    &tf("Your proxy answers on {host} with a TLS certificate and passes everything (the websocket and /api) to http://{server}:{port}, with the Upgrade headers and X-Forwarded-For. With NGINX:", &[("host", host), ("server", &outcome.server_host), ("port", aio_remote::web_access::POLARIS_PORT)]),
+                    13.0,
+                );
+                code(ui, palette, &super::ws_proxy::nginx_example(host, &outcome.server_host));
+                colored(ui, t("Behind Cloudflare: proxy the name (orange cloud) and pick Full (strict) TLS; Cloudflare passes websockets too."), 12.0, palette.subtle);
+            });
+        }
+    })
+}
+
+/// The development server addon: its address, or that it was removed.
+pub fn develop(outcome: super::develop::Outcome, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let ok = clean(&steps);
+        let url = outcome.url.clone().unwrap_or_default();
+        let (kind, heading, message) = if !ok {
+            (ResultKind::Error, t("The development server was not set up").to_string(), t(RUN_AGAIN).to_string())
+        } else if outcome.removed {
+            (ResultKind::Success, t("The development server is removed").to_string(), t("The live hotel is not changed.").to_string())
+        } else if outcome.site_ok {
+            (ResultKind::Success, tf("The development server runs on {url}", &[("url", &url)]), t("Log in with an account of the hotel: its database is a copy of the hotel's.").to_string())
+        } else {
+            (ResultKind::Warning, tf("The development server is set up on {url}", &[("url", &url)]), t("It does not answer through Traefik yet: check the name's DNS record; the certificate follows within a minute once it points here.").to_string())
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if ok && !outcome.removed {
+            section(ui, t("Working on it"), |ui| {
+                let root = aio_remote::develop::ROOT;
+                let emulator = aio_remote::develop::emulator_directory();
+                let octane = aio_remote::develop::client_dirs().octane;
+                let cms = if outcome.cms {
+                    format!(
+                        "\n# {}\ncd {} && npm ci && npm run build && systemctl restart {}",
+                        t("Octane CMS: build and restart"),
+                        aio_remote::develop::cms_directory(),
+                        aio_remote::develop::CMS_SERVICE
+                    )
+                } else {
+                    String::new()
+                };
+                code(
+                    ui,
+                    palette,
+                    &format!(
+                        "# {}\ncd {emulator} && ./build.sh && systemctl restart {service}\n# {}\ncd {octane} && ./build.sh{cms}\n# {}\ntail -f {root}/logs/emulator.log",
+                        t("Emulator: build and restart"),
+                        t("Octane: build"),
+                        t("The emulator's log"),
+                        service = aio_remote::develop::SERVICE,
+                    ),
+                );
+                colored(
+                    ui,
+                    &tf("Database: {database}. Apply again with \"Copy the hotel's database and furnidata again\" for a fresh copy.", &[("database", outcome.database.as_deref().unwrap_or("?"))]),
+                    12.0,
+                    palette.subtle,
+                );
+            });
+        }
     })
 }
 
@@ -1075,6 +1146,25 @@ pub fn offer_fix(updated: usize, generated: usize, safety_backup: Option<String>
                 code(ui, palette, &local.display().to_string());
             }
         });
+    })
+}
+
+/// Sync clothing's finish page: what changed, and the way back.
+pub fn clothing_sync(changes: usize, safety_backup: Option<String>, steps: Steps) -> Box<dyn FinishPage> {
+    Page::boxed(move |ui, palette| {
+        let (kind, heading, message) = if clean(&steps) {
+            (ResultKind::Success, t("catalog_clothing is in line").to_string(), tf("{count} changes. A redeemed clothing furni now gives the sets FurnitureData.json names.", &[("count", &changes.to_string())]))
+        } else {
+            (ResultKind::Warning, t("catalog_clothing was not synced").to_string(), t(RUN_AGAIN).to_string())
+        };
+        widgets::result_banner(ui, palette, kind, &heading, &message);
+        step_list(ui, palette, &steps);
+        if let Some(backup) = &safety_backup {
+            section(ui, t("As it was before"), |ui| {
+                widgets::text(ui, t("The database before the update (Tools → Import full database puts it back):"), 13.0);
+                code(ui, palette, backup);
+            });
+        }
     })
 }
 

@@ -152,6 +152,63 @@ pub async fn install_packages(server: &dyn Server, log: Log<'_>) -> Result<Strin
     Ok(values.or_empty("VERSION").to_string())
 }
 
+/// What [`remove`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhpRemoval {
+    /// PHP-FPM is stopped and these packages are purged.
+    Removed(String),
+    /// Nothing to remove: no PHP package is installed.
+    NotInstalled,
+    /// PHP stays: these enabled NGINX sites still pass requests to it.
+    Kept(String),
+}
+
+const REMOVE: &str = r#"# Only when no enabled NGINX site still passes requests to PHP (a PHP CMS of your own, or AtomCMS).
+users=$(grep -lsE '^[^#]*(^|[[:space:];{])fastcgi_pass[[:space:]]' /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | xargs -r -n1 basename | paste -sd' ' -)
+pkgs=$(dpkg-query -W -f='${Status} ${Package}\n' 'php*' 2>/dev/null | awk '$3 == "installed" {print $4}' | paste -sd' ' -)
+echo "> PHP: no longer needed with Octane CMS"
+if [ -n "$users" ]; then
+  echo "  PHP stays: these NGINX sites still pass requests to it: $users"
+  echo "RESULT=kept"
+  echo "DETAIL=$users"
+elif [ -z "$pkgs" ]; then
+  echo "  PHP is not installed"
+  echo "RESULT=none"
+else
+  if [ -d /run/systemd/system ]; then
+    for u in $(systemctl list-unit-files 'php*-fpm.service' --no-legend 2>/dev/null | awk '{print $1}'); do
+      systemctl disable --now "$u" >/dev/null 2>&1 || true
+      echo "  $u stopped and off at boot"
+    done
+  else
+    pkill -f 'php-fpm' 2>/dev/null || true
+  fi
+  echo "> apt-get purge $pkgs"
+  apt-get purge -y $pkgs || fail "Removing PHP failed (see above). Nothing serves PHP any more; run this step again to finish."
+  apt-get autoremove -y --purge >/dev/null 2>&1 || true
+  # Composer (from the Dev tools step) is a PHP program: nothing can run it any more.
+  rm -f /usr/bin/composer /usr/local/bin/composer
+  rm -rf /run/php
+  echo "  PHP is removed (the PHP step installs it again, for AtomCMS or a PHP CMS of your own)"
+  nginx -t >/dev/null 2>&1 || { nginx -t 2>&1 | sed 's/^/  /'; fail "nginx -t refuses the configuration after removing PHP (see above)."; }
+  if [ -d /run/systemd/system ]; then systemctl reload nginx || systemctl restart nginx; else nginx -s reload 2>/dev/null || service nginx restart; fi
+  echo "RESULT=removed"
+  echo "DETAIL=$pkgs"
+fi"#;
+
+/// Stops PHP-FPM and purges every PHP package (and Composer), when the website no longer needs it (Octane CMS is a
+/// Node.js server): less memory used and nothing that runs a PHP script. Keeps PHP while an enabled NGINX site still
+/// passes requests to it.
+pub async fn remove(server: &dyn Server, log: Log<'_>) -> Result<PhpRemoval> {
+    let values = script::run_capturing(server, &script::with_prelude(REMOVE), log, "Removing PHP failed", &["RESULT", "DETAIL"], None).await?;
+    let detail = values.or_empty("DETAIL").to_string();
+    Ok(match values.or_empty("RESULT") {
+        "removed" => PhpRemoval::Removed(detail),
+        "kept" => PhpRemoval::Kept(detail),
+        _ => PhpRemoval::NotInstalled,
+    })
+}
+
 const CHECK_EXTENSIONS: &str = r#"
 echo "> php8.5 -m"
 mods=$(php8.5 -m | tr 'A-Z' 'a-z')

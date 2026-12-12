@@ -322,6 +322,8 @@ impl InstallStep for AssetSyncStep {
         ui.done(&tf("{count} files", &[("count", &files.to_string())]));
 
         asset_sync::fix_permissions(server, &log).await?;
+        // New or changed assets: every client loads the gamedata again at its next start.
+        octane::refresh_gamedata_version_after(server, &log).await;
         ui.done("www-data");
 
         let per_folder: Vec<String> = chosen.iter().map(|p| format!("{} {}", p.mapping.name.to_lowercase(), p.upload_count())).collect();
@@ -419,7 +421,7 @@ impl InstallStep for UiTextsStep {
                     "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/duckietm/Octane when the clone is not there.",
                     &[("directory", &octane::configuration_directory())],
                 ),
-                tf("Installs it as UITexts.jsonc in {gamedata}/config, readable by NGINX.", &[("gamedata", &octane::gamedata())]),
+                tf("Installs it as {file}, readable by NGINX.", &[("file", &octane::gamedata_path("ui_texts"))]),
                 t("A UITexts.jsonc of your own (one that is none of Octane's languages) is kept as UITexts.jsonc.bak-<time>, so your changes are not lost.").into(),
             ],
             footnote: Some(t("Players see the new texts after reloading the hotel. The game's own texts (furniture names, badges) are in ExternalTexts.json.").into()),
@@ -570,14 +572,27 @@ async fn local_assets() -> anyhow::Result<PathBuf> {
 
 // The names and purposes of the fixed folders in aio_remote::emulator_assets (shown through t() in the rows), copied
 // here so source/tools/i18n_keys.py collects them. Keep in step with emulator_assets::fixed and folders_in.
-const _: [&str; 7] = [
+const _: [&str; 20] = [
     n("Client images"),
-    n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator and catalogue extras"),
+    n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras"),
     n("Hotel view"),
     n("the hotel view's background, sun, drape and sides (ui-config's c_images/reception)"),
     n("Group badge parts"),
     n("the parts of group badges, for Octane and the emulator's badge imager"),
-    n("Game images (c_images)"),
+    n("Day and night hotel view"),
+    n("the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)"),
+    n("Effect icons"),
+    n("the icons of the avatar effects (effects window, effect furni)"),
+    n("Habbo Stories"),
+    n("the frames, stickers and filters of the camera's photo editor"),
+    n("Habbo Way"),
+    n("the pages of the Habbo Way"),
+    n("SnowStorm"),
+    n("the SnowStorm game: arenas, props and its windows"),
+    n("Talent track"),
+    n("the talent track: helper and citizenship levels and rewards"),
+    n("Other game images (c_images)"),
+    n("c_images files the rows above do not have"),
 ];
 
 #[derive(Clone)]
@@ -764,6 +779,9 @@ impl InstallStep for EmulatorAssetsStep {
         ui.done(&tf("{count} missing", &[("count", &missing.to_string())]));
 
         let added = emulator_assets::install_in(server, &local, &log).await?;
+        if added > 0 {
+            octane::refresh_gamedata_version_after(server, &log).await;
+        }
         ui.done(&tf("{count} added", &[("count", &added.to_string())]));
         let after = emulator_assets::inspect_in(server, &local).await?;
         self.show_states(&after);
@@ -840,8 +858,8 @@ mod tests {
         assert!(into.join("images").join("loading_icon.png").is_file());
         assert!(into.join("extra").join("mine.png").is_file());
         let folders = emulator_assets::folders_in(&into);
-        assert_eq!(folders.len(), 4);
-        assert_eq!(folders[3].source, "extra");
+        assert_eq!(folders.len(), 5);
+        assert_eq!(folders[4].source, "extra");
         assert!(into.join(&folders[0].source).join("loading_icon.png").is_file());
     }
 

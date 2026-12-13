@@ -4522,5 +4522,6 @@
   "the talent track: helper and citizenship levels and rewards": "lahjakkuuspolku: avustaja- ja kansalaisuustasot ja palkinnot",
   "Day and night hotel view": "Päivä- ja yöhotellinäkymä",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "hotellinäkymä vuorokauden jokaiselle tunnille (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Uusin Gitea (gitea/gitea:latest); repositoriot säilyvät"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Uusin Gitea (gitea/gitea:latest); repositoriot säilyvät",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää."
 }

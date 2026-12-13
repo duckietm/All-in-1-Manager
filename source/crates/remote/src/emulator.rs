@@ -259,7 +259,11 @@ echo "jar=$(ls -t "$d"/target/Polaris-*-jar-with-dependencies.jar "$d"/target/Ha
 echo "config=$([ -f "$d/config.ini" ] && echo yes)"
 echo "running=$({{RunningCheck}} && echo yes)"
 echo "service=$([ -f /etc/systemd/system/emulator.service ] && echo yes)"
-echo "configtz=$(grep -oE 'serverTimezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | head -1 | cut -d= -f2)"
+# db.params names the session time zone timezone; serverTimezone is the older name, still read when it is the
+# only one there (the driver ignores it next to timezone, so timezone wins here too).
+configtz=$(grep -oE '[?&]timezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | cut -d= -f2 | head -1)
+[ -n "$configtz" ] || configtz=$(grep -oE '[?&]serverTimezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | cut -d= -f2 | head -1)
+echo "configtz=$configtz"
 echo "memory=$(grep -oE '^MEMORY_MB=[0-9]+|Xmx[0-9]+m' "$d/emulator" 2>/dev/null | head -1 | tr -dc 0-9)"
 echo "whitelist=$(mariadb -N -e "SELECT value FROM habbo.emulator_settings WHERE \`key\` = 'ws.whitelist'" 2>/dev/null)"
 echo "ram=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
@@ -474,7 +478,7 @@ awk -F'=' '
   END { for (k in ov) if (!(k in done)) print ov[k] }
 ' "$work/overrides" "$base" > "$work/config.ini"
 install -m 0640 -o {{Account}} -g www-data "$work/config.ini" "$d/config.ini"
-grep -E '^db\.(hostname|port|database|username|params)=' "$d/config.ini" | sed 's/^/  /'
+grep -E '^db\.(hostname|port|database|username|params|ssl\.mode)=' "$d/config.ini" | sed 's/^/  /'
 
 echo "> Writing the start script $d/emulator"
 cat > "$d/emulator" <<'START'
@@ -550,7 +554,14 @@ fn configure_input(credentials: &DatabaseCredentials, timezone: &str) -> String 
         format!("db.database={}", credentials.database),
         format!("db.username={}", credentials.emulator_user),
         format!("db.password={}", credentials.emulator_password),
-        format!("db.params=?characterEncoding=utf8&useSSL=false&serverTimezone={timezone}"),
+        // Connector/J has no serverTimezone since 3.0.3 (it is read as an unknown option and dropped): timezone is
+        // the name that replaced it, and it sets the session time zone the hotel was given here. TLS is left to
+        // db.ssl.mode: a useSSL or sslMode in db.params would be taken as the operator's own choice and win over it.
+        format!("db.params=?characterEncoding=utf8&timezone={timezone}"),
+        // The database is on this machine (db.hostname above), so auto connects to it without TLS; any other host
+        // would need a verified certificate. Connector/J 4 turns TLS on by default, so an emulator built with it
+        // needs this to reach 127.0.0.1. An emulator from before the key ignores it, as it does any unknown key.
+        "db.ssl.mode=auto".to_string(),
         format!("?nitro.secure.master_key={}{}", new_password(), new_password()),
         format!("?login.remember.jwt.secret={}{}", new_password(), new_password()),
     ]

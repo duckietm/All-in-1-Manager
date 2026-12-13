@@ -1609,7 +1609,7 @@
   "Threads": "Säikeet",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Rastita, että ymmärrät varoituksen: ilman SSH-avaintasi ainoa pääsy on palveluntarjoajasi konsolin kautta.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Rastita ruutu vahvistaaksesi, että palvelimen katalogin saa korvata.",
-  "Timezone (config.ini serverTimezone)": "Aikavyöhyke (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)": "Aikavyöhyke (config.ini db.params)",
   "To upload": "Lähetettävänä",
   "Tools": "Työkalut",
   "Top of the graph: {top} · last {minutes} minutes": "Kaavion yläraja: {top} · viimeiset {minutes} minuuttia",

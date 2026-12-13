@@ -1609,7 +1609,7 @@
   "Threads": "Threads",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Vink aan dat je de waarschuwing begrijpt: zonder je SSH-sleutel kom je alleen nog binnen via de console van je hostingprovider.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Vink het vakje aan om te bevestigen dat de catalogus op de server vervangen mag worden.",
-  "Timezone (config.ini serverTimezone)": "Tijdzone (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)": "Tijdzone (config.ini db.params)",
   "To upload": "Te uploaden",
   "Tools": "Tools",
   "Top of the graph: {top} · last {minutes} minutes": "Bovenkant van de grafiek: {top} · laatste {minutes} minuten",

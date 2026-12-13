@@ -1609,7 +1609,7 @@
   "Threads": "Thread",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Spunta che hai capito l'avviso: senza la tua chiave SSH l'unico modo per entrare è la console del tuo provider di hosting.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Spunta la casella per confermare che il catalogo sul server può essere sostituito.",
-  "Timezone (config.ini serverTimezone)": "Fuso orario (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)": "Fuso orario (config.ini db.params)",
   "To upload": "Da caricare",
   "Tools": "Strumenti",
   "Top of the graph: {top} · last {minutes} minutes": "Massimo del grafico: {top} · ultimi {minutes} minuti",

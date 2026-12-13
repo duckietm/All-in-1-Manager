@@ -446,7 +446,7 @@ has, because Polaris writes it as `dev` and Octane and the Renderer as `Dev`.
 After the clones, **Next: Emulator** builds `/var/www/emulator/Emulator` and runs it as a service. On the intro
 page you choose:
 
-- **Timezone** for `config.ini` (`serverTimezone`): a dropdown with every IANA timezone the server knows
+- **Timezone** for `config.ini` (`timezone` in `db.params`): a dropdown with every IANA timezone the server knows
   (`timedatectl list-timezones`; this computer's list when the server has none), each with its current UTC
   offset. Type the first letters to jump. Defaults to **Europe/Amsterdam**, or the timezone already in `config.ini`.
 - **Memory** (`-Xmx`): 1–16 GB, defaulting to 4 GB (less on small servers; the server's RAM is shown).
@@ -478,9 +478,16 @@ What it does:
    - MariaDB account `emulator@localhost` with `ALL PRIVILEGES ON habbo.*` and a generated password, saved as
      `emulator_user` / `emulator_password` in `configuration/database/<server>/mariadb.txt` (sent over stdin).
    - `Emulator/config.ini` (`640 emulator:www-data`) from the repository's `config.ini.example`: `db.*` for the
-     emulator account, `db.params=?characterEncoding=utf8&useSSL=false&serverTimezone=<your timezone>`, and
+     emulator account, `db.params=?characterEncoding=utf8&timezone=<your timezone>`, `db.ssl.mode=auto` and
      generated secrets for `nitro.secure.master_key` and `login.remember.jwt.secret`. On a re-run only the
      database settings change; the rest of your `config.ini` is kept (with a `.bak-<date>` copy).
+
+     MariaDB Connector/J dropped `serverTimezone` in 3.0.3 and reads it as an unknown option, so the timezone was
+     never passed on: `timezone` is the name that replaced it. `db.ssl.mode=auto` leaves TLS to the emulator, which
+     connects to a database on the same machine without it and asks for a verified certificate for any other host;
+     Connector/J 4 turns TLS on by default, so an emulator built with it needs this to reach `127.0.0.1`. A `useSSL`
+     or `sslMode` written into `db.params` by hand counts as your own choice and wins over `db.ssl.mode`, so the
+     installer no longer writes one. An emulator from before the key ignores it, as it does any unknown key.
    - **New settings** of a newer emulator: every `key=value` that `config example/config.ini.example` has and your
      `config.ini` lacks is added at the end of `config.ini`, with the example's value and the comment above it,
      under `# Added by All-in-1 Manager from config.ini.example on <date>` (after a `.bak-<date>` copy). A setting

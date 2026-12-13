@@ -492,7 +492,9 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 # The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
-tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' /var/www/develop/emulator/Emulator/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+# serverTimezone is the older name of timezone in db.params, still read when it is the only one there.
+tz=$(grep -oE '[?&]timezone=[^&[:space:]]+' /var/www/develop/emulator/Emulator/config.ini 2>/dev/null | cut -d= -f2 | head -1)
+[ -n "$tz" ] || tz=$(grep -oE '[?&]serverTimezone=[^&[:space:]]+' /var/www/develop/emulator/Emulator/config.ini 2>/dev/null | cut -d= -f2 | head -1)
 emu_db=$(grep -sE '^db.database=' /var/www/develop/emulator/Emulator/config.ini | head -1 | cut -d= -f2 | tr -d '[:space:]')
 signing_key= crypto_ws= crypto_signing=
 if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then

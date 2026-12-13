@@ -7,7 +7,11 @@ echo "jar=$(ls -t "$d"/target/Polaris-*-jar-with-dependencies.jar "$d"/target/Ha
 echo "config=$([ -f "$d/config.ini" ] && echo yes)"
 echo "running=$(if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u emulator -f 'jar-with-dependencies' >/dev/null; fi && echo yes)"
 echo "service=$([ -f /etc/systemd/system/emulator.service ] && echo yes)"
-echo "configtz=$(grep -oE 'serverTimezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | head -1 | cut -d= -f2)"
+# db.params names the session time zone timezone; serverTimezone is the older name, still read when it is the
+# only one there (the driver ignores it next to timezone, so timezone wins here too).
+configtz=$(grep -oE '[?&]timezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | cut -d= -f2 | head -1)
+[ -n "$configtz" ] || configtz=$(grep -oE '[?&]serverTimezone=[^&[:space:]]+' "$d/config.ini" 2>/dev/null | cut -d= -f2 | head -1)
+echo "configtz=$configtz"
 echo "memory=$(grep -oE '^MEMORY_MB=[0-9]+|Xmx[0-9]+m' "$d/emulator" 2>/dev/null | head -1 | tr -dc 0-9)"
 echo "whitelist=$(mariadb -N -e "SELECT value FROM habbo.emulator_settings WHERE \`key\` = 'ws.whitelist'" 2>/dev/null)"
 echo "ram=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"

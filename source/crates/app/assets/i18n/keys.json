@@ -3398,7 +3398,7 @@
   "Tile {n} of {count}",
   "Time",
   "Times",
-  "Timezone (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)",
   "Tired actions",
   "Title",
   "To check ({count})",

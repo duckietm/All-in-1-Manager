@@ -1609,7 +1609,7 @@
   "Threads": "Thread'ler",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Uyarıyı anladığını işaretle: SSH anahtarın olmadan tek giriş yolu hosting sağlayıcının konsolu.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Sunucudaki kataloğun değiştirilebileceğini onaylamak için kutuyu işaretle.",
-  "Timezone (config.ini serverTimezone)": "Saat dilimi (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)": "Saat dilimi (config.ini db.params)",
   "To upload": "Yüklenecek",
   "Tools": "Araçlar",
   "Top of the graph: {top} · last {minutes} minutes": "Grafiğin tepesi: {top} · son {minutes} dakika",

@@ -1609,7 +1609,7 @@
   "Threads": "Hilos",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Marca que entiendes el aviso: sin tu clave SSH la única forma de entrar es la consola de tu proveedor de hosting.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Marca la casilla para confirmar que el catálogo del servidor se puede reemplazar.",
-  "Timezone (config.ini serverTimezone)": "Zona horaria (config.ini serverTimezone)",
+  "Timezone (config.ini db.params)": "Zona horaria (config.ini db.params)",
   "To upload": "Por subir",
   "Tools": "Herramientas",
   "Top of the graph: {top} · last {minutes} minutes": "Máximo de la gráfica: {top} · últimos {minutes} minutos",

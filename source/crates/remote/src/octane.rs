@@ -284,7 +284,9 @@ const CONFIGURE: &str = r#"{{Environment}}
 # The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
-tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+# serverTimezone is the older name of timezone in db.params, still read when it is the only one there.
+tz=$(grep -oE '[?&]timezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | cut -d= -f2 | head -1)
+[ -n "$tz" ] || tz=$(grep -oE '[?&]serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | cut -d= -f2 | head -1)
 {{SigningKey}}
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
 SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \

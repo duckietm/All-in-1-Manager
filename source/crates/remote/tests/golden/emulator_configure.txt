@@ -139,7 +139,7 @@ awk -F'=' '
   END { for (k in ov) if (!(k in done)) print ov[k] }
 ' "$work/overrides" "$base" > "$work/config.ini"
 install -m 0640 -o emulator -g www-data "$work/config.ini" "$d/config.ini"
-grep -E '^db\.(hostname|port|database|username|params)=' "$d/config.ini" | sed 's/^/  /'
+grep -E '^db\.(hostname|port|database|username|params|ssl\.mode)=' "$d/config.ini" | sed 's/^/  /'
 
 echo "> Writing the start script $d/emulator"
 cat > "$d/emulator" <<'START'
@@ -206,6 +206,7 @@ db.port=3306
 db.database=habbo
 db.username=emulator
 db.password=emu'pw
-db.params=?characterEncoding=utf8&useSSL=false&serverTimezone=Europe/Rome
+db.params=?characterEncoding=utf8&timezone=Europe/Rome
+db.ssl.mode=auto
 ?nitro.secure.master_key=<random>
 ?login.remember.jwt.secret=<random>

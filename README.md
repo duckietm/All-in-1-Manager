@@ -1841,11 +1841,21 @@ Catalogue; the changes go to the running emulator over RCON, the way the catalog
   of 0 never ends) and a mute (`users_settings.mute_end_timestamp`). The password hash, the SSO ticket, the remember-me
   token, the secret key and the pincode are never read.
 - **Actions (RCON)**: give credits (`givecredits`), give points of a currency type (`givepoints`), give a badge
-  (`givebadge`), set the rank (`setrank`), send an alert (`alertuser`) and disconnect (`disconnect`). Each asks first,
-  shows the emulator's answer and reads the player again. Credits, points, badges and the rank also work for an
-  offline player: the emulator writes them to the database. An alert and a disconnect only reach a player who is
-  online. The emulator keeps its own limits: `rcon.grant.max_amount` (default 1,000,000 a grant) and
+  (`givebadge`), give furni (`givefurni`), give a pet (`givepet`), give an avatar effect (`giveeffect`), set the rank
+  (`setrank`), send an alert (`alertuser`) and disconnect (`disconnect`). Each asks first,
+  shows the emulator's answer and reads the player again. Everything but an alert and a disconnect also works for an
+  offline player: the emulator writes it to the database, and the player finds it at the next login. The emulator
+  keeps its own limits: `rcon.grant.max_amount` (default 1,000,000 a grant) and
   `rcon.setrank.max_rank` (default 12) in its config, and it logs a rank change.
+  - **Furni**: an `items_base` id or a classname (`throne`), 1 to 100 copies (`rcon.givefurni.max_amount`). A player
+    who is online sees them in the open inventory at once. Only floor and wall furni; the emulator refuses anything
+    else by itself. An emulator from before `givefurni` falls back to the housekeeping `user.grant_item`, which takes
+    an id only and shows the copies at the next inventory opening.
+  - **Pet**: the type (a `pet_actions.pet_type`: 0 dog, 1 cat, 15 horse ...), the breed, a colour of six hex digits
+    and a name of 3 to 15 letters or digits, as the shop takes it. The pet inventory limit holds. Monster plants,
+    gnomes and leprechauns need more than a type, a breed and a colour and cannot be given here.
+  - **Effect**: the effect id, how long one copy lasts once switched on (1 hour to 30 days, or for good) and 1 to 100
+    copies, as buying it that many times. A permanent effect stays permanent when timed copies are added later.
 - **Housekeeping on the player** (needs the emulator's `housekeeping` RCON command, see [Housekeeping](#housekeeping)):
   kick with a reason, a trade lock (1 hour to 30 days), reset the password (a new random one, shown once), a
   temporary rank (1 hour to a year; the rank before it comes back by itself), give furni (an `items_base` id, 1 to

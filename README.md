@@ -1880,7 +1880,13 @@ emulator without that command says so at the top; the lists still work.
 - **Bans**: the active bans (account, IP, machine) with who gave them, why and until when; **Revoke** lifts one.
 - **Support**: the open and picked-up help tickets; reply (and close) or close as resolved, useless or abusive.
 - **Soundboard**: the `soundboard_sounds` catalogue: add, edit, enable, order (up/down), delete, and tell the
-  emulator to load it again (`updatesoundboard`).
+  emulator to load it again (`updatesoundboard`). A pad is addressed **either** by its class name, which the client
+  resolves in the hotel's assets (`gamedata/SoundData.json`, as furniture does), **or** by an address of its own, for
+  a clip that lives outside the assets: one of the two is enough, and the usual pad has only a class name. The checks
+  are the emulator's own (`SoundboardManager.upsert`): a name of 1 to 64 characters, a class name of up to 64 letters,
+  digits, `_` and `-` (stored lowercased, as the emulator stores it, since the client looks the pad up by that name),
+  an address of at most 255 characters on the hotel or over http(s), a lowest rank of at least 1 and a cooldown of 0
+  to 3600 seconds.
 - **Habbo Club**: the **HC payday**. On every payday each HC member gets back a percentage of the credits spent in the
   catalogue since the last one, plus a **streak bonus** for days of HC in a row (the highest step reached counts); an
   offline member gets it at the next login. Set it on or off, the next payday (`YYYY-MM-DD HH:MM:SS`, server time), how

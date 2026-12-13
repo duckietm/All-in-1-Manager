@@ -4522,5 +4522,6 @@
   "the talent track: helper and citizenship levels and rewards": "yetenek yolu: yardımcı ve vatandaşlık seviyeleri ve ödüller",
   "Day and night hotel view": "Gece ve gündüz otel görünümü",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "günün her saati için otel görünümü (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "En yeni Gitea (gitea/gitea:latest); depolar kalır"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "En yeni Gitea (gitea/gitea:latest); depolar kalır",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Bir ses, istemcinin otelin varlıklarında aradığı sınıf adıyla ya da kendi adresiyle belirtilir: ikisinden biri yeter."
 }

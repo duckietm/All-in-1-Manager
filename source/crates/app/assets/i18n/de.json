@@ -4522,5 +4522,6 @@
   "the talent track: helper and citizenship levels and rewards": "der Talentpfad: Helfer- und Bürgerschaftsstufen und Belohnungen",
   "Day and night hotel view": "Tag- und Nacht-Hotelansicht",
   "the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)": "die Hotelansicht für jede Stunde des Tages (hotelview.daynight.enabled; stretch, hours, common)",
-  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Das neueste Gitea (gitea/gitea:latest); die Repositories bleiben"
+  "The newest Gitea (gitea/gitea:latest); the repositories stay": "Das neueste Gitea (gitea/gitea:latest); die Repositories bleiben",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ein Klang wird über seinen Klassennamen angesprochen, den der Client in den Assets des Hotels sucht, oder über eine eigene Adresse: eines von beiden genügt."
 }

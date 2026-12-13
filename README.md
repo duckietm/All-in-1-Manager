@@ -619,6 +619,14 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
      `dist/` too;
+   - **moves the settings a newer Octane renamed**: Octane's `configuration-keys.json` says which name replaced
+     which (`hc.disabled` became `hc.enabled`, `chat.styles.disabled` became `chat.styles.excluded` ...). Your value
+     moves to the new name where it stands, with the example's comment, and a switch that changed sense is turned over
+     with it, so the setting goes on meaning what you chose. This happens **before** the settings below are added:
+     without it, the new name would come in with the example's default beside the older one, and the client, which
+     reads the new name when both are there, would quietly drop your choice. Three cases are reported instead of
+     changed: a name you already set yourself (yours stands, the older one is named as one to take out), a name that
+     became one field of an object, and a switch whose value is not `true` or `false`;
    - **adds the settings a newer Octane brought**: every setting `config.example/<file>.jsonc` has and your
      `config/<file>.jsonc` lacks comes in with its comment and the example's value, right after the setting it follows in
      the example (your values, comments and own settings stay; the file is kept as `.bak-<time>`). A file

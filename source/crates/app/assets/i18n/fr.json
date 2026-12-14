@@ -4595,5 +4595,10 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Le pare-feu n'a pas de règles Cloudflare : tout le monde atteint 80 et 443. Accès web → derrière Cloudflare met en place les règles Cloudflare.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "les images des badges (<code>.gif) ; l'émulateur y ajoute aussi les badges propres à l'hôtel",
   "Timezone (config.ini db.params)": "Fuseau horaire (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un son est désigné par son nom de classe, que le client cherche dans les ressources de l'hôtel, ou par une adresse à lui : l'un des deux suffit."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un son est désigné par son nom de classe, que le client cherche dans les ressources de l'hôtel, ou par une adresse à lui : l'un des deux suffit.",
+  "Not x86-64-v2 (missing: {features}): building Octane CMS stops with \"Wasm SIMD unsupported\", because Node.js needs SSSE3 and SSE4.1 for WebAssembly SIMD.": "Pas x86-64-v2 (manque : {features}) : la compilation d'Octane CMS s'arrête avec \"Wasm SIMD unsupported\", car Node.js a besoin de SSSE3 et SSE4.1 pour WebAssembly SIMD.",
+  "Not x86-64-v2 (missing: {features}): the hotel runs, but more and more prebuilt tools require it.": "Pas x86-64-v2 (manque : {features}) : l'hôtel fonctionne, mais de plus en plus d'outils précompilés l'exigent.",
+  "On a VPS: ask the host to set the CPU type to \"host\" (or x86-64-v2 or newer).": "Sur un VPS : demandez à l'hébergeur de régler le type de CPU sur \"host\" (ou x86-64-v2 ou plus récent).",
+  "Processor": "Processeur",
+  "x86-64-v2 or newer.": "x86-64-v2 ou plus récent."
 }

@@ -71,6 +71,8 @@ pub struct Facts {
     pub cloudflare_web_rules: i64,
     pub polaris_open_to_all: bool,
     pub clock_synchronized: Option<bool>,
+    /// The processor (see crate::cpu); None when it could not be read or is not x86-64.
+    pub processor: Option<crate::cpu::Processor>,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -132,6 +134,8 @@ echo "ufw=$(echo "$status" | grep -q '^Status: active' && echo yes)"
 {{FirewallWebCheck}}
 echo "cloudflare=$(grep -qs '^CLOUDFLARE=yes' {{TraefikDirectory}}/hotel.env && echo yes)"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+echo "machine=$(uname -m)"
+echo "cpu_flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | cut -d: -f2)"
 true"#;
 
 /// The script, with this layout's backup folder and the hotel site's port.
@@ -182,6 +186,10 @@ pub fn parse(output: &str) -> Facts {
         cloudflare_web_rules: v.int("webcf"),
         polaris_open_to_all: v.yes("polarisopen"),
         clock_synchronized: v.get("ntp").map(|x| x == "yes"),
+        processor: match (v.get("machine"), v.get("cpu_flags")) {
+            (Some("x86_64"), Some(flags)) => Some(crate::cpu::Processor::new("x86_64", flags)),
+            _ => None,
+        },
     }
 }
 
@@ -226,6 +234,16 @@ mod tests {
     }
 
     #[test]
+    fn the_processor() {
+        let generic = parse("machine=x86_64\ncpu_flags= fpu sse sse2 pni cx16 lahf_lm hypervisor\n").processor.unwrap();
+        assert_eq!(generic.missing, ["SSSE3", "SSE4.1", "SSE4.2", "POPCNT"]);
+        assert!(parse("machine=x86_64\ncpu_flags= sse sse2 pni ssse3 cx16 sse4_1 sse4_2 popcnt lahf_lm avx2\n").processor.unwrap().is_fine());
+        // Not x86-64, or no flags: nothing to say.
+        assert_eq!(parse("machine=aarch64\ncpu_flags= fp asimd\n").processor, None);
+        assert_eq!(parse("machine=x86_64\ncpu_flags=\n").processor, None);
+    }
+
+    #[test]
     fn problems_and_unknowns() {
         let facts = parse("emulator=failed\nmariadb=inactive\nhotel=502\nreboot=yes\nntp=no\n");
         assert_eq!(facts.emulator, Service::Stopped);
@@ -234,6 +252,7 @@ mod tests {
         assert_eq!(facts.hotel_status, Some(502));
         assert!(facts.reboot_required);
         assert_eq!(facts.clock_synchronized, Some(false));
+        assert_eq!(facts.processor, None);
         assert_eq!(facts.backup_age_days, None);
         assert_eq!(facts.certificate_days, None);
         assert_eq!((facts.cms_port, facts.client_status), (None, None));

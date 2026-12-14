@@ -4595,5 +4595,10 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Palomuurissa ei ole Cloudflare-sääntöjä: kuka tahansa pääsee portteihin 80 ja 443. Verkkoyhteys → Cloudflaren takana asettaa Cloudflare-säännöt.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "merkkien kuvat (<code>.gif); emulaattori lisää tänne myös hotellin omat merkit",
   "Timezone (config.ini db.params)": "Aikavyöhyke (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää.",
+  "Not x86-64-v2 (missing: {features}): building Octane CMS stops with \"Wasm SIMD unsupported\", because Node.js needs SSSE3 and SSE4.1 for WebAssembly SIMD.": "Ei x86-64-v2 (puuttuu: {features}): Octane CMS:n käännös pysähtyy virheeseen \"Wasm SIMD unsupported\", koska Node.js tarvitsee SSSE3:n ja SSE4.1:n WebAssembly SIMD:iä varten.",
+  "Not x86-64-v2 (missing: {features}): the hotel runs, but more and more prebuilt tools require it.": "Ei x86-64-v2 (puuttuu: {features}): hotelli toimii, mutta yhä useampi valmiiksi käännetty työkalu vaatii sitä.",
+  "On a VPS: ask the host to set the CPU type to \"host\" (or x86-64-v2 or newer).": "VPS:llä: pyydä palveluntarjoajaa asettamaan CPU-tyypiksi \"host\" (tai x86-64-v2 tai uudempi).",
+  "Processor": "Suoritin",
+  "x86-64-v2 or newer.": "x86-64-v2 tai uudempi."
 }

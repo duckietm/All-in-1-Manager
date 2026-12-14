@@ -83,7 +83,7 @@ impl InstallStep for OctaneCmsStep {
                     "Clones {repository} into {directory} on the branch chosen below (main or dev, the same choice as Settings → Repository branches). Later runs update it.",
                     &[("repository", octane_cms::GITHUB), ("directory", octane_cms::directory())],
                 ),
-                tf("Node.js {node} or newer, then npm ci and npm run build.", &[("node", &octane_cms::NODE_MINIMUM.to_string())]),
+                tf("Node.js {node} or newer, then npm install and npm run build.", &[("node", &octane_cms::NODE_MINIMUM.to_string())]),
                 tf(
                     ".env: the hotel database with the cms login of the server installation, the site's address, an APP_KEY, RCON and the gamedata paths ({gamedata}). Website settings: the hotel name, the client on /client and the same paths as AtomCMS.",
                     &[("gamedata", &octane::gamedata())],
@@ -108,7 +108,7 @@ impl InstallStep for OctaneCmsStep {
             n("Check the server"),
             n("Get Octane CMS"),
             n("Node.js, npm and .env"),
-            n("npm ci and build"),
+            n("npm install and build"),
             n("Octane on /client: configure and build"),
             n("Start Octane CMS, NGINX (own port) and Traefik"),
             n("Remove PHP (not needed)"),
@@ -169,7 +169,7 @@ impl InstallStep for OctaneCmsStep {
                 ResultKind::Success,
                 &tf("Octane CMS is the website of {url}", &[("url", &current.url())]),
                 &tf(
-                    "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm ci and build).",
+                    "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).",
                     &[("client", &current.client_url())],
                 ),
             );

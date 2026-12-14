@@ -49,6 +49,13 @@ against the branches chosen in **Settings → Repository branches**. A component
 Update AtomCMS or Update Octane CMS) with its question and progress there. Octane and Octane-Renderer are updated and built together,
 so both rows run Update Octane. AtomCMS and Octane CMS get a row of their own once they are installed.
 
+The last row, **Operating system**, shows the server's distribution and kernel and whether its packages are up to date:
+**UP TO DATE**, or **N UPDATES (M SECURITY)** with an **Update** button that runs **Tools → Update system** (hover the
+chip for the package list, security ones first). **REBOOT NEEDED** shows when `/var/run/reboot-required` exists,
+with the packages that asked for it. The check is a simulation (`apt-get -s dist-upgrade`, what Update system would
+install) that runs together with the git check; it refreshes the package lists first when they are older than 6 hours,
+and skips that when apt is busy (unattended-upgrades). Nothing is installed. A server without apt shows **NOT CHECKED**.
+
 **Refresh client cache** (on the same card) sets `gamedata.version` in Octane's configuration (`config/server.jsonc`)
 to the current Unix time. Octane asks for the gamedata (FurnitureData, texts, figure map ...) with that version and
 `cache: 'no-cache'`, so a browser keeps its copy and gets a quick "not modified" while nothing changed; a new version
@@ -615,6 +622,16 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      its section's file from `configuration-keys.json`), **in place**: comments, sections and layout stay. The keys
      this client does not read (`hof.furni.url`, `badge.asset.group.url`, `timezone.settings`) are left alone. A file
      that changes is saved as `.bak-<time>` first;
+   - **follows Polaris' websocket encryption** (in `config/server.jsonc`): `crypto.ws.enabled` and
+     `crypto.ws.signing.enabled` are set as `emulator_settings` has them (the client waits for an encrypted hello the
+     server only sends when it has encryption on, so the two must match; signing is only on with encryption on), and
+     `crypto.ws.signing.public_key` gets the emulator's `crypto.ws.signing.public_key`, so the client checks the signed
+     hello against that key instead of fetching it from `login.server_key.endpoint`. Polaris makes the key pair the
+     first time it is asked for it: while the setting is empty, the step asks the running emulator once
+     (`/api/auth/server-key` on its websocket port) and reads it again. Without a key (the emulator stopped) the
+     client's key is left as it is. Browsers only encrypt on an https page: with encryption on and the hotel on http
+     the step warns. The Octane step of Install New Server first sets Polaris itself as **Settings → Game connection**
+     has it (on by default): see there;
    - renames the old `renderer-config.json` and `ui-config.json` (also `.jsonc`), which no longer load, to
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
@@ -694,7 +711,10 @@ Nothing to fill in.
    `/var/scripts/CF_Refresh.sh` runs every Sunday at 04:00 from `/etc/cron.d/cf-refresh` (output in
    `/var/log/cf-refresh.log`): it rewrites NGINX's list (a graceful reload), and Traefik's and Polaris' only when the
    ranges really changed (Traefik is restarted, the emulator stopped and started, because it writes its settings
-   back when it stops). On an existing server, **Tools → Fix visitor IPs** does all of this at once.
+   back when it stops). When the firewall lets only Cloudflare reach 80/443, it also makes those ufw rules equal to the
+   current ranges (new ranges added, dropped ones removed), so a new Cloudflare range is not blocked. On an existing
+   server, **Tools → Fix visitor IPs** does all of this at once; **Tools → Firewall rules → Sync Cloudflare IPs** does
+   only the firewall part, without restarting anything.
 2. **MariaDB over an SSH tunnel**: 3306 stays closed; HeidiSQL and the like use your SSH key. A tunnel arrives
    from 127.0.0.1, which MariaDB counts as `root@localhost` (socket login only), so that account also gets the
    saved root password (`IDENTIFIED VIA unix_socket OR mysql_native_password`). In HeidiSQL: network type
@@ -706,6 +726,14 @@ Nothing to fill in.
 3. **TCP stack** in `/etc/sysctl.conf` (a `.bak-<time>` copy first; existing lines for these keys are replaced) and
    applied right away: `net.ipv4.tcp_syncookies=1`, `net.ipv4.tcp_max_syn_backlog=2048`,
    `net.ipv4.tcp_synack_retries=3`.
+   **AppArmor and `who`** (Ubuntu 26.04): its new profile for `who` may not read `/etc/passwd` and
+   `/etc/nsswitch.conf`, so every `who` (Tools → Server status runs it for the logged-in users) adds
+   `apparmor="DENIED" ... profile="who"` lines to the kernel log. The step adds `include <abstractions/nameservice>`
+   to `/etc/apparmor.d/local/who` (the profile's own place for local additions; the shipped profile is not changed)
+   and reloads the profile. A profile without that include, or one that does not load with it, is switched off
+   instead (`/etc/apparmor.d/disable/who`); every other profile stays. Servers without that profile are not touched,
+   and the step shows as not done on a server where `who` is still blocked, so running it again fixes an existing
+   server.
 4. **Firewall (ufw)**, from a clean rule set (ufw keeps the old rules as `/etc/ufw/*.rules.<date>`):
    ```
    ufw default deny incoming
@@ -716,8 +744,12 @@ Nothing to fill in.
    ```
    MariaDB (3306) and the emulator's ports (3000, 2096) stay closed: the game runs through Traefik on `/ws`. Traefik runs in Docker
    with the host network, so Docker publishes no ports past ufw. Without IPv6 only Cloudflare's IPv4 ranges are
-   used. `/etc/ufw/all-in-1-hardened` marks the firewall as managed: the NGINX, MariaDB, Emulator and Web access
-   steps then no longer open ports themselves.
+   used. `/etc/ufw/all-in-1-hardened` marks the firewall as managed: the NGINX, MariaDB and Emulator steps then no
+   longer open ports themselves. The Web access step does keep ports 80 and 443 in line with its Cloudflare choice:
+   switching to Cloudflare later adds Cloudflare's ranges first and then removes the rules that let everyone in (also
+   an `Nginx Full` profile), and switching back does the reverse; the websocket proxy's port 2096 rules and every other
+   rule stay. The Harden step is not shown as done while 80/443 do not match that choice, or while 2096 is open to
+   everyone, and the **Health check**'s Firewall line says so too.
    **Firewall log**: `ufw logging` is switched on (low) when it was off, and in `/etc/rsyslog.d/20-ufw.conf` the last
    line `#& stop` becomes `& stop` (added when missing), so the firewall's messages go only to `/var/log/ufw.log`
    instead of also filling `kern.log` and `syslog`; then rsyslog is restarted. Without rsyslog (Debian 12 keeps only
@@ -928,7 +960,9 @@ Octane CMS** follow it. Then:
    from Settings → Server layout. Every setting of `.env.example` that `.env` lacks is added with the example's
    value and comment. Then `.env` is checked: `ORIGIN`, `HOST`, `PORT`, `DB_*` and `APP_KEY` must be set (else the
    step stops), and every path above must exist, the folders it writes to writable for `www-data` (else a warning).
-5. **Build**: `npm ci` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+5. **Build**: `npm install` and `npm run build` (about a minute). A re-run with the same commit, `.env` and Node.js skips it.
+   `npm install`, not `npm ci`: a branch without `package-lock.json` builds too. The lock file it writes is put back
+   (or deleted when the repository has none) before the next `git pull`, so it never blocks an update.
 6. **Octane on /client**, as for AtomCMS.
 7. **Service, NGINX and Traefik**: the systemd service `octane-cms` runs `node --env-file=.env build` as `www-data`
    on `127.0.0.1:3003` and starts at boot. Like the emulator it never hangs a stop or shutdown: `KillMode=mixed`,
@@ -958,7 +992,7 @@ version, and **N NEW COMMITS** with an **Update** button when its branch has som
 CMS** does `git pull`, then brings `.env` in line with the new push: settings the new `.env.example` has and `.env`
 lacks are added, this server's settings (the paths above, `AVATAR_*` included) are filled in where they are empty
 (values you changed stay), and `.env` is checked as in step 4; a required setting that is empty stops the update
-before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm ci`, the
+before the build, so the site keeps running. A changed `.env` is kept as `.env.bak-<time>`. Then `npm install`, the
 build and a restart (the website is away for a few seconds). Choosing another CMS
 later stops and disables `octane-cms`; its files stay.
 
@@ -1027,7 +1061,8 @@ It asks for:
 
 What it sets up:
 
-- **Docker** in `/opt/gitea` (`compose.yaml`, `.env`, `data/`), image `gitea/gitea:1`, with SQLite: no database to set up.
+- **Docker** in `/opt/gitea` (`compose.yaml`, `.env`, `data/`), image `gitea/gitea:latest`, with SQLite: no database to set up.
+  (Not `gitea/gitea:1`: after 1.27 Gitea numbers its releases 28.x, so that tag stopped at 1.27.3.)
   Gitea has a Docker network of its own (the image always starts an SSH server inside, which must not meet the
   server's SSH), and only its web port is published, on **127.0.0.1**, on the first free port from 85 to 95 (the
   same check as for a CMS, which also recognises Gitea's own port on a later run).
@@ -1133,7 +1168,7 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
   database's `website_settings` get the dev name, gamedata and RCON port. The dev site then serves the CMS on `/` and
   Octane on `/client/` (built with `--base=/client/`, without its own login screen), and only Polaris' `/api` paths go
   to the dev emulator, as on the hotel. Untick it to go back to Octane on `/` (the service `octane-cms-dev` is removed,
-  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm ci && npm run build && systemctl restart octane-cms-dev`.
+  its files stay). Rebuild: `cd /var/www/develop/octane-cms && npm install && npm run build && systemctl restart octane-cms-dev`.
 
 ### Fail2Ban
 
@@ -1332,7 +1367,8 @@ tools' `Assets_tools/Original_SWF_Files/<type>`, never into gamedata, so never t
 | Texts | `config/ExternalTexts.json` |
 | Variables | `downloads/ExternalVariables.json` (stays on this computer) |
 | Pets | `pets/*.hab` |
-| Effect icons | `c_images/fx_icons` |
+| Effect icons | `hotelview-daynight` (`stretch`, `hours`, `common`) | `hotelview-daynight` | Octane's day and night hotel view, once `hotelview.daynight.enabled` is on; `hotelview.daynight.assets.url` must point at `${asset.url}/hotelview-daynight` |
+| `c_images/fx_icons` |
 
 **Reception images** are every hotel view and promo image Habbo's external_variables names below `c_images`: written as
 `${image.library.url}reception/...`, and also as a full address (`https://images.habbo.com/c_images/...` or
@@ -1450,11 +1486,18 @@ executable (from `source/Assets/` in this repository; put extra images of your o
 
 | `Assets/...` | Server (`/var/www/gamedata/...`) | Used by |
 |---|---|---|
-| `images` | `images` | Octane: the preload images `loading_icon.png`, `clear_icon.png`, `big_arrow.png`, the wallet icons, navigator and catalogue extras |
+| `images` | `images` | Octane: the preload images `loading_icon.png`, `clear_icon.png`, `big_arrow.png`, the wallet icons, navigator room models, the rules (Habbo Way) pages, room additions (idle and pet bubbles), events and catalogue extras (love locks) |
 | `images/reception/*.png` | `c_images/reception` | Octane's hotel view (`stretch_blue`, `sun`, `drape`, `ts`, `US_right`, `US_top_right` in ui-config) |
 | `badgeparts/badgepart_*.png` | `c_images/groupbadge/badgeparts` | group badges: Octane (`badge.asset.grouparts.url`) and the emulator's badge imager (`imager.location.badgeparts`) |
-| `c_images/...` (talent, habboway, snowstorm_client) | `c_images/...` | Octane's image library (`image.library.url`): talent track, Habbo Way, SnowStorm |
+| `c_images/album1584` | `c_images/album1584` (or the badges folder of the gamedata layout) | the badges (`<code>.gif`): Octane and the emulator, which adds the hotel's own badges there; only missing badges are added, so those stay |
+| `c_images/fx_icons` | `c_images/fx_icons` | Octane's image library (`image.library.url`): the avatar effect icons |
+| `c_images/Habbo-Stories` | `c_images/Habbo-Stories` | the frames, stickers and filters of the camera's photo editor |
+| `c_images/habboway`, `c_images/snowstorm_client`, `c_images/talent` | the same | Habbo Way, SnowStorm, talent track |
 | any other folder `X` in the installer's `Assets/` | `X` | added to the installer's `Assets/` = uploaded to the same path, no code change needed |
+
+Each subfolder of `c_images` (and of any other folder you add) is a row of its own in the step, with how many of its
+files the server misses; files beside those subfolders, and subfolders only the emulator's clone has, are counted in
+**Other game images**, which shows only when there is something in it.
 
 Files the Polaris clone has are copied on the server itself; the rest is uploaded from the installer. Only missing files
 are added, so images you changed stay. Without the preload images Octane does not start: it drops the SSO ticket it got
@@ -1464,6 +1507,31 @@ Octane step of Install New Server does this too, and Tools → Update emulator a
 server installed before that.
 
 ![Deploy Assets: emulator images](public/docs/screenshots/deploy-emulator-assets.png)
+
+### Sync clothing
+
+**Sync clothing** (sidebar → ASSETS) brings `catalog_clothing` in line with the clothing furni. A clothing furni
+(`interaction_type` `clothing`) gives its owner figure sets when it is redeemed: Polaris looks its name up in
+`catalog_clothing` and adds the sets of its `setid` (a comma list) to the player's `users_clothing`. Which sets a furni
+gives is the `customparams` of its entry in the server's `FurnitureData.json`; only sets that are `sellable` in
+`FigureData.json` need a furni, the others every player can wear.
+
+The page reads `items_base`, `catalog_clothing`, `FigureData.json` and `FurnitureData.json` (nothing changes yet) and
+lists:
+
+- **Changes**: a row added for every clothing furni that has none; a `setid` corrected when it differs from
+  `customparams` or when Polaris cannot read it (Polaris parses every part as a number, so `3331, 3334` with a space
+  fails); extra rows of the same furni removed (the lowest id stays). The order of the ids does not count.
+- **Sellable sets nobody can get**: sellable sets that no clothing furni gives.
+- **To check** (only reported): set ids `FigureData.json` does not have, clothing furni without `customparams` and
+  without a row, rows of furni the hotel does not have, `clothing_*` furni whose `interaction_type` is not `clothing`,
+  and a `setid` longer than the column (75).
+- **Not sellable**: sets furni give that everyone has anyway (the rows stay).
+
+Only `catalog_clothing` is changed, in one transaction, after a backup of the database (optional), and the emulator
+restarts afterwards (optional) because it reads the table when it starts. Rows are never emptied and refilled: the ids
+stay, because `users_clothing.clothing_id` points at them, and a new id would give players other clothing. The SQL is
+kept in `<assets folder>/Import_SQL/catalog_clothing_<time>.sql`. Running it again changes nothing that is right.
 
 ### Asset Explorer
 
@@ -2220,6 +2288,17 @@ afterwards so the row shows the new version.
   switched over (`git fetch` + `git checkout`) the next time it is updated, never silently: the clone step and the
   update check both say so first. A change made on a clone step is saved back here, so the two always agree.
   Stored in `configuration/settings.json` under `Branches`; a repository left on main is not written.
+- **Game connection**: **Encrypt the game connection, signed** (on by default). Polaris' websocket encryption with a
+  signed hello: `crypto.ws.enabled` and `crypto.ws.signing.enabled` in `emulator_settings` (the emulator is stopped
+  while they are written and started again when it ran, and makes its signing key pair at that start), then the
+  client the same way (`crypto.ws.enabled`, `crypto.ws.signing.enabled` and Polaris' `crypto.ws.signing.public_key`
+  pinned, in `config/server.jsonc` and in what the hotel serves, `dist/configuration`: live when players reload, no
+  build needed). It is only turned on for an https hotel (browsers only encrypt on a secure page) with an Octane that
+  has these settings (else it stays off and says why: on http, or Update Octane first); Polaris and the client are
+  always set the same, as a client with encryption on waits for a hello that Polaris only sends with it on. The Octane
+  step of Install New Server applies it; changed while logged in it is applied at once (a restart of the emulator
+  when Polaris' settings change: players are disconnected for a moment). Off sets both off. Stored in
+  `configuration/settings.json` as `WsEncryptionOff` when off.
 - **SSH keys**: every key in `configuration/keys`, and **Import a key** for a server: a key file, or paste it. A private
   key (OpenSSH, PEM or PuTTY `.ppk`; it asks for the key's password once to read its public key) is stored as
   `keys/<server>/imported_<type>` with its `.pub`, still protected by its own password. A public key alone is stored as
@@ -2257,7 +2336,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 
 | Tool | What it does |
 |---|---|
-| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its port 3000), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering on 127.0.0.1:85, disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall and the clock (NTP). A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, ...), with its usual question and log. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
+| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its port 3000), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering where Traefik sends it (127.0.0.1:85, or with a CMS on its own port that port, plus Octane on 127.0.0.1:85/client/; a redirect counts as an answer), disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall and the clock (NTP). A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, ...), with its usual question and log. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
 | **Server status** | opens a page with only the live dashboard (**Back to the tools** at the bottom, or click **Tools** in the sidebar), refreshed every 2 seconds while it is on screen: CPU (with load and cores), memory (and swap), network in/out with a graph that scales between B/s, KB/s and MB/s, uptime, emulator running and players online, disks with how full they are, the users logged in on the server (`who`), and the git branch, commit, date and last change of the emulator, Octane, Octane-Renderer (and AtomCMS), with the emulator's JAR version and the Octane / Renderer package versions. The **Versions** panel also has an **Updates** column: when the page opens (and on **Check for updates**) every clone is fetched and the column says `up to date` or `3 new`, with the newest commit in the tooltip. Everything else is read from `/proc` in one short command per sample; nothing is installed on the server |
 | **Emulator & wired** | a live page about the emulator itself, without changing it: its CPU (% of one core and of the server), JVM memory against `-Xmx`, threads and uptime; the CPU of every wired thread (the coordinator that ticks every 50 ms, shards 0–5 that run the rooms' wired, and the heavy-rooms worker); where the emulator's CPU goes per thread group (wired, game logic, game connections, database, garbage collector, JIT, logging, RCON); and the rooms in the log's `Slow wired task: shard=, room=, took=ms` and "wired tasks waiting" warnings since the last start, with room names, slowest and total time, and the latest warnings. CPU comes from `/proc/<pid>/task/*/stat`; the full thread names from `jcmd Thread.print`, read only when new threads appear (a thread dump briefly pauses the JVM) |
 | **SSH terminal** | a command line on the server in the window, as the Tools login (root with your key): an xterm-compatible terminal (256 colours and truecolor, UTF-8, the alternate screen), so full-screen programs like `nano`, `vim` and `top` work. The terminal follows the window's size, keeps 5,000 lines of scrollback (wheel or Shift+PgUp), and selecting with the mouse + **Ctrl+Shift+C** copies; **Ctrl+Shift+V**, Shift+Insert or the middle button pastes (bracketed, so a pasted script does not run line by line); right-click has Copy / Paste / Select all / Clear scrollback; Ctrl + / − or **A− / A+** change the text size. The session keeps running while you look at other pages; `exit` ends it, **New session** starts another. Under it is the `ssh` command for an SSH client of your own (OpenSSH needs the key in OpenSSH format, PuTTY the `.ppk`) |
@@ -2267,6 +2346,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Restart Traefik** | `docker compose up -d --force-recreate` in `/opt/traefik`: a new container, with the newest downloaded image (a `docker restart` would keep the old one); the routes and certificates stay. Waits for port 80 |
 | **Restart all** | MariaDB, emulator, NGINX + PHP-FPM, Traefik, in that order |
 | **Fix visitor IPs** | for a hotel behind Cloudflare whose players show up with a Cloudflare address: gives Polaris (`ws.ip.header.trusted`), NGINX (`/etc/nginx/hotel-real-ip.conf`) and Traefik Cloudflare's current ranges and sets up the weekly refresh (`/var/scripts/CF_Refresh.sh`, `/etc/cron.d/cf-refresh`). Asks first: the emulator restarts when its setting changes, Traefik when its list changes. A hotel set up without Cloudflare gets the advice to run Web access again with Cloudflare on |
+| **Firewall rules** | the ufw rules in one dialog, in the order ufw checks them (the first match decides), with what each one is for (SSH from the Harden step, Cloudflare and Traefik from Web access, the websocket proxy) and which ones let this computer in over SSH. Tick rules to remove them, and add rules: ALLOW, LIMIT (rate limited, for SSH), DENY or REJECT, for a port, a list (80,443) or a range (27000:27015), TCP, UDP or both, from anywhere or from an address or network (**From my IP** fills in yours), with a comment. Deny and reject rules go to the top (`ufw prepend`) so they win over the allow rules. Save adds the new rules first and then removes the ticked ones. It refuses a change that would lock this computer out of SSH (the last rule that lets it in on an SSH port, or a deny rule that covers it), and allowing every port from anywhere. Works with ufw off too: the rules take effect when **Enable firewall** switches it on. **Sync Cloudflare IPs** (when the firewall lets only Cloudflare in) downloads Cloudflare's current ranges and makes the Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare dropped are removed (the weekly `CF_Refresh.sh` does the same). The Web access step sets the 80/443 rules again the next time it runs |
 | **Enable firewall** | switches ufw on with the Harden step's rules: when that step set them up they are switched on again, after checking that every SSH port (and the one you are connected on) is in them, so you cannot lock yourself out; on a server where it never ran, the same rules are set up (SSH rate limited, 80/443 for everyone or only Cloudflare's ranges, everything else closed) |
 | **Disable firewall** | `ufw disable` (asks first: every port is reachable again, also the emulator's 3000 and 2096). The rules are kept, so Enable firewall switches the same rules on again; for testing a connection problem |
 | **CrowdSec whitelist and bans** | for the [CrowdSec](#crowdsec) addon: edit the whitelist (CrowdSec's allowlist and the bouncer's trusted addresses; Traefik reads it without a restart, and bans of whitelisted addresses are lifted) and tick banned addresses to let them in again (the bouncer knows within a minute). Only this server's own bans are listed, not the community blocklist |
@@ -2278,15 +2358,15 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Check multiheight** | compares every floor and wall furni in `items_base` that has a `multiheight` with the states of its `.hab` in `gamedata/furniture` (counted as the converter counts interaction modes: the first visualization with animations, its highest animation id + 1). It lists furni with **too many heights** (the last ones show no graphic, e.g. `0.8;2.0;3.0;4.0;5.0` for 4 states), a wrong `interaction_modes_count`, **too few heights** (states that cannot be reached; add the heights by hand, they are not in the `.hab`) and furni without a readable `.hab`. After a yes, too many heights are cut to one per state (the first heights stay) and `interaction_modes_count` is set to match, in one transaction that only changes rows still as they were read; then the emulator restarts. Needs Node.js on the server (installed with Octane) |
 | **Recover SQL password** | gives MariaDB's root a new random 32-character password (asks first) and saves it in `configuration/database/<server>/mariadb.txt`; a changed file is kept as `mariadb.txt.bak-<time>`. Changes `root@localhost` (its socket login stays) and `root@'%'` when it exists. When root cannot log in through the socket any more, MariaDB is restarted for a moment with `--skip-grant-tables --skip-networking` to change it and then started normally. Then it tests the new password over 127.0.0.1 and the socket. Without a saved file, the CMS and emulator accounts are read from AtomCMS' `.env` and the emulator's `config.ini`, so the new file is complete. The emulator and AtomCMS use their own accounts and are not affected |
 | **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer, Octane CMS and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
-| **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed |
+| **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed. The dashboard's **Operating system** row shows the pending updates and runs this tool |
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules yarn.lock` and `yarn install`, then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The next pull puts the repository's `yarn.lock` back first. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
 | **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
-| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm ci`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
+| **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm install`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
-| **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:1`); the repositories and accounts stay |
+| **Update Gitea** | the same for Gitea in `/opt/gitea` (`gitea/gitea:latest`); the repositories and accounts stay. A Gitea set up with `gitea/gitea:1` (stuck at 1.27) is moved to `latest`: `compose.yaml` is changed, a copy of the database is kept as `data/gitea/gitea.db.bak-1.x-<time>` (Gitea cannot go back after it starts on 28), and the old image is removed. A tag you set yourself in `compose.yaml` stays |
 | **Update CrowdSec** | the same for CrowdSec in `/opt/crowdsec` (`crowdsecurity/crowdsec:latest`), then the newest detection rules (`cscli hub update` and `upgrade`; CrowdSec restarts only when a rule changed). The bans, whitelist and enrollment stay, Traefik is not restarted and the hotel stays reachable. It also says when Traefik's CrowdSec plugin is older than the one this installer knows (run Addons → CrowdSec again to update it) |
 
 ### Import Plus database

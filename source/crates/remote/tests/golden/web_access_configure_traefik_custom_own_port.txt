@@ -101,6 +101,33 @@ ufw_allow() {
   for port in "$@"; do ufw allow "$port"; done
 }
 
+# Ports 80/443 in a firewall the Harden step manages, following the web access choice: only Cloudflare's ranges ($1 =
+# yes) or everyone. The new rules go in before the old ones go out, so the hotel stays reachable. Without the Harden
+# step: ufw_allow, as before.
+web_firewall() {
+  if [ ! -f /etc/ufw/all-in-1-hardened ]; then ufw_allow 80/tcp 443/tcp; return 0; fi
+  command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active' || return 0
+  web='(80|443|80,443)(/tcp)?|Nginx (Full|HTTP|HTTPS)'
+  if [ "$1" = yes ]; then
+    load_cloudflare_ranges "the firewall was not changed"
+    grep -qi '^IPV6=yes' /etc/default/ufw 2>/dev/null && [ -f /proc/net/if_inet6 ] || ranges=$(echo "$ranges" | grep -v ':')
+    echo "> ufw: HTTP/HTTPS only from Cloudflare ($(echo "$ranges" | grep -c .) ranges)"
+    for range in $ranges; do
+      ufw allow proto tcp from "$range" to any port 80,443 comment 'Cloudflare' >/dev/null
+    done
+    old="^\[ *[0-9]+\] ($web)( \(v6\))? +ALLOW( IN)? +Anywhere"
+  else
+    echo "> ufw: HTTP/HTTPS open to everyone"
+    ufw allow 80/tcp comment 'HTTP (Traefik)' >/dev/null
+    ufw allow 443/tcp comment 'HTTPS (Traefik)' >/dev/null
+    old="^\[ *[0-9]+\] ($web)( \(v6\))? +ALLOW( IN)? .*# Cloudflare *$"
+  fi
+  # The old rules from the highest number down, so the numbers of the others stay the same.
+  numbers=$(ufw status numbered | grep -E "$old" | sed 's/^\[ *\([0-9]*\)\].*/\1/' | sort -rn)
+  for n in $numbers; do ufw --force delete "$n" >/dev/null; done
+  [ -z "$numbers" ] || echo "  $(echo "$numbers" | grep -c .) old rule(s) for 80/443 removed"
+}
+
 # Sets $ranges to Cloudflare's published IP ranges, one per line. $1 is added to the error message.
 load_cloudflare_ranges() {
   fix_clock
@@ -253,4 +280,5 @@ done
 ss -Hltn 'sport = :80' | grep -q . || { docker logs --tail 20 traefik 2>&1 | sed 's/^/  /'; fail "Traefik runs, but does not listen on port 80."; }
 echo "  $(docker exec traefik traefik version 2>/dev/null | awk '/^Version/ {print "Traefik " $2}') is running"
 
-ufw_allow 80/tcp 443/tcp
+# A firewall from the Harden step follows the Cloudflare choice (the websocket proxy's port 2096 rules stay as they are).
+web_firewall no

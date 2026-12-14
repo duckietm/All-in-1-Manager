@@ -71,6 +71,9 @@ pub struct Facts {
     pub cloudflare_web_rules: i64,
     pub polaris_open_to_all: bool,
     pub clock_synchronized: Option<bool>,
+    /// Octane settings the hotel still sets under a name a newer Octane replaced: the client reads the newer name, so
+    /// an older one beside it has no effect. None without an Octane that reports them (`scripts/sync-config.mjs`).
+    pub octane_old_names: Option<u32>,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -132,6 +135,12 @@ echo "ufw=$(echo "$status" | grep -q '^Status: active' && echo yes)"
 {{FirewallWebCheck}}
 echo "cloudflare=$(grep -qs '^CLOUDFLARE=yes' {{TraefikDirectory}}/hotel.env && echo yes)"
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
+# Octane's own yarn config:sync, which only reads: it names the settings the hotel sets under a name a newer Octane
+# replaced. Counting them here keeps the one list of renamed settings in Octane, where it belongs.
+if [ -f {{Octane}}/scripts/sync-config.mjs ] && command -v node >/dev/null 2>&1; then
+  report=$(cd {{Octane}} && timeout 30 node scripts/sync-config.mjs 2>/dev/null)
+  echo "octane_old_names=$(printf '%s\n' "$report" | sed -n 's/.*\[sync-config\] \([0-9][0-9]*\) old name(s) still read.*/\1/p' | head -1)"
+fi
 true"#;
 
 /// The script, with this layout's backup folder and the hotel site's port.
@@ -141,6 +150,7 @@ pub fn script() -> String {
         .replace("{{TraefikDirectory}}", web_access::traefik_directory())
         .replace("{{HotelSiteFile}}", crate::hotel_site::file())
         .replace("{{Backups}}", &server_tools::backup_directory())
+        .replace("{{Octane}}", &crate::octane::octane())
         .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
 }
 
@@ -182,6 +192,7 @@ pub fn parse(output: &str) -> Facts {
         cloudflare_web_rules: v.int("webcf"),
         polaris_open_to_all: v.yes("polarisopen"),
         clock_synchronized: v.get("ntp").map(|x| x == "yes"),
+        octane_old_names: v.get("octane_old_names").and_then(|x| x.parse::<u32>().ok()),
     }
 }
 

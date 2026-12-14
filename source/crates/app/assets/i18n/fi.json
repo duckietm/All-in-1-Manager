@@ -4595,5 +4595,8 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Palomuurissa ei ole Cloudflare-sääntöjä: kuka tahansa pääsee portteihin 80 ja 443. Verkkoyhteys → Cloudflaren takana asettaa Cloudflare-säännöt.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "merkkien kuvat (<code>.gif); emulaattori lisää tänne myös hotellin omat merkit",
   "Timezone (config.ini db.params)": "Aikavyöhyke (config.ini db.params)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ääni osoitetaan luokkanimellä, jonka asiakasohjelma etsii hotellin aineistoista, tai omalla osoitteella: toinen niistä riittää.",
+  "Client settings": "Asiakasohjelman asetukset",
+  "Every setting is under the name this Octane reads.": "Jokainen asetus on sillä nimellä, jonka tämä Octane lukee.",
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} asetusta on nimellä, jonka uudempi Octane on korvannut. Siirrä ne Octane-vaiheella (tai Päivitä Octane), tai katso luettelo ajamalla yarn config:sync asiakasohjelmassa."
 }

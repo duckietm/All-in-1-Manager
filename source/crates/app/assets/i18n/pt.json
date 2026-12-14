@@ -4595,5 +4595,8 @@
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "A firewall não tem regras do Cloudflare: qualquer um chega a 80 e 443. Acesso web → atrás do Cloudflare configura as regras do Cloudflare.",
   "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "as imagens dos emblemas (<code>.gif); o emulador também adiciona aqui os emblemas do próprio hotel",
   "Timezone (config.ini db.params)": "Fuso horário (db.params do config.ini)",
-  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Um som é indicado pelo nome da classe, que o cliente procura nos recursos do hotel, ou por um endereço próprio: basta um dos dois."
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Um som é indicado pelo nome da classe, que o cliente procura nos recursos do hotel, ou por um endereço próprio: basta um dos dois.",
+  "Client settings": "Definições do cliente",
+  "Every setting is under the name this Octane reads.": "Cada definição está sob o nome que este Octane lê.",
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} definições estão sob um nome que um Octane mais recente substituiu. Corre o passo Octane (ou Atualizar Octane) para as mover, ou yarn config:sync no cliente para a lista."
 }

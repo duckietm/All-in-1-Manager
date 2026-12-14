@@ -430,7 +430,7 @@ pub fn octane_cms(site: Option<WebAccessSettings>, steps: Steps) -> Box<dyn Fini
             widgets::text(ui, &tf("Log in again and open {url}/housekeeping (rank 7 or higher). Its Website settings hold the hotel name, the client path (/client) and the gamedata paths the step filled in.", &[("url", &url)]), 13.0);
         });
         section(ui, t("3. Later"), |ui| {
-            widgets::text(ui, t("Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm ci, build and restart."), 13.0);
+            widgets::text(ui, t("Updating: the dashboard shows new commits of the chosen branch (main or dev); Update or Tools → Update Octane CMS does git pull, npm install, build and restart."), 13.0);
             widgets::text(
                 ui,
                 &tf(
@@ -507,7 +507,7 @@ pub fn develop(outcome: super::develop::Outcome, steps: Steps) -> Box<dyn Finish
                 let octane = aio_remote::develop::client_dirs().octane;
                 let cms = if outcome.cms {
                     format!(
-                        "\n# {}\ncd {} && npm ci && npm run build && systemctl restart {}",
+                        "\n# {}\ncd {} && npm install && npm run build && systemctl restart {}",
                         t("Octane CMS: build and restart"),
                         aio_remote::develop::cms_directory(),
                         aio_remote::develop::CMS_SERVICE

@@ -284,7 +284,9 @@ const CONFIGURE: &str = r#"{{Environment}}
 # The emulator's timezone (config.ini) for timezone.settings in a new renderer-config.json.
 # An Octane with config.example.jsonc loads config.jsonc + config/*.jsonc instead of renderer-config.json and
 # ui-config.json: an old hotel is moved over with Octane's yarn config:split, and yarn config:sync reports on it.
-tz=$(grep -oE 'serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | head -1 | cut -d= -f2)
+# serverTimezone is the older name of timezone in db.params, still read when it is the only one there.
+tz=$(grep -oE '[?&]timezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | cut -d= -f2 | head -1)
+[ -n "$tz" ] || tz=$(grep -oE '[?&]serverTimezone=[^&[:space:]]+' {{EmulatorDirectory}}/config.ini 2>/dev/null | cut -d= -f2 | head -1)
 {{SigningKey}}
 echo "> {{ConfigurationDirectory}}: {{fileList}}"
 SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="{{ExampleDir}}" SITE_URL='{{Url}}' CLIENT_URL='{{ClientUrl}}' CLIENT_PATH='{{ClientPath}}' ATOM='{{atom}}' LOGIN_SCREEN='{{loginScreen}}' SOCKET_URL='{{SocketUrl}}' API_URL='{{ApiUrl}}' CONFIG_DIR='{{ConfigurationDirectory}}' GAMEDATA_DIR='{{Gamedata}}' OCTANE_DIR='{{Octane}}' \
@@ -911,6 +913,59 @@ const jsoncEntries = text => {
     return { entries, close };
 };
 
+// Moves the hotel's own value from a setting's older name to the name that replaced it, in place: the key is
+// rewritten where it stands, with its comments, and an `inverted` switch (hc.disabled -> hc.enabled) gets the opposite
+// value, so the setting keeps meaning what the hotel chose. Without this the sync below would add the new name with
+// the example's default next to the old one, and the client, which reads the new name when both are there, would
+// quietly drop the hotel's choice. `taken` holds the keys already set (in any file) or already renamed: a new name
+// the hotel set itself is never overwritten. Returns what moved, and what was left for the client to read as the
+// older name (a switch whose value is not true/false, and a name that became one field of an object).
+const renameOldKeys = (text, renames, taken, example) => {
+    const moved = [], kept = [], dead = [];
+    // The comment above a renamed switch describes the older name ("On: everyone counts as VIP"), so it says the
+    // opposite of what the new name now holds: the example's own comment for the new name takes its place.
+    const commentOf = key => {
+        if (!example) return null;
+        const theirs = jsoncEntries(example).entries.find(e => e.key === key);
+        if (!theirs) return null;
+        const line = example.lastIndexOf('\n', theirs.keyStart - 1) + 1;
+        return line > theirs.start ? example.slice(theirs.start, line) : null;
+    };
+    for (;;) {
+        const { entries } = jsoncEntries(text);
+        const entry = entries.find(e => renames.has(e.key) && !taken.has(e.key));
+        if (!entry) return { text, moved, kept, dead };
+        const target = renames.get(entry.key);
+        // The hotel set the name that replaced it as well. The client reads that one, so this older name is not read
+        // at all any more: it is named here rather than changed, since only the hotel knows which of the two it meant.
+        if (taken.has(target.key)) { taken.add(entry.key); dead.push(`${entry.key} (${target.key} is set too)`); continue; }
+        // The key was folded into one field of an object (loginview.images.background): the value does not move on its
+        // own, and the client still reads the older name.
+        if (target.field) { taken.add(entry.key); kept.push(`${entry.key} -> ${target.key}`); continue; }
+        const quoted = JSON.stringify(entry.key);
+        const at = text.indexOf(quoted, entry.start);
+        if (at < 0 || at >= entry.end) { taken.add(entry.key); kept.push(`${entry.key} -> ${target.key}`); continue; }
+        const colon = text.indexOf(':', at + quoted.length);
+        const value = text.slice(colon + 1, entry.end);
+        const trimmed = value.trim();
+        if (target.inverted && trimmed !== 'true' && trimmed !== 'false') {
+            // Not a switch after all: inverting it would be a guess, so it stays and the client reads the older name.
+            taken.add(entry.key);
+            kept.push(`${entry.key} -> ${target.key}`);
+            continue;
+        }
+        const newValue = target.inverted ? value.replace(trimmed, trimmed === 'true' ? 'false' : 'true') : value;
+        text = text.slice(0, at) + JSON.stringify(target.key) + text.slice(at + quoted.length, colon + 1) + newValue + text.slice(entry.end);
+        // Its comment, after the key moved (the offsets above still hold: the comment sits before them).
+        const comment = commentOf(target.key);
+        const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+        if (comment !== null && lineStart > entry.start) text = text.slice(0, entry.start) + comment + text.slice(lineStart);
+        taken.add(entry.key);
+        taken.add(target.key);
+        moved.push(`${entry.key} -> ${target.key}${target.inverted ? ` (${trimmed} -> ${trimmed === 'true' ? 'false' : 'true'})` : ''}`);
+    }
+};
+
 // Adds the keys of `example` that `text` lacks, each with its comment, after the key it follows in the example (else
 // before the first entry, else before the closing brace). Nothing of `text` changes otherwise. Returns the new text
 // and the keys added.
@@ -1010,7 +1065,7 @@ const layered = async () => {
 
     // Where a key goes: the last listed file that sets it (it wins), else the file of its section in Octane's
     // configuration-keys.json, else config/server.jsonc.
-    let fileOfKey = () => null, known = () => true;
+    let fileOfKey = () => null, known = () => true, renamedKeys = new Map();
     try {
         const registry = await import(pathToFileURL(path.join(octaneDir, 'scripts/config-registry.mjs')).href);
         const sections = registry.loadRegistry();
@@ -1022,10 +1077,33 @@ const layered = async () => {
         }
         fileOfKey = key => owner.get(key) ?? null;
         known = key => owner.has(key);
+        // The settings this Octane renamed, by their older name. An Octane from before the registry named them has no
+        // oldNames: then nothing is renamed, as before.
+        if (typeof registry.oldNames === 'function') renamedKeys = registry.oldNames(sections);
     } catch (e) { console.log(`  (configuration-keys.json not read: ${e.message}; new keys go to config/server.jsonc)`); }
 
     const texts = new Map(files.map(file => [file, read(path.join(dir, file))]));
     const changes = new Map();
+    const note = (file, line) => changes.set(file, [...(changes.get(file) ?? []), line]);
+    // A setting this Octane renamed keeps the hotel's own value: it moves to the new name before the new names are
+    // added from the example below, which would otherwise bring in the default next to it.
+    if (renamedKeys.size) {
+        const taken = new Set();
+        for (const file of files) for (const key of Object.keys(parse(file, texts.get(file)))) if (!renamedKeys.has(key)) taken.add(key);
+        for (const file of files) {
+            if (created.has(file)) continue;
+            const theirs = exampleFile(file.replace(/^config\//, 'config.example/'));
+            const sameFile = theirs === path.join(dir, file) || !fs.existsSync(theirs);
+            const { text, moved, kept, dead } = renameOldKeys(texts.get(file), renamedKeys, taken, sameFile ? null : read(theirs));
+            if (moved.length) {
+                parse(file, text);
+                texts.set(file, text);
+                note(file, `${moved.length} renamed setting(s) kept with their value: ${moved.join(', ')}`);
+            }
+            if (kept.length) note(file, `${kept.length} older name(s) left as they are, still read by the client: ${kept.join(', ')}`);
+            if (dead.length) note(file, `${dead.length} older name(s) the client no longer reads, yours to take out: ${dead.join(', ')}`);
+        }
+    }
     // The settings a newer Octane added to config.example/ come in, with their comment and the example's value, after
     // the setting they follow there. The hotel's own values, comments and settings stay as they are.
     for (const file of files) {
@@ -1036,7 +1114,7 @@ const layered = async () => {
         if (!added.length) continue;
         parse(file, text);
         texts.set(file, text);
-        changes.set(file, [`${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`]);
+        note(file, `${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`);
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
     // Polaris' websocket encryption: on or off as Polaris has it (the client waits for an encrypted hello the server
@@ -1247,5 +1325,69 @@ mod tests {
         assert_eq!(state.emulator_imager, None);
         let empty = parse_state(&ScriptValues::parse(""));
         assert!(!empty.is_complete() && !empty.camera_configured() && !empty.layout_configured());
+    }
+
+    /// The configuration step's `renameOldKeys`, run by node as the step runs it: a hotel that uses the older names of
+    /// settings Octane renamed keeps its own values, inverted where the older switch meant the opposite, and the new
+    /// names are not added with the example's defaults next to them. Skipped where there is no node.
+    #[test]
+    fn renamed_settings_keep_the_hotel_value() {
+        let Some(node) = node_for_tests() else { return };
+        let dir = std::env::temp_dir().join(format!("aio-octane-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("rename.mjs");
+        // The script's own functions, the rename table of the three settings below, and what they do to a hotel file.
+        std::fs::write(
+            &script,
+            format!(
+                r#"const SCRIPT = {script};
+const take = name => {{ const at = SCRIPT.indexOf(`const ${{name}} = `); return SCRIPT.slice(at, SCRIPT.indexOf('\n}};', at) + 3); }};
+const {{ renameOldKeys, addMissingKeys }} = new Function(`${{take('jsoncEntries')}}\n${{take('renameOldKeys')}}\n${{take('addMissingKeys')}}\nreturn {{ renameOldKeys, addMissingKeys }};`)();
+const renames = new Map([
+    ['hc.disabled', {{ key: 'hc.enabled', inverted: true }}],
+    ['chat.styles.disabled', {{ key: 'chat.styles.excluded' }}],
+    ['login_background', {{ key: 'loginview', field: ['images', 'background'] }}],
+    ['radio.url', {{ key: 'radio.stations.url' }}],
+]);
+const hotel = '{{\n    // On: everyone is VIP.\n    "hc.disabled": true,\n\n    "chat.styles.disabled": [2, 9],\n\n    "login_background": "blue.png",\n\n    "radio.url": "a",\n\n    "radio.stations.url": "b"\n}}\n';
+const example = '{{\n    // Off: everyone is VIP.\n    "hc.enabled": true,\n\n    "chat.styles.excluded": [],\n\n    "brand.new": 42\n}}\n';
+const parseJsonc = text => JSON.parse(text.replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}}\]])/g, '$1'));
+// The keys the hotel already sets, as the step fills them in before renaming: a new name it set itself wins.
+const taken = new Set(Object.keys(parseJsonc(hotel)).filter(k => !renames.has(k)));
+const renamed = renameOldKeys(hotel, renames, taken, example);
+const after = addMissingKeys(renamed.text, example);
+const values = parseJsonc(after.text);
+console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, dead: renamed.dead, added: after.added, text: after.text }}));
+"#,
+                script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
+            ),
+        )
+        .unwrap();
+        let out = std::process::Command::new(&node).arg(&script).output().unwrap();
+        assert!(out.status.success(), "node: {}", String::from_utf8_lossy(&out.stderr));
+        let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // The switch keeps what the hotel meant, under the name that replaced it, and its comment is the new one.
+        assert_eq!(answer["values"]["hc.enabled"], serde_json::json!(false));
+        assert!(answer["values"].get("hc.disabled").is_none());
+        assert!(answer["text"].as_str().unwrap().contains("// Off: everyone is VIP."));
+        // A plain rename keeps the list as it is.
+        assert_eq!(answer["values"]["chat.styles.excluded"], serde_json::json!([2, 9]));
+        // A name folded into an object is left alone: the client still reads it.
+        assert_eq!(answer["values"]["login_background"], serde_json::json!("blue.png"));
+        assert_eq!(answer["kept"], serde_json::json!(["login_background -> loginview"]));
+        // The hotel set the name that replaced it as well: that one stands, and the older one is named as dead rather
+        // than changed, because only the hotel knows which of the two it meant.
+        assert_eq!(answer["values"]["radio.stations.url"], serde_json::json!("b"));
+        assert_eq!(answer["dead"], serde_json::json!(["radio.url (radio.stations.url is set too)"]));
+        // Only a genuinely new setting is added, never a new name whose value just moved.
+        assert_eq!(answer["added"], serde_json::json!(["brand.new"]));
+    }
+
+    /// node, where the machine running the tests has it; the step itself needs node on the server, not here.
+    fn node_for_tests() -> Option<std::path::PathBuf> {
+        let name = if cfg!(windows) { "node.exe" } else { "node" };
+        std::env::split_paths(&std::env::var_os("PATH")?).map(|p| p.join(name)).find(|p| p.is_file())
     }
 }

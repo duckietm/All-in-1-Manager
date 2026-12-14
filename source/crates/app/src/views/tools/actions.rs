@@ -12,12 +12,12 @@ use aio_core::{backup, DatabaseCredentials, ServerLayout};
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
-    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
+    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, firewall, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
     server_status, server_tools, web_access, Server, ServerError,
 };
 
 use super::modals::{self, WhitelistQuestion};
-use super::{check_quietly, confirm, load_images, progress_step, show_updates, size, Host, SharedState, Tool};
+use super::{check_quietly, confirm, load_images, load_system, progress_step, show_updates, size, Host, SharedState, Tool};
 use crate::gui::dialogs::Choice;
 use crate::gui::step::{Banner, StepUi};
 use crate::gui::widgets::ResultKind;
@@ -125,6 +125,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::RestartTraefik => restart_traefik(job).await,
         Tool::RestartAll => restart_all(job).await,
         Tool::FixVisitorIps => fix_visitor_ips(job).await,
+        Tool::FirewallRules => firewall_rules(job).await,
         Tool::EnableFirewall => enable_firewall(job).await,
         Tool::DisableFirewall => disable_firewall(job).await,
         Tool::Fail2Ban => fail2ban_tool(job).await,
@@ -198,6 +199,47 @@ async fn restart_traefik(job: &Job) -> Result<()> {
     run.result(ResultKind::Success, t("Traefik is running again"), t("It answers on ports 80 and 443 again."));
     // It now runs the newest downloaded image: the dashboard's Traefik row follows.
     job.check_quietly().await;
+    Ok(())
+}
+
+/// Tools → Firewall rules: the ufw rules in a dialog; the ticked ones are removed and the new ones added (new first).
+async fn firewall_rules(job: &Job) -> Result<()> {
+    let server = job.server();
+    let state = firewall::inspect(server).await?;
+    if !state.installed {
+        job.show(
+            ResultKind::Warning,
+            t("ufw is not installed"),
+            t("Tools → Enable firewall (or the Harden step) installs ufw and sets up the rules for SSH, HTTP and HTTPS. Then you can change them here."),
+        );
+        return Ok(());
+    }
+    let Some(changes) = modals::ask_firewall(&job.state, &job.shared.ctx, state.clone()).await else { return Ok(()) };
+    let removed: Vec<&firewall::Rule> = changes.remove.iter().filter_map(|&i| state.rules.get(i)).collect();
+    let edits = !removed.is_empty() || !changes.add.is_empty();
+    let mut checks = Vec::new();
+    if edits {
+        checks.push(n("Change the firewall rules"));
+    }
+    if changes.sync_cloudflare {
+        checks.push(n("Sync Cloudflare IPs"));
+    }
+    let run = job.start_run(&checks);
+    let log = run.logger();
+    if edits {
+        firewall::apply(server, &removed, &changes.add, &log).await?;
+        run.done(&tf("{added} added, {removed} removed", &[("added", &changes.add.len().to_string()), ("removed", &removed.len().to_string())]));
+    }
+    if changes.sync_cloudflare {
+        firewall::sync_cloudflare(server, &log).await?;
+        run.done(t("Cloudflare's current ranges"));
+    }
+    let off = if state.active { String::new() } else { format!(" {}", t("ufw is off: Enable firewall switches the rules on.")) };
+    run.result(
+        if state.active { ResultKind::Success } else { ResultKind::Warning },
+        if edits { t("The firewall rules are saved") } else { t("Cloudflare's ranges are synced") },
+        &format!("{}{off}", t("The new rules are in effect at once; the list is in the log above.")),
+    );
     Ok(())
 }
 
@@ -858,6 +900,7 @@ async fn check_updates(job: &Job) -> Result<()> {
     let log = run.logger();
     let updates = server_status::updates(server).await?;
     let images = load_images(server).await?;
+    let system = load_system(server).await;
     for image in &images {
         let state = match &image.problem {
             Some(problem) => problem.clone(),
@@ -887,7 +930,19 @@ async fn check_updates(job: &Job) -> Result<()> {
     if updates.is_empty() {
         log("  No hotel clones found on this server.");
     }
-    show_updates(&job.shared, &job.state, &job.server, updates.clone(), images);
+    match &system {
+        Some(system) if system.apt => log(&format!(
+            "  {} ({}): {} package update(s), {} security{}",
+            system.os.as_deref().unwrap_or("?"),
+            system.kernel.as_deref().unwrap_or("?"),
+            system.packages.len(),
+            system.security(),
+            if system.reboot { "; a reboot is needed" } else { "" }
+        )),
+        Some(system) => log(&format!("  {}: no apt-get, the system packages are not checked", system.os.as_deref().unwrap_or("?"))),
+        None => log("  The system packages could not be checked."),
+    }
+    show_updates(&job.shared, &job.state, &job.server, updates.clone(), images, system);
 
     let behind: Vec<_> = updates.iter().filter(|u| u.has_update()).collect();
     let switching: Vec<_> = updates.iter().filter(|u| u.switches_branch()).collect();
@@ -976,6 +1031,8 @@ async fn update_system(job: &Job) -> Result<()> {
     } else {
         run.result(ResultKind::Success, t("The system is up to date"), t("All packages are updated (changed configuration files were kept)."));
     }
+    // The dashboard's Operating system row.
+    job.check_quietly().await;
     Ok(())
 }
 
@@ -1310,12 +1367,12 @@ async fn update_octane_cms(job: &Job) -> Result<()> {
             .as_ref()
             .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
             .unwrap_or_default(),
-        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm ci and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
     );
     if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
         return Ok(());
     }
-    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm ci and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
+    let run = job.start_run(&[n("git pull"), n(".env: new settings and check"), n("npm install and build"), n("Restart the service"), n("Test the CMS, /client and /api")]);
     let log = run.logger();
     let commit = git_clone::update(server, directory, branch.as_deref(), &log).await?;
     run.done(&commit);

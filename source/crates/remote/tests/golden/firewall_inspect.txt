@@ -1,0 +1,13 @@
+=== root
+command -v ufw >/dev/null 2>&1 || exit 0
+echo "installed=yes"
+echo "active=$(ufw status 2>/dev/null | grep -q '^Status: active' && echo yes)"
+echo "managed=$([ -f /etc/ufw/all-in-1-hardened ] && echo yes)"
+echo "ssh=$( (ss -Hltnp 2>/dev/null | grep -E '"sshd"|ssh.socket' | awk '{print $4}' | sed 's/.*://'; sshd -T 2>/dev/null | awk '$1=="port" {print $2}') | sort -un | tr '\n' ' ')"
+ufw show added 2>/dev/null | sed -n 's/^ufw /rule=/p'
+=== run
+echo "client=${SSH_CLIENT%% *}"
+result: installed=yes active=yes managed=yes ssh=[22] client=203.0.113.9
+result: limit 22/tcp comment 'Rate limit for openssh server' | delete=limit 22/tcp
+result: allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare' | delete=allow from 173.245.48.0/20 to any port 80,443 proto tcp
+result: deny from 198.51.100.7 | delete=deny from 198.51.100.7

@@ -1468,6 +1468,9 @@ fn soundboard(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
         }
         widgets::muted(ui, palette, t("The sounds players can put on soundboard pads (soundboard_sounds). After a change the emulator loads the catalogue again."), 12.0);
     });
+    ui.horizontal(|ui| {
+        widgets::muted(ui, palette, t("A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough."), 12.0);
+    });
     if let Some(sound) = s.inputs.sound.as_mut() {
         ui.add_space(6.0);
         let mut save = false;
@@ -1481,7 +1484,7 @@ fn soundboard(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
                 field(ui, &mut sound.url, "/sounds/soundboard/bell.mp3", 300.0);
                 ui.end_row();
                 ui.label(t("Class name"));
-                field(ui, &mut sound.classname, t("(optional)"), 300.0);
+                field(ui, &mut sound.classname, "bell", 300.0);
                 ui.end_row();
                 ui.label(t("Lowest rank"));
                 ui.add(egui::DragValue::new(&mut sound.min_rank).range(1..=100));

@@ -224,7 +224,7 @@ impl InstallStep for EmulatorStep {
             labelled(
                 ui,
                 palette,
-                t("Timezone (config.ini serverTimezone)"),
+                t("Timezone (config.ini db.params)"),
                 |ui| {
                     // Typing the first letters, like "Europe/Am", jumps to the zone; Enter takes the first match.
                     let selected = o.timezone.clone().unwrap_or_default();

@@ -56,6 +56,7 @@ fn folder(name: &str, source: &str, target: &str, pattern: &str, recursive: bool
 /// The name and purpose of the image groups the installer ships, shown per row.
 fn known(path: &str) -> Option<(&'static str, &'static str)> {
     Some(match path {
+        "c_images/album1584" => ("Badges", "the badge images (<code>.gif); the emulator adds the hotel's own badges here too"),
         "c_images/fx_icons" => ("Effect icons", "the icons of the avatar effects (effects window, effect furni)"),
         "c_images/Habbo-Stories" => ("Habbo Stories", "the frames, stickers and filters of the camera's photo editor"),
         "c_images/habboway" => ("Habbo Way", "the pages of the Habbo Way"),
@@ -441,7 +442,7 @@ mod tests {
     fn the_shipped_images_have_a_row_each() {
         let folders = folders_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Assets"));
         let names: Vec<&str> = folders.iter().map(|f| f.name.as_str()).collect();
-        for name in ["Day and night hotel view", "Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
+        for name in ["Day and night hotel view", "Badges", "Effect icons", "Habbo Stories", "Habbo Way", "SnowStorm", "Talent track"] {
             assert!(names.contains(&name), "{name} in {names:?}");
         }
         assert!(!names.iter().any(|n| n.starts_with("hotelview-daynight")), "{names:?}");

@@ -1,0 +1,24 @@
+=== root
+[ -r /etc/os-release ] && . /etc/os-release
+echo "os $PRETTY_NAME"
+echo "kernel $(uname -r)"
+if [ -f /var/run/reboot-required ]; then
+  echo "reboot yes"
+  echo "rebootpkgs $(sort -u /var/run/reboot-required.pkgs 2>/dev/null | head -20 | tr '\n' ' ')"
+fi
+command -v apt-get >/dev/null 2>&1 || exit 0
+echo "apt yes"
+lists_age() {
+  newest=$(find /var/lib/apt/lists -maxdepth 1 -name '*Release' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1)
+  [ -n "$newest" ] && echo $(( ($(date +%s) - newest) / 3600 ))
+}
+age=$(lists_age)
+if [ -z "$age" ] || [ "$age" -ge 6 ]; then
+  if timeout 120 apt-get update -qq -o DPkg::Lock::Timeout=0 >/dev/null 2>&1; then age=$(lists_age); else echo "refreshfailed yes"; fi
+fi
+echo "listsage $age"
+apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | sed -n 's/^Inst //p' | sed 's/^/pkg /'
+true
+result: Ubuntu 24.04.3 LTS|6.8.0-49-generic|yes|yes|linux-base|0|no
+result: tar|1.35+dfsg-3ubuntu0.4|1.35+dfsg-3ubuntu0.5|yes
+result: curl|8.5.0-2ubuntu10.5|8.5.0-2ubuntu10.6|no

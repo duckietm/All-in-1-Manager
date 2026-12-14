@@ -34,7 +34,6 @@ pub mod emulator_monitor;
 pub mod exceptions;
 pub mod external_texts;
 pub mod fail2ban;
-pub mod firewall;
 pub mod furni_import;
 pub mod furni_merge;
 pub mod gamedata_admin;

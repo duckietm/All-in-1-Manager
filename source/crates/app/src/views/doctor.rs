@@ -45,66 +45,6 @@ impl Fix {
     }
 }
 
-// A redirect (to the https address, or a CMS' login page) is an answer too.
-fn answers(code: u16) -> bool {
-    (200..400).contains(&code)
-}
-
-/// The hotel site where Traefik sends it: NGINX on 127.0.0.1:85, or with a CMS on its own port that port for the site
-/// and 85 for Octane on /client/ (85 answers 404 on `/` then, by design).
-fn hotel_site(lines: &mut Vec<Line>, facts: &Facts) {
-    let Some(status) = facts.hotel_status else { return };
-    let code = status.to_string();
-    let Some(port) = facts.cms_port else {
-        lines.push(match status {
-            0 => line(Status::Problem, t("Hotel site"), t("Does not answer on 127.0.0.1:85.").into(), Some(Fix::RestartNginx)),
-            _ if answers(status) => line(Status::Ok, t("Hotel site"), tf("Answers on 127.0.0.1:85 (HTTP {code}).", &[("code", &code)]), None),
-            _ => line(Status::Problem, t("Hotel site"), tf("Answers HTTP {code} instead of 200.", &[("code", &code)]), Some(Fix::RestartNginx)),
-        });
-        return;
-    };
-    let cms = facts.cms_name.clone().unwrap_or_else(|| "CMS".into());
-    let port = port.to_string();
-    let values = [("cms", cms.as_str()), ("port", port.as_str()), ("code", code.as_str())];
-    lines.push(match status {
-        0 => line(Status::Problem, t("Hotel site"), tf("{cms} does not answer on 127.0.0.1:{port}, where Traefik sends the site.", &values), Some(Fix::RestartNginx)),
-        _ if answers(status) => line(Status::Ok, t("Hotel site"), tf("{cms} answers on 127.0.0.1:{port} (HTTP {code}), where Traefik sends the site.", &values), None),
-        _ => line(Status::Problem, t("Hotel site"), tf("{cms} on 127.0.0.1:{port} answers HTTP {code} instead of 200.", &values), None),
-    });
-    if let Some(client) = facts.client_status {
-        let code = client.to_string();
-        lines.push(match client {
-            0 => line(Status::Problem, t("Octane client"), t("Does not answer on 127.0.0.1:85/client/.").into(), Some(Fix::RestartNginx)),
-            _ if answers(client) => line(Status::Ok, t("Octane client"), tf("Answers on 127.0.0.1:85/client/ (HTTP {code}).", &[("code", &code)]), None),
-            _ => line(Status::Problem, t("Octane client"), tf("127.0.0.1:85/client/ answers HTTP {code} instead of 200.", &[("code", &code)]), Some(Fix::RestartNginx)),
-        });
-    }
-}
-
-/// ufw is on: are 80/443 open the way web access says (only Cloudflare's ranges behind Cloudflare, otherwise everyone),
-/// and is Polaris' 2096 closed to everyone but the websocket proxy?
-fn firewall_line(facts: &Facts) -> Line {
-    let rerun = t("Run the Web access or Harden step again: they set the rules for 80 and 443 to the Cloudflare choice (the websocket proxy's rules stay).");
-    if facts.cloudflare && facts.web_open_to_all {
-        line(Status::Problem, t("Firewall"), format!("{} {rerun}", t("Behind Cloudflare, but ports 80 and 443 are open to everyone: visitors can go around Cloudflare.")), None)
-    } else if facts.cloudflare && facts.cloudflare_web_rules == 0 {
-        line(Status::Warning, t("Firewall"), format!("{} {rerun}", t("Behind Cloudflare, but no rule lets Cloudflare's ranges reach ports 80 and 443.")), None)
-    } else if !facts.cloudflare && facts.cloudflare_web_rules > 0 && !facts.web_open_to_all {
-        line(Status::Problem, t("Firewall"), format!("{} {rerun}", t("Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare.")), None)
-    } else if facts.polaris_open_to_all {
-        line(
-            Status::Warning,
-            t("Firewall"),
-            t("Port 2096 (Polaris) is open to everyone; only the websocket proxy needs it. Run the Harden step again.").into(),
-            None,
-        )
-    } else if facts.cloudflare {
-        line(Status::Ok, t("Firewall"), t("ufw is on; ports 80 and 443 only for Cloudflare.").into(), None)
-    } else {
-        line(Status::Ok, t("Firewall"), t("ufw is on.").into(), None)
-    }
-}
-
 /// One line of the result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -154,7 +94,14 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
     service(&mut lines, "MariaDB", facts.mariadb, Some(Fix::RestartMariaDb));
     service(&mut lines, "NGINX", facts.nginx, Some(Fix::RestartNginx));
     service(&mut lines, "PHP-FPM 8.5", facts.php_fpm, Some(Fix::RestartNginx));
-    hotel_site(&mut lines, facts);
+    match facts.hotel_status {
+        Some(200) => lines.push(line(Status::Ok, t("Hotel site"), t("Answers on 127.0.0.1:85 (HTTP 200).").into(), None)),
+        Some(0) => lines.push(line(Status::Problem, t("Hotel site"), t("Does not answer on 127.0.0.1:85.").into(), Some(Fix::RestartNginx))),
+        Some(code) => {
+            lines.push(line(Status::Problem, t("Hotel site"), tf("Answers HTTP {code} instead of 200.", &[("code", &code.to_string())]), Some(Fix::RestartNginx)))
+        }
+        None => {}
+    }
     if facts.docker == Service::Stopped {
         lines.push(line(Status::Problem, "Docker", t("Not running: Traefik and the addons in Docker are down. On the server: systemctl start docker").into(), None));
     }
@@ -233,7 +180,7 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
         lines.push(line(Status::Warning, t("Reboot"), t("The server needs a reboot for its updates (a new kernel). In the SSH terminal: sudo reboot").into(), None));
     }
     match (facts.ufw_installed, facts.ufw_active) {
-        (true, true) => lines.push(firewall_line(facts)),
+        (true, true) => lines.push(line(Status::Ok, t("Firewall"), t("ufw is on.").into(), None)),
         (true, false) => lines.push(line(Status::Warning, t("Firewall"), t("ufw is off: every port is reachable.").into(), Some(Fix::EnableFirewall))),
         (false, _) => lines.push(line(Status::Warning, t("Firewall"), t("ufw is not installed: the Harden step sets it up.").into(), None)),
     }
@@ -401,37 +348,6 @@ mod tests {
         // MariaDB runs and has no backup yet.
         assert_eq!(lines.iter().find(|l| l.title == "Database backup").unwrap().fix, Some(Fix::BackupDatabase));
         assert!(lines.windows(2).all(|w| w[0].status <= w[1].status));
-    }
-
-    #[test]
-    fn a_cms_on_its_own_port_is_checked_there() {
-        // The site on 85 answers 404 on / with a CMS on its own port: that is not a problem.
-        let lines = classify(&facts("nginx=active\ncms_port=88\ncms_name=Octane CMS\nhotel=200\nclient=200\n"));
-        let site = lines.iter().find(|l| l.title == "Hotel site").unwrap();
-        assert_eq!(site.status, Status::Ok);
-        assert!(site.detail.contains("Octane CMS") && site.detail.contains("127.0.0.1:88"), "{}", site.detail);
-        assert_eq!(lines.iter().find(|l| l.title == "Octane client").unwrap().status, Status::Ok);
-        let lines = classify(&facts("nginx=active\ncms_port=88\ncms_name=AtomCMS\nhotel=302\nclient=404\n"));
-        assert_eq!(lines.iter().find(|l| l.title == "Hotel site").unwrap().status, Status::Ok);
-        let client = lines.iter().find(|l| l.title == "Octane client").unwrap();
-        assert_eq!((client.status, client.fix), (Status::Problem, Some(Fix::RestartNginx)));
-        let lines = classify(&facts("nginx=active\ncms_port=88\nhotel=0\nclient=200\n"));
-        assert!(lines.iter().find(|l| l.title == "Hotel site").unwrap().detail.contains("CMS does not answer on 127.0.0.1:88"));
-    }
-
-    #[test]
-    fn the_firewall_follows_the_cloudflare_choice() {
-        let firewall = |output: &str| classify(&facts(output)).into_iter().find(|l| l.title == "Firewall").unwrap();
-        let open = firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebopen=yes\nwebcf=15\n");
-        assert_eq!(open.status, Status::Problem);
-        assert!(open.detail.contains("open to everyone"), "{}", open.detail);
-        assert_eq!(firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=0\n").status, Status::Warning);
-        assert_eq!(firewall("ufw_installed=yes\nufw=yes\nwebcf=15\n").status, Status::Problem);
-        assert_eq!(firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=15\npolarisopen=yes\n").status, Status::Warning);
-        let good = firewall("ufw_installed=yes\nufw=yes\ncloudflare=yes\nwebcf=15\n");
-        assert_eq!(good.status, Status::Ok);
-        assert!(good.detail.contains("Cloudflare"));
-        assert_eq!(firewall("ufw_installed=yes\nufw=yes\nwebopen=yes\n").status, Status::Ok);
     }
 
     #[test]

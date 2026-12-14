@@ -29,20 +29,11 @@ pub struct HardenState {
     pub ssh_ports: Vec<i32>,
     pub maria_db_open: bool,
     pub sysctl_configured: bool,
-    /// Ubuntu 26.04's AppArmor profile for `who` denies the user database: every `who` (Tools → Server status runs it)
-    /// fills the kernel log with denials until [`fix_apparmor_who`] runs.
-    pub who_blocked: bool,
     pub whitelist: Option<String>,
     pub ip_header: Option<String>,
     pub firewall_log_separate: bool,
     pub trusted_proxies: Option<String>,
     pub nginx_real_ip_cloudflare: bool,
-    /// ufw lets everyone reach 80/443 (80/tcp, 443/tcp, 80,443/tcp or an NGINX profile from Anywhere).
-    pub web_open_to_all: bool,
-    /// The rules that let one of Cloudflare's ranges reach 80/443.
-    pub cloudflare_web_rules: i64,
-    /// ufw lets everyone reach Polaris' port 2096 (only the websocket proxy's addresses should, or nobody).
-    pub polaris_open_to_all: bool,
 }
 
 impl HardenState {
@@ -57,28 +48,10 @@ impl HardenState {
             && self.deny_incoming
             && !self.maria_db_open
             && self.sysctl_configured
-            && !self.who_blocked
             && self.whitelist == self.expected_whitelist()
             && self.ip_header.as_deref() == Some("X-Forwarded-For")
             && self.firewall_log_separate
             && self.visitor_ips_readable()
-            && self.web_rules_follow_site()
-            && !self.polaris_open_to_all
-    }
-
-    /// Behind Cloudflare only Cloudflare's ranges may reach 80/443, otherwise everyone. A firewall set up before the
-    /// Cloudflare choice changed keeps the old rules until this step or the Web access step runs again.
-    pub fn web_rules_follow_site(&self) -> bool {
-        match &self.site {
-            Some(site) if self.ufw_active => {
-                if site.cloudflare {
-                    !self.web_open_to_all && self.cloudflare_web_rules > 0
-                } else {
-                    self.web_open_to_all
-                }
-            }
-            _ => true,
-        }
     }
 
     /// Behind Cloudflare, Polaris and NGINX must trust Cloudflare's ranges to see the visitor instead of Cloudflare.
@@ -133,9 +106,7 @@ echo "deny=$(echo "$status" | grep -q 'deny (incoming)' && echo yes)"
 # sshd's listeners plus its configured ports. On Ubuntu 24.04+ systemd holds the socket through ssh.socket.
 echo "ssh=$( (ss -Hltnp 2>/dev/null | grep -E '"sshd"|ssh.socket' | awk '{print $4}' | sed 's/.*://'; sshd -T 2>/dev/null | awk '$1=="port" {print $2}') | sort -un | tr '\n' ' ')"
 echo "mariadb=$(echo "$status" | grep -qE '^3306[/ ].*ALLOW' && echo open)"
-{{FirewallWebCheck}}
 echo "sysctl=$({{sysctlCheck}} && echo yes)"
-{{WhoCheck}}
 # The firewall's messages only in /var/log/ufw.log: "& stop" is on in rsyslog's ufw file (no file, no rsyslog: fine).
 f={{UfwRsyslog}}
 echo "ufwlog=$([ ! -f "$f" ] || grep -qE '^[[:space:]]*&[[:space:]]*stop' "$f" && echo yes)"
@@ -147,18 +118,6 @@ if [ -n "$db" ]; then
   echo "ipheader=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header'" 2>/dev/null)"
   echo "trusted=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.ip.header.trusted'" 2>/dev/null)"
 fi"#;
-
-// Needs $status (ufw status verbose).
-const FIREWALL_WEB_CHECK: &str = r#"# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and Polaris' 2096 for everyone (the websocket proxy's rules name addresses).
-echo "webopen=$(echo "$status" | grep -qE '^((80|443|80,443)(/tcp)?|Nginx (Full|HTTP|HTTPS))( \(Nginx [A-Za-z]+\))?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)"
-echo "webcf=$(echo "$status" | grep -cE '^(80|443|80,443)(/tcp)?( \(v6\))? +ALLOW.*# Cloudflare')"
-echo "polarisopen=$(echo "$status" | grep -qE '^{{PolarisPort}}(/tcp)?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)""#;
-
-/// Shell lines that print webopen, webcf and polarisopen from `$status` (the output of `ufw status verbose`): what
-/// [`HardenState::web_rules_follow_site`] and the health check compare with the Cloudflare choice.
-pub fn firewall_web_check() -> String {
-    fill(FIREWALL_WEB_CHECK, &[("PolarisPort", web_access::POLARIS_PORT)])
-}
 
 /// The SSH ports from a space separated list; anything that is not a positive number is dropped.
 pub(crate) fn ports_from(text: Option<&str>) -> Vec<i32> {
@@ -185,9 +144,7 @@ pub async fn inspect(server: &dyn Server) -> Result<HardenState> {
         INSPECT,
         &[
             ("TraefikDirectory", web_access::traefik_directory()),
-            ("FirewallWebCheck", &firewall_web_check()),
             ("sysctlCheck", &sysctl_check),
-            ("WhoCheck", WHO_CHECK),
             ("UfwRsyslog", UFW_RSYSLOG),
             ("RealIpFile", hotel_site::REAL_IP_FILE),
             ("HotelSiteFile", hotel_site::file()),
@@ -206,15 +163,11 @@ fn state_from(values: &ScriptValues) -> HardenState {
         ssh_ports: ports_from(values.get("ssh")),
         maria_db_open: values.get("mariadb") == Some("open"),
         sysctl_configured: values.yes("sysctl"),
-        who_blocked: values.yes("whoblocked"),
         whitelist: values.string("whitelist"),
         ip_header: values.string("ipheader"),
         firewall_log_separate: values.yes("ufwlog"),
         trusted_proxies: values.string("trusted"),
         nginx_real_ip_cloudflare: values.yes("realipcf"),
-        web_open_to_all: values.yes("webopen"),
-        cloudflare_web_rules: values.int("webcf"),
-        polaris_open_to_all: values.yes("polarisopen"),
     }
 }
 
@@ -354,56 +307,6 @@ pub async fn configure_sysctl(server: &dyn Server, log: Log<'_>) -> Result<()> {
     script::run(server, &script::with_prelude(&body), log, "Changing the TCP settings failed", None).await
 }
 
-// The who profile (Ubuntu 26.04) is a problem while it is loaded, not fixed by this step or switched off, and either
-// lacks the user database or has been denied it (the kernel log of the last week).
-const WHO_CHECK: &str = r#"p=/etc/apparmor.d/who
-if [ -f "$p" ] && [ ! -e /etc/apparmor.d/disable/who ] && ! grep -qs 'All-in-1 Manager' /etc/apparmor.d/local/who; then
-  if ! grep -qsE 'abstractions/nameservice|/etc/passwd' "$p" \
-     || journalctl -k --since '-7 days' --no-pager 2>/dev/null | grep -q 'apparmor="DENIED".*profile="who"'; then
-    echo "whoblocked=yes"
-  fi
-fi"#;
-
-const FIX_APPARMOR_WHO: &str = r#"p=/etc/apparmor.d/who
-local=/etc/apparmor.d/local/who
-if [ ! -f "$p" ] || ! command -v apparmor_parser >/dev/null 2>&1; then
-  echo "  No AppArmor profile for who: nothing to change"
-  exit 0
-fi
-echo "> AppArmor: who may read the user database (/etc/passwd, /etc/nsswitch.conf)"
-disable_who() {
-  install -d -m 755 /etc/apparmor.d/disable
-  ln -sf "$p" /etc/apparmor.d/disable/who
-  apparmor_parser -R "$p" >/dev/null 2>&1 || true
-  echo "  The AppArmor profile of who is switched off (/etc/apparmor.d/disable/who); the other profiles stay"
-}
-if grep -qE '^[[:space:]]*#?include( if exists)? <local/who>' "$p"; then
-  install -d -m 755 /etc/apparmor.d/local
-  if ! grep -qs 'All-in-1 Manager' "$local"; then
-    cp -p "$local" "$local.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
-    printf '%s\n' '# All-in-1 Manager: who may read the user database (Ubuntu 26.04 denies it, and every who fills the kernel log).' \
-      'include <abstractions/nameservice>' >> "$local"
-  fi
-  if out=$(apparmor_parser -r "$p" 2>&1); then
-    echo "  $local: include <abstractions/nameservice>; the profile is reloaded"
-  else
-    echo "$out" | sed 's/^/  /'
-    echo "  The profile does not load with that line: taking it out again"
-    sed -i '/All-in-1 Manager: who may read/,+1d' "$local"
-    disable_who
-  fi
-else
-  echo "  The profile has no local/who include"
-  disable_who
-fi"#;
-
-/// Lets `who` read the user database under Ubuntu 26.04's AppArmor profile, through the profile's local include
-/// (the shipped profile is not changed); a profile without that include, or one that does not load with it, is
-/// switched off instead. Nothing happens without that profile.
-pub async fn fix_apparmor_who(server: &dyn Server, log: Log<'_>) -> Result<()> {
-    script::run(server, &script::with_prelude(FIX_APPARMOR_WHO), log, "Changing the AppArmor profile of who failed", None).await
-}
-
 /// Restricts ws.whitelist to the hotel and trusts X-Forwarded-For, which Traefik sets; behind Cloudflare also
 /// Cloudflare's ranges, so Polaris reads past the Cloudflare hop to the visitor.
 pub async fn configure_polaris(server: &dyn Server, site: &WebAccessSettings, log: Log<'_>) -> Result<bool> {
@@ -424,7 +327,7 @@ mod tests {
 
     const OUTPUT: &str = "conf_ADDRESS=www.hotel.example.com\nconf_SCHEME=https\nconf_CLOUDFLARE=yes\nactive=yes\ndeny=yes\n\
 ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\n\
-trusted=173.245.48.0/20\nwebcf=15\n";
+trusted=173.245.48.0/20\n";
 
     #[test]
     fn parses_the_state() {
@@ -444,25 +347,13 @@ trusted=173.245.48.0/20\nwebcf=15\n";
         assert!(!HardenState { maria_db_open: true, ..base.clone() }.is_complete());
         assert!(!HardenState { ip_header: None, ..base.clone() }.is_complete());
         assert!(!HardenState { whitelist: Some("www.hotel.example.com".into()), ..base.clone() }.is_complete());
-        // Behind Cloudflare, but 443 still open to everyone (the firewall from before the choice), or no Cloudflare rules.
-        assert!(!HardenState { web_open_to_all: true, ..base.clone() }.web_rules_follow_site());
-        assert!(!HardenState { cloudflare_web_rules: 0, ..base.clone() }.is_complete());
-        assert!(!HardenState { polaris_open_to_all: true, ..base.clone() }.is_complete());
-        assert!(!HardenState { who_blocked: true, ..base.clone() }.is_complete());
-        assert!(state_from(&ScriptValues::parse("whoblocked=yes")).who_blocked);
-        // Without Cloudflare everyone must reach 80/443.
-        let mut open = base.clone();
-        open.site.as_mut().unwrap().cloudflare = false;
-        assert!(!open.web_rules_follow_site());
-        open.web_open_to_all = true;
-        assert!(open.web_rules_follow_site());
         let none = state_from(&ScriptValues::parse("active=yes"));
         assert_eq!(none.site, None);
         assert_eq!(none.expected_whitelist(), None);
         assert!(none.visitor_ips_readable());
         assert!(!none.is_complete());
         // Without Cloudflare the trusted proxies do not matter.
-        let plain = state_from(&ScriptValues::parse(&OUTPUT.replace("conf_CLOUDFLARE=yes", "conf_CLOUDFLARE=no").replace("realipcf=yes", "").replace("webcf=15", "webopen=yes")));
+        let plain = state_from(&ScriptValues::parse(&OUTPUT.replace("conf_CLOUDFLARE=yes", "conf_CLOUDFLARE=no").replace("realipcf=yes", "")));
         assert!(plain.visitor_ips_readable());
         assert!(plain.is_complete());
     }

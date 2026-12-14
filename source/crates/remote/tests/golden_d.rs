@@ -5,7 +5,6 @@ mod common;
 use aio_core::keys::AuthorizedKey;
 use aio_remote::crowdsec::{self, CrowdSecSettings, CrowdSecState};
 use aio_remote::fail2ban::{self, Fail2BanSettings, Fail2BanState};
-use aio_remote::firewall;
 use aio_remote::harden::{self, HardenState};
 use aio_remote::recorder::Recorder;
 use aio_remote::root_authorized_keys::{self, AuthorizedKeysMode};
@@ -81,7 +80,7 @@ dns={} dnscf={} client={} complete={} problem={}",
 
 fn describe_harden(s: &HardenState) -> String {
     format!(
-        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} webopen={} webcf={} polarisopen={} webrules={} whoblocked={} expected={} readable={} complete={}",
+        "site={} active={} deny={} ssh=[{}] mariadb={} sysctl={} whitelist={} ipheader={} ufwlog={} trusted={} realipcf={} expected={} readable={} complete={}",
         or_null(s.site.as_ref().map(|s| s.address.as_str())),
         yes_no(s.ufw_active),
         yes_no(s.deny_incoming),
@@ -93,11 +92,6 @@ fn describe_harden(s: &HardenState) -> String {
         yes_no(s.firewall_log_separate),
         or_null(s.trusted_proxies.as_deref()),
         yes_no(s.nginx_real_ip_cloudflare),
-        yes_no(s.web_open_to_all),
-        s.cloudflare_web_rules,
-        yes_no(s.polaris_open_to_all),
-        yes_no(s.web_rules_follow_site()),
-        yes_no(s.who_blocked),
         or_null(s.expected_whitelist().as_deref()),
         yes_no(s.visitor_ips_readable()),
         yes_no(s.is_complete())
@@ -134,7 +128,7 @@ fn cloudflare() -> WebAccessSettings {
 }
 
 const HARDEN_OUTPUT: &str = "conf_ADDRESS=www.hotel.example.com\nconf_SCHEME=https\nconf_CLOUDFLARE=yes\nactive=yes\ndeny=yes\n\
-ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\ntrusted=173.245.48.0/20\nwebcf=15\n";
+ssh=22 2222 abc 0 \nmariadb=\nsysctl=yes\nufwlog=yes\nrealipcf=yes\nwhitelist=hotel.example.com\nipheader=X-Forwarded-For\ntrusted=173.245.48.0/20\n";
 
 #[tokio::test]
 async fn harden_scenarios() {
@@ -144,47 +138,6 @@ async fn harden_scenarios() {
         Ok(())
     })
     .await;
-    check(
-        "firewall_inspect",
-        answer(&[
-            (
-                "ufw show added",
-                "installed=yes\nactive=yes\nmanaged=yes\nssh=22 \nrule=limit 22/tcp comment 'Rate limit for openssh server'\n\
-rule=allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare'\nrule=deny from 198.51.100.7\n",
-            ),
-            ("SSH_CLIENT", "client=203.0.113.9\n"),
-        ]),
-        |s| async move {
-            let state = firewall::inspect(&*s).await?;
-            result(
-                &s,
-                &format!(
-                    "installed={} active={} managed={} ssh={:?} client={}",
-                    yes_no(state.installed),
-                    yes_no(state.active),
-                    yes_no(state.managed),
-                    state.ssh_ports,
-                    or_null(state.client_ip.as_deref())
-                ),
-            );
-            for rule in &state.rules {
-                result(&s, &format!("{} | delete={}", rule.text, or_null(rule.delete.as_deref())));
-            }
-            Ok(())
-        },
-    )
-    .await;
-    check("firewall_apply", None, |s| async move {
-        let state = firewall::parse_state("rule=allow 8080 comment 'old'\nrule=allow 'Nginx Full'\n");
-        let removed: Vec<&firewall::Rule> = state.rules.iter().collect();
-        let add = [
-            firewall::NewRule { action: "allow".into(), port: "27000:27015".into(), protocol: "udp".into(), from: String::new(), comment: "Game".into() },
-            firewall::NewRule { action: "deny".into(), port: String::new(), protocol: String::new(), from: "198.51.100.7".into(), comment: String::new() },
-        ];
-        firewall::apply(&*s, &removed, &add, &log).await
-    })
-    .await;
-    check("firewall_sync_cloudflare", None, |s| async move { firewall::sync_cloudflare(&*s, &log).await }).await;
     check("harden_inspect_empty", None, |s| async move {
         let state = harden::inspect(&*s).await?;
         result(&s, &describe_harden(&state));
@@ -226,7 +179,6 @@ rule=allow from 173.245.48.0/20 to any port 80,443 proto tcp comment 'Cloudflare
     .await;
     check("harden_disable_firewall", None, |s| async move { harden::disable_firewall(&*s, &log).await }).await;
     check("harden_configure_sysctl", None, |s| async move { harden::configure_sysctl(&*s, &log).await }).await;
-    check("harden_fix_apparmor_who", None, |s| async move { harden::fix_apparmor_who(&*s, &log).await }).await;
 }
 
 /// Needs web_access::polaris_trusted_proxies and emulator::set_settings from other groups.

@@ -13,7 +13,7 @@ mod modals;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aio_remote::server_status::{ImageStatus, RepositoryUpdate, SystemUpdates};
+use aio_remote::server_status::{ImageStatus, RepositoryUpdate};
 use aio_remote::{Server, ServerError};
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -54,7 +54,6 @@ enum Tool {
     RestartTraefik,
     RestartAll,
     FixVisitorIps,
-    FirewallRules,
     EnableFirewall,
     DisableFirewall,
     Fail2Ban,
@@ -92,7 +91,6 @@ impl Tool {
             Tool::RestartTraefik => (n("Restart Traefik"), n("The Docker container on 80/443"), Icon::Swap),
             Tool::RestartAll => (n("Restart all"), n("MariaDB, emulator, NGINX, Traefik"), Icon::Play),
             Tool::FixVisitorIps => (n("Fix visitor IPs"), n("The players' real IP behind Cloudflare: Traefik, NGINX and Polaris"), Icon::Globe),
-            Tool::FirewallRules => (n("Firewall rules"), n("See, add and remove ufw rules (ports, addresses); SSH stays open for you"), Icon::Shield),
             Tool::EnableFirewall => (n("Enable firewall"), n("ufw on: SSH, 80 and 443 only (the Harden step's rules)"), Icon::Shield),
             Tool::DisableFirewall => (n("Disable firewall"), n("ufw off: every port is reachable again"), Icon::Alert),
             Tool::Fail2Ban => (n("Whitelist and bans"), n("Edit the addresses that are never banned; see and lift SSH bans"), Icon::Shield),
@@ -110,7 +108,7 @@ impl Tool {
             Tool::RefreshClientCache => (n("Refresh client cache"), n("gamedata.version set to now: every client loads the gamedata again at its next start"), Icon::History),
             Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
             Tool::UpdateAtomCms => (n("Update AtomCMS"), n("git pull, composer install, migrations, theme build"), Icon::Puzzle),
-            Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm install, build, restart the service"), Icon::Puzzle),
+            Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm ci, build, restart the service"), Icon::Puzzle),
             Tool::UpdateTraefik => (n("Update Traefik"), n("The newest traefik:v3 image (Docker Hub)"), Icon::Swap),
             Tool::UpdateGitea => (n("Update Gitea"), n("The newest Gitea (gitea/gitea:latest); the repositories stay"), Icon::Git),
             Tool::UpdateCrowdSec => (n("Update CrowdSec"), n("The newest image and detection rules; bans and enrollment stay"), Icon::Shield),
@@ -143,7 +141,7 @@ const SECTIONS: [(&str, &[Tool]); 8] = [
     (n("Status"), &[Tool::HealthCheck, Tool::ServerStatus, Tool::EmulatorMonitor, Tool::Terminal]),
     (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll]),
     (n("Visitors"), &[Tool::FixVisitorIps]),
-    (n("Firewall"), &[Tool::FirewallRules, Tool::EnableFirewall, Tool::DisableFirewall]),
+    (n("Firewall"), &[Tool::EnableFirewall, Tool::DisableFirewall]),
     (n("Fail2Ban"), &[Tool::Fail2Ban]),
     (n("CrowdSec"), &[Tool::CrowdSec]),
     (n("Database"), &[Tool::BackupDatabase, Tool::ImportDatabase, Tool::ImportPlus, Tool::FurnitureLanguage, Tool::CheckMultiheight, Tool::RecoverSqlPassword]),
@@ -206,7 +204,6 @@ struct State {
     last_for: Option<usize>,
     last_updates: Option<Vec<RepositoryUpdate>>,
     last_images: Option<Vec<ImageStatus>>,
-    last_system: Option<SystemUpdates>,
     settings_result: Option<Banner>,
     modal: Option<modals::Modal>,
 }
@@ -275,12 +272,6 @@ impl ToolsView {
         self.start_tool(Tool::for_component(component), shared);
     }
 
-    /// apt-get upgrade on the server (the dashboard's Operating system row).
-    pub fn update_system(&mut self, shared: &Shared) {
-        self.page = Page::Tools;
-        self.start_tool(Tool::UpdateSystem, shared);
-    }
-
     /// Restarts a Docker service so it runs the newer image that is already downloaded (no Docker Hub needed). Only
     /// Traefik has a restart tool; the others are updated, which recreates them from the downloaded image too.
     pub fn restart(&mut self, component: Component, shared: &Shared) {
@@ -297,11 +288,6 @@ impl ToolsView {
     /// The last Docker image check for this login.
     pub fn last_images(&self) -> Option<Vec<ImageStatus>> {
         self.state.lock().last_images.clone()
-    }
-
-    /// The last operating system check for this login (None: not checked, or the check failed).
-    pub fn last_system(&self) -> Option<SystemUpdates> {
-        self.state.lock().last_system.clone()
     }
 
     /// Fetches GitHub again (the dashboard's Check again), without a run panel.
@@ -632,7 +618,6 @@ impl View for ToolsView {
                 state.last_for = None;
                 state.last_updates = None;
                 state.last_images = None;
-                state.last_system = None;
                 state.captions.clear();
                 state.updates_text.clear();
                 state.updates_warning = false;
@@ -717,16 +702,12 @@ async fn check_quietly(shared: &Shared, state: &SharedState, server: &Arc<dyn Se
     }
     let result = async {
         // Both wait on the network (git fetch, Docker Hub): at the same time.
-        let (updates, images, system) = tokio::join!(
-            aio_remote::server_status::updates(server.as_ref()),
-            load_images(server.as_ref()),
-            load_system(server.as_ref())
-        );
-        anyhow::Ok((updates?, images?, system))
+        let (updates, images) = tokio::join!(aio_remote::server_status::updates(server.as_ref()), load_images(server.as_ref()));
+        anyhow::Ok((updates?, images?))
     }
     .await;
     match result {
-        Ok((updates, images, system)) => show_updates(shared, state, server, updates, images, system),
+        Ok((updates, images)) => show_updates(shared, state, server, updates, images),
         Err(error) => {
             let mut s = state.lock();
             s.updates_text = tf("Could not check for updates: {message}", &[("message", &step::error_message(&error))]);
@@ -746,20 +727,8 @@ async fn load_images(server: &dyn Server) -> anyhow::Result<Vec<ImageStatus>> {
     }
 }
 
-/// The operating system's updates for the dashboard; a failed check (no sudo, apt busy) only leaves the row unchecked.
-async fn load_system(server: &dyn Server) -> Option<SystemUpdates> {
-    aio_remote::server_status::system_updates(server).await.ok()
-}
-
 /// Puts what the check found on the update tiles and on the line under them, and refreshes the dashboard's card.
-fn show_updates(
-    shared: &Shared,
-    state: &SharedState,
-    server: &Arc<dyn Server>,
-    updates: Vec<RepositoryUpdate>,
-    images: Vec<ImageStatus>,
-    system: Option<SystemUpdates>,
-) {
+fn show_updates(shared: &Shared, state: &SharedState, server: &Arc<dyn Server>, updates: Vec<RepositoryUpdate>, images: Vec<ImageStatus>) {
     // A check that finished after the login changed belongs to the old login.
     if shared.session().map(|s| session_id(&s)) != Some(session_id(server)) {
         return;
@@ -774,7 +743,6 @@ fn show_updates(
         s.updates_warning = warning;
         s.last_updates = Some(updates);
         s.last_images = Some(images);
-        s.last_system = system;
         s.last_for = Some(session_id(server));
     }
     shared.request(Request::ReloadVersions);

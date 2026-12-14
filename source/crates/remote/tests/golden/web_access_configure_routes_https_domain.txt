@@ -145,7 +145,7 @@ cat > "$t/dynamic/hotel.yml" <<'EOF'
 http:
   routers:
     polaris:
-      rule: "Host(`hotel.example.com`) && (PathPrefix(`/ws`) || PathPrefix(`/api`))"
+      rule: "Host(`hotel.example.com`) && (PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathPrefix(`/profile-images/`) || PathPrefix(`/api`))"
       entryPoints: [websecure]
       service: polaris
       priority: 100

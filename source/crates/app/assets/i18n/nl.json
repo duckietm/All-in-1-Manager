@@ -1609,7 +1609,6 @@
   "Threads": "Threads",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Vink aan dat je de waarschuwing begrijpt: zonder je SSH-sleutel kom je alleen nog binnen via de console van je hostingprovider.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Vink het vakje aan om te bevestigen dat de catalogus op de server vervangen mag worden.",
-  "Timezone (config.ini serverTimezone)": "Tijdzone (config.ini serverTimezone)",
   "To upload": "Te uploaden",
   "Tools": "Tools",
   "Top of the graph: {top} · last {minutes} minutes": "Bovenkant van de grafiek: {top} · laatste {minutes} minuten",
@@ -4594,5 +4593,7 @@
   "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Downloadt de huidige IP-bereiken van Cloudflare en maakt de {count} Cloudflare-regels voor 80/443 daaraan gelijk: nieuwe bereiken worden toegevoegd, bereiken die Cloudflare niet meer gebruikt verwijderd. Wat je hier hebt aangevinkt of toegevoegd wordt eerst opgeslagen. De wekelijkse Cloudflare-verversing doet hetzelfde.",
   "Sync Cloudflare IPs": "Cloudflare-IP's synchroniseren",
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "De firewall heeft geen Cloudflare-regels: iedereen kan 80 en 443 bereiken. Webtoegang → achter Cloudflare zet de Cloudflare-regels op.",
-  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "de badge-afbeeldingen (<code>.gif); de emulator zet de eigen badges van het hotel hier ook neer"
+  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "de badge-afbeeldingen (<code>.gif); de emulator zet de eigen badges van het hotel hier ook neer",
+  "Timezone (config.ini db.params)": "Tijdzone (config.ini db.params)",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Een geluid wordt aangeduid met zijn klassenaam, die de client in de assets van het hotel opzoekt, of met een eigen adres: een van beide is genoeg."
 }

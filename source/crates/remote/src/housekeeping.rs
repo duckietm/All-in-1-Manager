@@ -748,19 +748,53 @@ pub struct Sound {
 
 pub const MAX_SOUND_NAME: usize = 64;
 pub const MAX_SOUND_URL: usize = 255;
+pub const MAX_SOUND_CLASSNAME: usize = 64;
 pub const MAX_COOLDOWN: i64 = 3600;
 
+/// Polaris' `SoundboardClassnamePolicy`: a pad's class name ends up in a URL path segment, so only letters, digits,
+/// `_` and `-`, up to 64 of them. The emulator lowercases it, and so does [`save_sound`].
+fn classname_allowed(value: &str) -> bool {
+    let name = value.trim();
+    (1..=MAX_SOUND_CLASSNAME).contains(&name.chars().count()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The scheme an address names, where it names one: `https` in `https://hotel/bell.mp3`, none in `/sounds/bell.mp3`
+/// (a colon further along a path, as in `/a/b:c`, is not one either).
+fn scheme_of(url: &str) -> Option<&str> {
+    let scheme = &url[..url.find(':')?];
+    let mut letters = scheme.chars();
+    let first = letters.next()?;
+    (first.is_ascii_alphabetic() && letters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))).then_some(scheme)
+}
+
+/// Polaris' `SoundboardUrlPolicy`: at most 255 characters, and http or https where it names a scheme at all (an
+/// address without one, `/sounds/bell.mp3`, is read against the hotel).
+fn sound_url_allowed(value: &str) -> bool {
+    let url = value.trim();
+    if url.is_empty() || url.chars().count() > MAX_SOUND_URL || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    scheme_of(url).is_none_or(|scheme| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+}
+
 impl Sound {
-    /// What the emulator's catalogue checks would refuse, or None.
+    /// What the emulator's catalogue checks would refuse, or None. These are Polaris' own checks
+    /// (`SoundboardManager.upsert` with the class name and address policies): a pad is addressed **either** by its
+    /// class name, which the client resolves in the hotel's sound manifest (`gamedata/SoundData.json`, as furniture
+    /// does), **or** by an address of its own, for a clip that lives outside the assets. Asking for both would refuse
+    /// the usual pad, whose sound is in the assets and has no address of its own.
     pub fn problem(&self) -> Option<String> {
-        if self.name.trim().is_empty() || self.name.trim().chars().count() > MAX_SOUND_NAME {
+        let name = self.name.trim();
+        let classname = self.classname.trim();
+        let url = self.url.trim();
+        if name.is_empty() || name.chars().count() > MAX_SOUND_NAME {
             Some(format!("A sound's name is 1 to {MAX_SOUND_NAME} characters."))
-        } else if self.url.trim().is_empty() || self.url.trim().chars().count() > MAX_SOUND_URL {
-            Some(format!("A sound's address is 1 to {MAX_SOUND_URL} characters."))
-        } else if !(self.url.trim().starts_with('/') || self.url.trim().starts_with("https://") || self.url.trim().starts_with("http://")) {
-            Some("A sound's address starts with / (on the hotel) or http(s)://.".into())
-        } else if !self.classname.trim().is_empty() && !self.classname.trim().chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-            Some("A class name has letters, digits, _ and - only.".into())
+        } else if !classname.is_empty() && !classname_allowed(classname) {
+            Some(format!("A class name is 1 to {MAX_SOUND_CLASSNAME} letters, digits, _ and -."))
+        } else if !url.is_empty() && !sound_url_allowed(url) {
+            Some(format!("A sound's address is at most {MAX_SOUND_URL} characters, on the hotel (/sounds/bell.mp3) or http(s)://."))
+        } else if classname.is_empty() && url.is_empty() {
+            Some("A sound needs a class name (its sound in the hotel's assets) or an address of its own.".into())
         } else if self.min_rank < 1 {
             Some("The lowest rank is at least 1.".into())
         } else if !(0..=MAX_COOLDOWN).contains(&self.cooldown_seconds) {
@@ -805,7 +839,8 @@ pub async fn sounds(session: &SqlSession, database: &str) -> Result<Vec<Sound>> 
 /// Saves a sound (a new one when id is 0), then the emulator loads the catalogue again (`updatesoundboard`).
 pub async fn save_sound(session: &SqlSession, database: &str, sound: &Sound) -> Result<i64> {
     let db = quote(database);
-    let classname = if sound.classname.trim().is_empty() { SqlValue::Null } else { SqlValue::Text(sound.classname.trim().to_string()) };
+    // Lowercased, as the emulator's own upsert stores it: the client looks the pad up in the manifest by that name.
+    let classname = if sound.classname.trim().is_empty() { SqlValue::Null } else { SqlValue::Text(sound.classname.trim().to_lowercase()) };
     let enabled = SqlValue::Int(i64::from(sound.enabled));
     if sound.id <= 0 {
         let sql = format!(
@@ -909,6 +944,19 @@ mod tests {
         assert_eq!(ok.problem(), None);
         assert!(Sound { url: "javascript:alert(1)".into(), ..ok.clone() }.problem().is_some());
         assert!(Sound { classname: "a b".into(), ..ok.clone() }.problem().is_some());
-        assert!(Sound { cooldown_seconds: -1, ..ok }.problem().is_some());
+        assert!(Sound { cooldown_seconds: -1, ..ok.clone() }.problem().is_some());
+
+        // The usual pad: its sound is in the hotel's assets, under a class name, and it has no address of its own.
+        let from_assets = Sound { name: "Bell".into(), classname: "snd_bell".into(), min_rank: 1, ..Sound::default() };
+        assert_eq!(from_assets.problem(), None);
+        // A class name as the staff typed it; save_sound stores it lowercased, as the emulator does.
+        assert_eq!(Sound { classname: "SND_Bell".into(), ..from_assets.clone() }.problem(), None);
+        // Neither of the two: the client would have nothing to play.
+        assert!(Sound { classname: String::new(), ..from_assets.clone() }.problem().is_some());
+        assert!(Sound { classname: "x".repeat(MAX_SOUND_CLASSNAME + 1), ..from_assets.clone() }.problem().is_some());
+        // An address with no scheme is read against the hotel, a colon further along its path and all.
+        assert_eq!(Sound { url: "/sounds/a/b:c.mp3".into(), ..ok.clone() }.problem(), None);
+        assert_eq!(Sound { url: "https://cdn.example.com/bell.mp3".into(), ..ok.clone() }.problem(), None);
+        assert!(Sound { url: "/sounds/with space.mp3".into(), ..ok }.problem().is_some());
     }
 }

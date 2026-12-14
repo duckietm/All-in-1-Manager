@@ -453,7 +453,7 @@ has, because Polaris writes it as `dev` and Octane and the Renderer as `Dev`.
 After the clones, **Next: Emulator** builds `/var/www/emulator/Emulator` and runs it as a service. On the intro
 page you choose:
 
-- **Timezone** for `config.ini` (`serverTimezone`): a dropdown with every IANA timezone the server knows
+- **Timezone** for `config.ini` (`timezone` in `db.params`): a dropdown with every IANA timezone the server knows
   (`timedatectl list-timezones`; this computer's list when the server has none), each with its current UTC
   offset. Type the first letters to jump. Defaults to **Europe/Amsterdam**, or the timezone already in `config.ini`.
 - **Memory** (`-Xmx`): 1–16 GB, defaulting to 4 GB (less on small servers; the server's RAM is shown).
@@ -485,9 +485,16 @@ What it does:
    - MariaDB account `emulator@localhost` with `ALL PRIVILEGES ON habbo.*` and a generated password, saved as
      `emulator_user` / `emulator_password` in `configuration/database/<server>/mariadb.txt` (sent over stdin).
    - `Emulator/config.ini` (`640 emulator:www-data`) from the repository's `config.ini.example`: `db.*` for the
-     emulator account, `db.params=?characterEncoding=utf8&useSSL=false&serverTimezone=<your timezone>`, and
+     emulator account, `db.params=?characterEncoding=utf8&timezone=<your timezone>`, `db.ssl.mode=auto` and
      generated secrets for `nitro.secure.master_key` and `login.remember.jwt.secret`. On a re-run only the
      database settings change; the rest of your `config.ini` is kept (with a `.bak-<date>` copy).
+
+     MariaDB Connector/J dropped `serverTimezone` in 3.0.3 and reads it as an unknown option, so the timezone was
+     never passed on: `timezone` is the name that replaced it. `db.ssl.mode=auto` leaves TLS to the emulator, which
+     connects to a database on the same machine without it and asks for a verified certificate for any other host;
+     Connector/J 4 turns TLS on by default, so an emulator built with it needs this to reach `127.0.0.1`. A `useSSL`
+     or `sslMode` written into `db.params` by hand counts as your own choice and wins over `db.ssl.mode`, so the
+     installer no longer writes one. An emulator from before the key ignores it, as it does any unknown key.
    - **New settings** of a newer emulator: every `key=value` that `config example/config.ini.example` has and your
      `config.ini` lacks is added at the end of `config.ini`, with the example's value and the comment above it,
      under `# Added by All-in-1 Manager from config.ini.example on <date>` (after a `.bak-<date>` copy). A setting
@@ -629,6 +636,14 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      `renderer-config.json.old` and `ui-config.json.old` as a backup (when a `.old` is already there:
      `.old-<time>`). This happens last, only when everything before it went well; the next build drops them from
      `dist/` too;
+   - **moves the settings a newer Octane renamed**: Octane's `configuration-keys.json` says which name replaced
+     which (`hc.disabled` became `hc.enabled`, `chat.styles.disabled` became `chat.styles.excluded` ...). Your value
+     moves to the new name where it stands, with the example's comment, and a switch that changed sense is turned over
+     with it, so the setting goes on meaning what you chose. This happens **before** the settings below are added:
+     without it, the new name would come in with the example's default beside the older one, and the client, which
+     reads the new name when both are there, would quietly drop your choice. Three cases are reported instead of
+     changed: a name you already set yourself (yours stands, the older one is named as one to take out), a name that
+     became one field of an object, and a switch whose value is not `true` or `false`;
    - **adds the settings a newer Octane brought**: every setting `config.example/<file>.jsonc` has and your
      `config/<file>.jsonc` lacks comes in with its comment and the example's value, right after the setting it follows in
      the example (your values, comments and own settings stay; the file is kept as `.bak-<time>`). A file
@@ -1948,7 +1963,13 @@ emulator without that command says so at the top; the lists still work.
 - **Bans**: the active bans (account, IP, machine) with who gave them, why and until when; **Revoke** lifts one.
 - **Support**: the open and picked-up help tickets; reply (and close) or close as resolved, useless or abusive.
 - **Soundboard**: the `soundboard_sounds` catalogue: add, edit, enable, order (up/down), delete, and tell the
-  emulator to load it again (`updatesoundboard`).
+  emulator to load it again (`updatesoundboard`). A pad is addressed **either** by its class name, which the client
+  resolves in the hotel's assets (`gamedata/SoundData.json`, as furniture does), **or** by an address of its own, for
+  a clip that lives outside the assets: one of the two is enough, and the usual pad has only a class name. The checks
+  are the emulator's own (`SoundboardManager.upsert`): a name of 1 to 64 characters, a class name of up to 64 letters,
+  digits, `_` and `-` (stored lowercased, as the emulator stores it, since the client looks the pad up by that name),
+  an address of at most 255 characters on the hotel or over http(s), a lowest rank of at least 1 and a cooldown of 0
+  to 3600 seconds.
 - **Habbo Club**: the **HC payday**. On every payday each HC member gets back a percentage of the credits spent in the
   catalogue since the last one, plus a **streak bonus** for days of HC in a row (the highest step reached counts); an
   offline member gets it at the next login. Set it on or off, the next payday (`YYYY-MM-DD HH:MM:SS`, server time), how

@@ -1609,7 +1609,6 @@
   "Threads": "Hilos",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Marca que entiendes el aviso: sin tu clave SSH la única forma de entrar es la consola de tu proveedor de hosting.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Marca la casilla para confirmar que el catálogo del servidor se puede reemplazar.",
-  "Timezone (config.ini serverTimezone)": "Zona horaria (config.ini serverTimezone)",
   "To upload": "Por subir",
   "Tools": "Herramientas",
   "Top of the graph: {top} · last {minutes} minutes": "Máximo de la gráfica: {top} · últimos {minutes} minutos",
@@ -4594,5 +4593,7 @@
   "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Descarga los rangos IP actuales de Cloudflare y ajusta a ellos las {count} reglas de Cloudflare para 80/443: se añaden los rangos nuevos y se quitan los que Cloudflare ya no usa. Lo marcado o añadido aquí se guarda primero. La actualización semanal de Cloudflare hace lo mismo.",
   "Sync Cloudflare IPs": "Sincronizar IP de Cloudflare",
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "El firewall no tiene reglas de Cloudflare: cualquiera llega a 80 y 443. Acceso web → detrás de Cloudflare configura las reglas de Cloudflare.",
-  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "las imágenes de las placas (<code>.gif); el emulador también añade aquí las placas propias del hotel"
+  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "las imágenes de las placas (<code>.gif); el emulador también añade aquí las placas propias del hotel",
+  "Timezone (config.ini db.params)": "Zona horaria (config.ini db.params)",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un sonido se indica con su nombre de clase, que el cliente busca en los recursos del hotel, o con una dirección propia: basta con uno de los dos."
 }

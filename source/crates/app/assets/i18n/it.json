@@ -1609,7 +1609,6 @@
   "Threads": "Thread",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Spunta che hai capito l'avviso: senza la tua chiave SSH l'unico modo per entrare è la console del tuo provider di hosting.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Spunta la casella per confermare che il catalogo sul server può essere sostituito.",
-  "Timezone (config.ini serverTimezone)": "Fuso orario (config.ini serverTimezone)",
   "To upload": "Da caricare",
   "Tools": "Strumenti",
   "Top of the graph: {top} · last {minutes} minutes": "Massimo del grafico: {top} · ultimi {minutes} minuti",
@@ -4594,5 +4593,7 @@
   "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Scarica gli intervalli IP attuali di Cloudflare e allinea a essi le {count} regole Cloudflare per 80/443: i nuovi intervalli vengono aggiunti, quelli che Cloudflare non usa più rimossi. Ciò che è spuntato o aggiunto qui viene salvato prima. L'aggiornamento settimanale di Cloudflare fa lo stesso.",
   "Sync Cloudflare IPs": "Sincronizza IP Cloudflare",
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Il firewall non ha regole Cloudflare: chiunque raggiunge 80 e 443. Accesso web → dietro Cloudflare imposta le regole Cloudflare.",
-  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "le immagini dei badge (<code>.gif); l'emulatore aggiunge qui anche i badge dell'hotel"
+  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "le immagini dei badge (<code>.gif); l'emulatore aggiunge qui anche i badge dell'hotel",
+  "Timezone (config.ini db.params)": "Fuso orario (config.ini db.params)",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un suono si indirizza con il nome della classe, che il client cerca negli asset dell'hotel, oppure con un indirizzo suo: basta uno dei due."
 }

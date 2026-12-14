@@ -1609,7 +1609,6 @@
   "Threads": "Threads",
   "Tick that you understand the warning: without your SSH key the only way in is the console of your hosting provider.": "Kreuze an, dass du die Warnung verstehst: ohne deinen SSH-Schlüssel kommst du nur noch über die Konsole deines Hosting-Anbieters rein.",
   "Tick the box to confirm that the catalogue on the server may be replaced.": "Setze den Haken, um zu bestätigen, dass der Katalog auf dem Server ersetzt werden darf.",
-  "Timezone (config.ini serverTimezone)": "Zeitzone (config.ini serverTimezone)",
   "To upload": "Hochzuladen",
   "Tools": "Tools",
   "Top of the graph: {top} · last {minutes} minutes": "Oben im Diagramm: {top} · letzte {minutes} Minuten",
@@ -4594,5 +4593,7 @@
   "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.": "Lädt Cloudflares aktuelle IP-Bereiche herunter und gleicht die {count} Cloudflare-Regeln für 80/443 daran an: Neue Bereiche kommen hinzu, Bereiche, die Cloudflare nicht mehr nutzt, werden entfernt. Was hier angehakt oder hinzugefügt ist, wird zuerst gespeichert. Die wöchentliche Cloudflare-Aktualisierung macht dasselbe.",
   "Sync Cloudflare IPs": "Cloudflare-IPs synchronisieren",
   "The firewall has no Cloudflare rules: it lets everyone reach 80 and 443. Web access → behind Cloudflare sets up the Cloudflare rules.": "Die Firewall hat keine Cloudflare-Regeln: Jeder erreicht 80 und 443. Webzugang → hinter Cloudflare richtet die Cloudflare-Regeln ein.",
-  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "die Badge-Bilder (<code>.gif); der Emulator legt hier auch die eigenen Badges des Hotels ab"
+  "the badge images (<code>.gif); the emulator adds the hotel's own badges here too": "die Badge-Bilder (<code>.gif); der Emulator legt hier auch die eigenen Badges des Hotels ab",
+  "Timezone (config.ini db.params)": "Zeitzone (config.ini db.params)",
+  "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Ein Klang wird über seinen Klassennamen angesprochen, den der Client in den Assets des Hotels sucht, oder über eine eigene Adresse: eines von beiden genügt."
 }

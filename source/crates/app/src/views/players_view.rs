@@ -59,6 +59,17 @@ const RANK_DEFAULT: usize = 1;
 const TRADE_HOURS: [i64; 5] = [1, 24, 72, 168, 720];
 const TRADE_DEFAULT: usize = 1;
 
+/// How long one copy of an effect lasts once it is switched on; 0 gives it for good.
+const EFFECT_LENGTHS: [i64; 5] = [players_admin::EFFECT_DEFAULT_DURATION, 60 * 60, 7 * 24 * 60 * 60, 30 * 24 * 60 * 60, 0];
+
+fn effect_length_name(index: usize) -> &'static str {
+    match EFFECT_LENGTHS.get(index) {
+        Some(0) => t("For good"),
+        Some(seconds) => length_name(*seconds),
+        None => t("Other length"),
+    }
+}
+
 fn length_name(seconds: i64) -> &'static str {
     match seconds {
         300 => t("5 minutes"),
@@ -105,6 +116,12 @@ fn action_name(action: &Rcon) -> String {
         Rcon::Ban(seconds, ..) if *seconds == players_admin::BAN_MAX_SECONDS => t("Ban permanently").to_string(),
         Rcon::Ban(seconds, ..) => tf("Ban for {length}", &[("length", length_name(*seconds))]),
         Rcon::Unban => t("Lift the bans").to_string(),
+        Rcon::GiveFurni(players_admin::Furni::Id(item), amount) => {
+            tf("Give {amount} of the furni {item}", &[("amount", &amount.to_string()), ("item", &item.to_string())])
+        }
+        Rcon::GiveFurni(players_admin::Furni::Name(name), amount) => tf("Give {amount} of the furni {item}", &[("amount", &amount.to_string()), ("item", name)]),
+        Rcon::GivePet(pet) => tf("Give the pet {name}", &[("name", pet.name.trim())]),
+        Rcon::GiveEffect(effect, ..) => tf("Give the effect {effect}", &[("effect", &effect.to_string())]),
     }
 }
 
@@ -117,6 +134,12 @@ fn problem_text(problem: Problem) -> &'static str {
         Problem::Rank => t("Choose a rank."),
         Problem::Duration => t("Choose how long."),
         Problem::Reason => t("The ban reason must have 1 to 200 characters."),
+        Problem::Item => t("Give an items_base id above 0, or a furni classname."),
+        Problem::PetType => t("The pet type is 0 or above, and not a monster plant, a gnome or a leprechaun."),
+        Problem::PetRace => t("The breed is 0 or above."),
+        Problem::PetColour => t("The colour is six hex digits, such as FFFFFF."),
+        Problem::PetName => t("A pet name is 3 to 15 letters or digits."),
+        Problem::Effect => t("The effect id must be above 0."),
     }
 }
 
@@ -169,6 +192,14 @@ struct Inputs {
     rank_length: Option<usize>,
     item: String,
     item_quantity: String,
+    pet_type: String,
+    pet_race: String,
+    pet_colour: String,
+    pet_name: String,
+    effect: String,
+    effect_amount: String,
+    /// An index into [`EFFECT_LENGTHS`].
+    effect_length: Option<usize>,
     club_days: String,
     note: String,
 }
@@ -490,6 +521,9 @@ impl Ctl {
                             Rcon::GiveBadge(_) => s.inputs.badge.clear(),
                             Rcon::Alert(_) => s.inputs.alert.clear(),
                             Rcon::Ban(..) => s.inputs.ban_reason.clear(),
+                            Rcon::GiveFurni(..) => s.inputs.item.clear(),
+                            Rcon::GivePet(_) => s.inputs.pet_name.clear(),
+                            Rcon::GiveEffect(..) => s.inputs.effect.clear(),
                             _ => {}
                         }
                     }
@@ -1364,15 +1398,82 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             let enter = ui
                 .horizontal(|ui| {
                     let quantity_width = 70.0;
-                    let a = field(ui, &mut inputs.item, t("items_base id"), control - quantity_width - ui.spacing().item_spacing.x);
+                    let a = field(ui, &mut inputs.item, t("items_base id or classname"), control - quantity_width - ui.spacing().item_spacing.x);
                     let b = field(ui, &mut inputs.item_quantity, "1", quantity_width);
                     a || b
                 })
                 .inner;
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(t("1 to 100 of the furni, into the inventory.")).clicked() || enter) && ready {
+                let hint = t("1 to 100 copies, into the inventory: a player who is online sees them in the open inventory at once. Floor and wall furni only.");
+                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
                     let quantity = if inputs.item_quantity.trim().is_empty() { 1 } else { number(&inputs.item_quantity) };
-                    hk_send(Hk::GrantItem { user: id, item: number(&inputs.item), quantity });
+                    send(Rcon::GiveFurni(players_admin::Furni::parse(&inputs.item), quantity));
+                }
+            });
+        });
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            action_label(ui, t("Pet"));
+            let enter = ui
+                .vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let a = ui
+                        .horizontal(|ui| {
+                            let small_field = 56.0;
+                            let label_width = 40.0;
+                            let name_width = control - 2.0 * (small_field + label_width) - 4.0 * ui.spacing().item_spacing.x;
+                            let a = field(ui, &mut inputs.pet_type, "0", small_field);
+                            ui.add_sized([label_width, ROW], egui::Label::new(RichText::new(t("Breed")).size(12.5)));
+                            let b = field(ui, &mut inputs.pet_race, "0", small_field);
+                            ui.add_sized([label_width, ROW], egui::Label::new(RichText::new(t("Colour")).size(12.5)));
+                            let c = field(ui, &mut inputs.pet_colour, "FFFFFF", name_width.max(70.0));
+                            a || b || c
+                        })
+                        .inner;
+                    let b = field(ui, &mut inputs.pet_name, t("Name"), control);
+                    a || b
+                })
+                .inner;
+            ui.vertical(|ui| {
+                ui.add_space(ROW + 6.0);
+                let hint = t("Straight into the pet inventory. The type is a pet_actions pet_type (0 dog, 1 cat, 15 horse); monster plants, gnomes and leprechauns cannot be given here.");
+                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
+                    send(Rcon::GivePet(players_admin::Pet {
+                        kind: number(&inputs.pet_type),
+                        race: number(&inputs.pet_race),
+                        // Empty: the white the field shows.
+                        colour: if inputs.pet_colour.trim().is_empty() { "FFFFFF".into() } else { inputs.pet_colour.trim().to_string() },
+                        name: inputs.pet_name.trim().to_string(),
+                    }));
+                }
+            });
+        });
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            action_label(ui, t("Effect"));
+            let enter = ui
+                .horizontal(|ui| {
+                    let amount_width = 70.0;
+                    let a = field(ui, &mut inputs.effect, t("Effect id"), control - amount_width - ui.spacing().item_spacing.x);
+                    let b = field(ui, &mut inputs.effect_amount, "1", amount_width);
+                    a || b
+                })
+                .inner;
+            ui.horizontal(|ui| {
+                let length = inputs.effect_length.unwrap_or(0);
+                egui::ComboBox::from_id_salt("players-effect-length").selected_text(effect_length_name(length)).width(ACTION_BUTTON).show_ui(ui, |ui| {
+                    for (n, _) in EFFECT_LENGTHS.iter().enumerate() {
+                        if ui.selectable_label(length == n, effect_length_name(n)).clicked() {
+                            inputs.effect_length = Some(n);
+                        }
+                    }
+                });
+                let hint = t("Into the effects list, as buying it that many times. For good, or lasting that long once it is switched on.");
+                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
+                    let amount = if inputs.effect_amount.trim().is_empty() { 1 } else { number(&inputs.effect_amount) };
+                    send(Rcon::GiveEffect(number(&inputs.effect), EFFECT_LENGTHS[length], amount));
                 }
             });
         });

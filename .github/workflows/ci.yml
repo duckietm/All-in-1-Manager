@@ -34,6 +34,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Before the build, because it costs a second and says plainly what to run: a text added to the window but not
+      # collected into keys.json would otherwise stay untranslated in every language without anything failing.
+      - name: Window texts
+        run: python3 source/tools/i18n_keys.py --check
       - name: System libraries
         # The runner's network sometimes cannot resolve the Ubuntu mirrors for a moment: retry each download, and
         # the whole step up to three times, before failing.

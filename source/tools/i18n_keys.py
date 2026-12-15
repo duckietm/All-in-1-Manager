@@ -3,6 +3,10 @@ crates/app/assets/i18n/keys.json, and lists per language the keys its JSON file 
 
     python source/tools/i18n_keys.py            # write keys.json, report what is missing
     python source/tools/i18n_keys.py --missing  # also write <lang>.missing.json with the untranslated keys
+    python source/tools/i18n_keys.py --check    # change nothing; fail when keys.json or a language is behind the code
+
+--check is what the CI runs: without it a text added to the window but never collected into keys.json stays out of
+every language file without anything failing, because the window's own test only checks the keys that keys.json names.
 """
 
 import json
@@ -68,25 +72,74 @@ def collect():
     return sorted(keys)
 
 
-def main():
-    keys = collect()
+def language(lang):
+    """The language's table, or an empty one when it has no file yet."""
+    path = os.path.join(I18N, f"{lang}.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def missing_of(lang, keys):
+    table = language(lang)
+    return [k for k in keys if not table.get(k)]
+
+
+def write(keys, also_missing):
     with open(os.path.join(I18N, "keys.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(keys, f, ensure_ascii=False, indent=2)
         f.write("\n")
     print(f"{len(keys)} texts")
     for lang in LANGUAGES:
-        path = os.path.join(I18N, f"{lang}.json")
-        table = {}
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                table = json.load(f)
-        missing = [k for k in keys if not table.get(k)]
+        missing = missing_of(lang, keys)
         print(f"{lang}: {len(missing)} missing")
-        if "--missing" in sys.argv:
+        if also_missing:
             with open(os.path.join(I18N, f"{lang}.missing.json"), "w", encoding="utf-8", newline="\n") as f:
                 json.dump({k: "" for k in missing}, f, ensure_ascii=False, indent=2)
                 f.write("\n")
 
 
+def show(title, texts, limit=10):
+    print(title)
+    for text in texts[:limit]:
+        print(f"    {json.dumps(text, ensure_ascii=False)}")
+    if len(texts) > limit:
+        print(f"    ... and {len(texts) - limit} more")
+
+
+def check(keys):
+    """Reports what is out of date and returns the exit code. Writes nothing."""
+    path = os.path.join(I18N, "keys.json")
+    with open(path, encoding="utf-8") as f:
+        stored = json.load(f)
+    uncollected = [k for k in keys if k not in stored]
+    gone = [k for k in stored if k not in keys]
+    print(f"{len(keys)} texts in the window, {len(stored)} in keys.json")
+    if uncollected:
+        show(f"  {len(uncollected)} text(s) of the window are not in keys.json, so no language is asked for them:", uncollected)
+    if gone:
+        show(f"  {len(gone)} text(s) of keys.json are no longer in the window:", gone)
+    untranslated = {lang: missing_of(lang, keys) for lang in LANGUAGES}
+    for lang, missing in untranslated.items():
+        if missing:
+            show(f"  {lang}: {len(missing)} text(s) without a translation:", missing)
+    if not uncollected and not gone and not any(untranslated.values()):
+        print("  keys.json is up to date and every language has every text.")
+        return 0
+    print("\nRun: python source/tools/i18n_keys.py --missing")
+    print("It rewrites keys.json and writes <lang>.missing.json per language; fill those in, add them to <lang>.json,")
+    print("and run it again (without --missing) until every language says 0 missing.")
+    return 1
+
+
+def main():
+    keys = collect()
+    if "--check" in sys.argv:
+        return check(keys)
+    write(keys, "--missing" in sys.argv)
+    return 0
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

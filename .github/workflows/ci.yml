@@ -9,6 +9,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# One run per branch: a new push cancels the run of the push before it, which is answering a question nobody asks any
+# more and is holding a runner the new one needs. A run on main is left alone, because its artifacts are what the
+# release workflow and anyone reading main go by.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -16,8 +23,9 @@ jobs:
   windows:
     name: Windows x64
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
@@ -32,8 +40,9 @@ jobs:
   linux:
     name: Linux x64
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Before the build, because it costs a second and says plainly what to run: a text added to the window but not
       # collected into keys.json would otherwise stay untranslated in every language without anything failing.
       - name: Window texts
@@ -70,8 +79,9 @@ jobs:
   macos:
     name: macOS (Apple silicon + Intel)
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin

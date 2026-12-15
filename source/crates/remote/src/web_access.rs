@@ -489,6 +489,10 @@ services:
       - {{AccessLogDirectory}}:{{AccessLogDirectory}}
 EOF"#;
 
+/// Polaris' paths outside /api, with or without a CMS: the game socket, the encrypted gamedata, and the profile
+/// pictures (uploads are too large for the encrypted /api envelope, so they stay outside it).
+const POLARIS_ROOT_PATHS: &str = "PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathPrefix(`/profile-images/`)";
+
 /// Polaris' own /api paths. With a CMS only these go to Polaris because the CMS has its own /api.
 pub const POLARIS_API_PATHS: [&str; 10] = ["auth", "authx", "badges", "cms", "emustats", "health", "housekeeping", "maintenance", "public", "wired"];
 
@@ -593,9 +597,9 @@ fn routes_script(settings: &WebAccessSettings) -> String {
     let site_rule = if settings.is_ip_address() { "PathPrefix(`/`)".to_string() } else { format!("Host(`{}`)", settings.address) };
     let tls = if settings.https { "\n      tls:\n        certResolver: letsencrypt" } else { "" };
     let polaris = if settings.has_cms() {
-        format!("PathPrefix(`/ws`) || PathPrefix(`/nitro-sec`) || PathRegexp(`^/api/({})(/|$)`)", POLARIS_API_PATHS.join("|"))
+        format!("{POLARIS_ROOT_PATHS} || PathRegexp(`^/api/({})(/|$)`)", POLARIS_API_PATHS.join("|"))
     } else {
-        "PathPrefix(`/ws`) || PathPrefix(`/api`)".to_string()
+        format!("{POLARIS_ROOT_PATHS} || PathPrefix(`/api`)")
     };
     let cms_name = settings.cms_name().unwrap_or_default();
     let description = if own {
@@ -1020,6 +1024,21 @@ mod tests {
         assert!(plain.contains("Host(`example.com`)") && plain.contains("http://www.example.com${1}"));
         assert!(!plain.contains("CNAME"), "the bare domain cannot be a CNAME");
         assert_eq!(www_route_script(&WebAccessSettings::new("test.example.com", true, false), "websecure", ""), "\nrm -f \"$t/dynamic/hotel-www.yml\"");
+    }
+
+    #[test]
+    fn polaris_gets_its_paths_outside_api() {
+        for cms in [true, false] {
+            let mut settings = WebAccessSettings::new("example.com", true, false);
+            if cms {
+                settings.custom_cms = Some("custom".into());
+            }
+            assert_eq!(settings.has_cms(), cms);
+            let script = routes_script(&settings);
+            for path in ["PathPrefix(`/ws`)", "PathPrefix(`/nitro-sec`)", "PathPrefix(`/profile-images/`)"] {
+                assert!(script.contains(path), "cms {cms}: {path}");
+            }
+        }
     }
 
     #[test]

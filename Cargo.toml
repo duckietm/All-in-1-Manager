@@ -46,7 +46,7 @@ mysql_async = { version = "0.35.1", default-features = false, features = ["minim
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "x11", "wayland"] }
 egui_extras = { version = "0.31.1", features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "ico", "webp", "bmp"] }
-rfd = "0.15.4"
+rfd = "0.18"
 sys-locale = "0.3"
 tempfile = "3"
 

@@ -2486,6 +2486,7 @@ python source/tools/build.py release           # release build  -> public/releas
 python source/tools/build.py fast              # the same, quick to rebuild -> public/release/
 python source/tools/build.py dev --run         # and start it
 cargo test --workspace                         # all tests, including the golden files
+python source/tools/i18n_keys.py --check       # what the CI checks: keys.json and the eight languages are up to date
 ```
 
 `public/dev` and `public/release` are where you run the program while developing and the copy you hand out; each
@@ -2609,6 +2610,7 @@ source/                          The code
     src/views/                   One file per page or step (dashboard, login, the steps, addons, tools, settings ...)
     src/update.rs                The update at startup
     assets/i18n/*.json           The translations (English is the key); source/tools/i18n_keys.py lists what is missing
+                                 (--check, which the CI runs, only reports and fails; it writes nothing)
 ```
 
 ## Credits

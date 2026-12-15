@@ -4598,5 +4598,8 @@
   "A sound is addressed by its class name, which the client looks up in the hotel's assets, or by an address of its own: one of the two is enough.": "Un son est désigné par son nom de classe, que le client cherche dans les ressources de l'hôtel, ou par une adresse à lui : l'un des deux suffit.",
   "Client settings": "Réglages du client",
   "Every setting is under the name this Octane reads.": "Chaque réglage est sous le nom que cet Octane lit.",
-  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} réglages sont sous un nom qu'un Octane plus récent a remplacé. Lancez l'étape Octane (ou Mettre à jour Octane) pour les déplacer, ou yarn config:sync dans le client pour la liste."
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} réglages sont sous un nom qu'un Octane plus récent a remplacé. Lancez l'étape Octane (ou Mettre à jour Octane) pour les déplacer, ou yarn config:sync dans le client pour la liste.",
+  "Remember for this server": "Mémoriser pour ce serveur",
+  "Saved in {path}": "Enregistré dans {path}",
+  "Could not save the MariaDB login: {message}": "Impossible d'enregistrer la connexion MariaDB : {message}"
 }

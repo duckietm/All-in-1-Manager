@@ -4621,5 +4621,8 @@
   "items_base id or classname": "items_base-id of classname",
   "Client settings": "Clientinstellingen",
   "Every setting is under the name this Octane reads.": "Elke instelling staat onder de naam die deze Octane leest.",
-  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} instellingen staan onder een naam die een nieuwere Octane heeft vervangen. Voer de Octane-stap (of Octane bijwerken) uit om ze te verplaatsen, of yarn config:sync in de client voor de lijst."
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} instellingen staan onder een naam die een nieuwere Octane heeft vervangen. Voer de Octane-stap (of Octane bijwerken) uit om ze te verplaatsen, of yarn config:sync in de client voor de lijst.",
+  "Remember for this server": "Onthouden voor deze server",
+  "Saved in {path}": "Opgeslagen in {path}",
+  "Could not save the MariaDB login: {message}": "De MariaDB-login kon niet worden opgeslagen: {message}"
 }

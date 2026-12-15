@@ -206,7 +206,9 @@ pub fn from_zip(zip: &[u8]) -> Result<Option<Vec<u8>>> {
         entry.read_to_end(&mut bytes).map_err(|e| bad(format!("{name}: {e}")))?;
         Ok(bytes)
     };
-    let names: Vec<String> = archive.file_names().map(str::to_string).collect();
+    // zip 9 hands back each name as a Result: one the archive's own encoding cannot decode is not a path the client
+    // is built from (they are all ASCII), so it is passed over rather than failing the whole file.
+    let names: Vec<String> = archive.file_names().filter_map(|name| name.ok().map(|name| name.into_owned())).collect();
     if let Some(unpacked) = names.iter().find(|n| {
         n.to_ascii_lowercase().starts_with("resources/app.asar.unpacked/") && n.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case(INVENTORY_BUNDLE))
     }) {

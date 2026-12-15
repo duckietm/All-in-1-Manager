@@ -142,11 +142,14 @@ fn unzip(zip: &[u8], directory: &Path) -> Result<usize> {
         let mut count = 0;
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
-            if entry.name().ends_with('/') {
+            // zip 9 hands back the name as a Result: the installer writes the backup itself and its paths are the
+            // configuration directory's own, so a name that cannot be decoded is not one of ours.
+            let name = entry.name().context("The settings backup holds a name that cannot be read.")?.into_owned();
+            if name.ends_with('/') {
                 continue;
             }
             let Some(relative) = entry.enclosed_name() else {
-                bail!("Unsafe path in the backup: {}", entry.name());
+                bail!("Unsafe path in the backup: {name}");
             };
             let path = directory.join(relative);
             if let Some(folder) = path.parent() {

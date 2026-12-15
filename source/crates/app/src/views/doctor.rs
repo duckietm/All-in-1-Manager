@@ -216,6 +216,21 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             Some(days) => lines.push(line(Status::Ok, t("Database backup"), tf("The newest backup is {days} days old.", &[("days", &days.to_string())]), None)),
         }
     }
+    match facts.octane_old_names {
+        // The client reads the name that replaced the older one, so an older name beside it is simply not read; the
+        // Octane configuration step moves the hotel's value onto the new name and takes the older one out.
+        Some(count) if count > 0 => lines.push(line(
+            Status::Warning,
+            t("Client settings"),
+            tf(
+                "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.",
+                &[("count", &count.to_string())],
+            ),
+            None,
+        )),
+        Some(_) => lines.push(line(Status::Ok, t("Client settings"), t("Every setting is under the name this Octane reads.").into(), None)),
+        None => {}
+    }
     match (facts.security_updates, facts.updates) {
         (Some(security), _) if security > 0 => lines.push(line(
             Status::Warning,

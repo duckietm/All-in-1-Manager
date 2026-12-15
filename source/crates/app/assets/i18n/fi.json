@@ -4618,5 +4618,8 @@
   "The colour is six hex digits, such as FFFFFF.": "Väri on kuusi heksanumeroa, esimerkiksi FFFFFF.",
   "The effect id must be above 0.": "Tehosteen tunnuksen on oltava yli 0.",
   "The pet type is 0 or above, and not a monster plant, a gnome or a leprechaun.": "Lemmikin tyyppi on 0 tai suurempi, eikä hirviökasvi, tonttu tai maahinen.",
-  "items_base id or classname": "items_base-tunnus tai classname"
+  "items_base id or classname": "items_base-tunnus tai classname",
+  "Client settings": "Asiakasohjelman asetukset",
+  "Every setting is under the name this Octane reads.": "Jokainen asetus on sillä nimellä, jonka tämä Octane lukee.",
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} asetusta on nimellä, jonka uudempi Octane on korvannut. Siirrä ne Octane-vaiheella (tai Päivitä Octane), tai katso luettelo ajamalla yarn config:sync asiakasohjelmassa."
 }

@@ -73,6 +73,9 @@ pub struct Facts {
     pub clock_synchronized: Option<bool>,
     /// The processor (see crate::cpu); None when it could not be read or is not x86-64.
     pub processor: Option<crate::cpu::Processor>,
+    /// Octane settings the hotel still sets under a name a newer Octane replaced: the client reads the newer name, so
+    /// an older one beside it has no effect. None without an Octane that reports them (`scripts/sync-config.mjs`).
+    pub octane_old_names: Option<u32>,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -136,6 +139,12 @@ echo "cloudflare=$(grep -qs '^CLOUDFLARE=yes' {{TraefikDirectory}}/hotel.env && 
 echo "ntp=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)"
 echo "machine=$(uname -m)"
 echo "cpu_flags=$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | cut -d: -f2)"
+# Octane's own yarn config:sync, which only reads: it names the settings the hotel sets under a name a newer Octane
+# replaced. Counting them here keeps the one list of renamed settings in Octane, where it belongs.
+if [ -f {{Octane}}/scripts/sync-config.mjs ] && command -v node >/dev/null 2>&1; then
+  report=$(cd {{Octane}} && timeout 30 node scripts/sync-config.mjs 2>/dev/null)
+  echo "octane_old_names=$(printf '%s\n' "$report" | sed -n 's/.*\[sync-config\] \([0-9][0-9]*\) old name(s) still read.*/\1/p' | head -1)"
+fi
 true"#;
 
 /// The script, with this layout's backup folder and the hotel site's port.
@@ -145,6 +154,7 @@ pub fn script() -> String {
         .replace("{{TraefikDirectory}}", web_access::traefik_directory())
         .replace("{{HotelSiteFile}}", crate::hotel_site::file())
         .replace("{{Backups}}", &server_tools::backup_directory())
+        .replace("{{Octane}}", &crate::octane::octane())
         .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
 }
 
@@ -190,6 +200,7 @@ pub fn parse(output: &str) -> Facts {
             (Some("x86_64"), Some(flags)) => Some(crate::cpu::Processor::new("x86_64", flags)),
             _ => None,
         },
+        octane_old_names: v.get("octane_old_names").and_then(|x| x.parse::<u32>().ok()),
     }
 }
 

@@ -4618,5 +4618,8 @@
   "The colour is six hex digits, such as FFFFFF.": "De kleur bestaat uit zes hex-cijfers, bijvoorbeeld FFFFFF.",
   "The effect id must be above 0.": "Het effect-id moet boven 0 liggen.",
   "The pet type is 0 or above, and not a monster plant, a gnome or a leprechaun.": "Het huisdiertype is 0 of hoger, en geen monsterplant, kabouter of leprechaun.",
-  "items_base id or classname": "items_base-id of classname"
+  "items_base id or classname": "items_base-id of classname",
+  "Client settings": "Clientinstellingen",
+  "Every setting is under the name this Octane reads.": "Elke instelling staat onder de naam die deze Octane leest.",
+  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} instellingen staan onder een naam die een nieuwere Octane heeft vervangen. Voer de Octane-stap (of Octane bijwerken) uit om ze te verplaatsen, of yarn config:sync in de client voor de lijst."
 }

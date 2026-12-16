@@ -476,7 +476,7 @@ impl Images {
 
     /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png).
     fn furni(&mut self, _ctx: &egui::Context, item_name: &str) -> Option<egui::TextureHandle> {
-        let file = format!("{}_icon.png", item_name.trim().replace('*', "_"));
+        let file = aio_remote::furni_import::icon_file_name(item_name);
         let folders = &self.icon_folders;
         self.loader.get(&format!("furni:{file}"), || Source::Files(folders.iter().flat_map(|f| [f.join(&file), f.join(file.to_lowercase())]).collect()))
     }

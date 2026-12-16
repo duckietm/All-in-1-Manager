@@ -163,7 +163,7 @@ impl FrontImages {
     /// A furni's icon from this computer's gamedata/icons ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png), loaded
     /// in the background; None until it is there, or when there is none.
     pub fn furni_icon(&mut self, item_name: &str) -> Option<egui::TextureHandle> {
-        let file = format!("{}_icon.png", item_name.trim().replace('*', "_"));
+        let file = aio_remote::furni_import::icon_file_name(item_name);
         let roots = &self.roots;
         self.loader.get(&format!("icon:{file}"), || {
             Source::Files(roots.iter().filter_map(|r| r.parent()).flat_map(|g| [g.join("icons").join(&file), g.join("icons").join(file.to_lowercase())]).collect())

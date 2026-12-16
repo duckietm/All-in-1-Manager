@@ -39,7 +39,7 @@ pbkdf2 = "0.12"
 bcrypt-pbkdf = "0.10"
 flate2 = "1"
 tar = "0.4"
-zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2"
 mysql_async = { version = "0.35.1", default-features = false, features = ["minimal", "rustls-tls"] }

@@ -106,6 +106,35 @@ mod tests {
         }
     }
 
+    /// The language files are kept sorted by key, like keys.json, and hold nothing the window no longer says: two
+    /// branches that add texts then insert in different places instead of both appending at the tail, where git
+    /// cannot merge them. `python source/tools/i18n_keys.py --sort` rewrites them this way.
+    #[test]
+    fn every_language_file_is_sorted_and_holds_only_texts_of_the_window() {
+        let english_keys: Vec<String> = serde_json::from_str(include_str!("../assets/i18n/keys.json")).unwrap();
+        for lang in &LANGUAGES[1..] {
+            // A Map, not a HashMap: serde_json keeps the order of the file (the workspace builds it with
+            // preserve_order), which is what this test is about.
+            let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(lang.json).unwrap();
+            let keys: Vec<&String> = map.keys().collect();
+            // The first key that comes before the one above it: that is the one in the wrong place, which a text
+            // appended at the tail always is.
+            if let Some(i) = keys.windows(2).position(|pair| pair[1] < pair[0]) {
+                panic!(
+                    "{}: not sorted by key: {:?} comes after {:?} (run: python source/tools/i18n_keys.py --sort)",
+                    lang.code, keys[i + 1], keys[i]
+                );
+            }
+            for key in keys {
+                assert!(
+                    english_keys.binary_search(key).is_ok(),
+                    "{}: {key:?} is not a text of the window (run: python source/tools/i18n_keys.py --sort)",
+                    lang.code
+                );
+            }
+        }
+    }
+
     #[test]
     fn fallback_and_placeholders() {
         // The tables directly: set() would switch the language for the other tests running at the same time, which

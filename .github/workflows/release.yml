@@ -35,7 +35,7 @@ jobs:
       sha: ${{ steps.check.outputs.sha }}
       release: ${{ steps.check.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The newest main (a run that waited may find the bot's version commit there), with the tags.
           ref: ${{ github.ref_type == 'tag' && github.ref || 'main' }}
@@ -77,7 +77,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
@@ -103,7 +103,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
       # The runner's network sometimes cannot resolve the Ubuntu mirrors for a moment: retry before failing.
@@ -140,7 +140,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.version.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable

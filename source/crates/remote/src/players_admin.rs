@@ -39,6 +39,69 @@ pub const BAN_MAX_SECONDS: i64 = 50 * 365 * 24 * 60 * 60;
 /// The longest mute the emulator's `muteuser` takes by default (`rcon.mute.max_duration_seconds`), a week.
 pub const MUTE_MAX_SECONDS: i64 = 7 * 24 * 60 * 60;
 
+/// The most copies of a furni one `givefurni` gives, unless `rcon.givefurni.max_amount` says otherwise.
+pub const FURNI_MAX_AMOUNT: i64 = 100;
+
+/// The longest classname `givefurni` takes (`items_base.item_name`).
+pub const ITEM_NAME_MAX: usize = 255;
+
+/// The most copies of an effect one `giveeffect` gives.
+pub const EFFECT_MAX_AMOUNT: i64 = 100;
+
+/// How long a copy of an effect lasts by default, a day; 0 gives it for good.
+pub const EFFECT_DEFAULT_DURATION: i64 = 24 * 60 * 60;
+
+/// A pet name, as the shop takes it (`CheckPetNameEvent`).
+pub const PET_NAME_MIN: usize = 3;
+pub const PET_NAME_MAX: usize = 15;
+
+/// Pets `givepet` cannot give: they need more than a type, a breed and a colour.
+pub const PET_NOT_GIVEN: [i64; 3] = [16, 26, 27];
+
+/// What `givefurni` is told to give: a base item by its id, or by its classname.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Furni {
+    /// `items_base.id`.
+    Id(i64),
+    /// `items_base.item_name`, as the catalogue names it ("throne").
+    Name(String),
+}
+
+impl Furni {
+    /// What the staff typed: a whole number is a base item id, anything else a classname.
+    pub fn parse(text: &str) -> Furni {
+        let text = text.trim();
+        match text.parse::<i64>() {
+            Ok(id) => Furni::Id(id),
+            Err(_) => Furni::Name(text.to_string()),
+        }
+    }
+
+    fn problem(&self) -> bool {
+        match self {
+            Furni::Id(id) => *id <= 0,
+            Furni::Name(name) => name.trim().is_empty() || name.trim().chars().count() > ITEM_NAME_MAX,
+        }
+    }
+}
+
+/// The pet `givepet` is told to give. Its type is a `pet_actions.pet_type` (0 dog, 1 cat, 15 horse ...).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pet {
+    pub kind: i64,
+    /// The breed, as the shop numbers them.
+    pub race: i64,
+    /// Six hex digits, without a `#`.
+    pub colour: String,
+    pub name: String,
+}
+
+impl Default for Pet {
+    fn default() -> Self {
+        Pet { kind: 0, race: 0, colour: "FFFFFF".into(), name: String::new() }
+    }
+}
+
 /// What a ban covers, as Polaris names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BanKind {
@@ -488,6 +551,18 @@ pub enum Problem {
     Duration,
     /// The ban reason is empty or longer than [`BAN_REASON_MAX`].
     Reason,
+    /// No base item id above 0, and no classname of 1 to [`ITEM_NAME_MAX`] characters.
+    Item,
+    /// The pet type is below 0, or one `givepet` cannot give ([`PET_NOT_GIVEN`]).
+    PetType,
+    /// The breed is below 0.
+    PetRace,
+    /// The colour is not six hex digits.
+    PetColour,
+    /// The name is not [`PET_NAME_MIN`] to [`PET_NAME_MAX`] letters or digits.
+    PetName,
+    /// The effect id is not above 0.
+    Effect,
 }
 
 /// What can be done to a player through RCON.
@@ -507,6 +582,13 @@ pub enum Action {
     Ban(i64, String, BanKind),
     /// Lifts every active ban. Polaris' `unbanuser`.
     Unban,
+    /// Copies of a floor or wall furni, straight into the inventory. Polaris' `givefurni`: an online player sees them
+    /// in the open inventory at once, an offline one at the next login.
+    GiveFurni(Furni, i64),
+    /// A pet, straight into the pet inventory. Polaris' `givepet`.
+    GivePet(Pet),
+    /// An avatar effect: its id, how long one copy lasts (0: for good) and how many copies. Polaris' `giveeffect`.
+    GiveEffect(i64, i64, i64),
 }
 
 impl Action {
@@ -521,6 +603,9 @@ impl Action {
             Action::Mute(_) | Action::Unmute => "muteuser",
             Action::Ban(..) => "banuser",
             Action::Unban => "unbanuser",
+            Action::GiveFurni(..) => "givefurni",
+            Action::GivePet(_) => "givepet",
+            Action::GiveEffect(..) => "giveeffect",
         }
     }
 
@@ -542,6 +627,19 @@ impl Action {
             Action::Mute(seconds) if *seconds <= 0 || *seconds > MUTE_MAX_SECONDS => Some(Problem::Duration),
             Action::Ban(seconds, ..) if *seconds <= 0 || *seconds > BAN_MAX_SECONDS => Some(Problem::Duration),
             Action::Ban(_, reason, _) if reason.trim().is_empty() || reason.trim().chars().count() > BAN_REASON_MAX => Some(Problem::Reason),
+            Action::GiveFurni(item, _) if item.problem() => Some(Problem::Item),
+            Action::GiveFurni(_, amount) if !(1..=FURNI_MAX_AMOUNT).contains(amount) => Some(Problem::Amount),
+            Action::GivePet(pet) if pet.kind < 0 || PET_NOT_GIVEN.contains(&pet.kind) => Some(Problem::PetType),
+            Action::GivePet(pet) if pet.race < 0 => Some(Problem::PetRace),
+            Action::GivePet(pet) if pet.colour.trim().len() != 6 || !pet.colour.trim().chars().all(|c| c.is_ascii_hexdigit()) => Some(Problem::PetColour),
+            Action::GivePet(pet)
+                if !(PET_NAME_MIN..=PET_NAME_MAX).contains(&pet.name.trim().chars().count()) || !pet.name.trim().chars().all(|c| c.is_ascii_alphanumeric()) =>
+            {
+                Some(Problem::PetName)
+            }
+            Action::GiveEffect(effect, ..) if *effect <= 0 => Some(Problem::Effect),
+            Action::GiveEffect(_, duration, _) if *duration < 0 => Some(Problem::Duration),
+            Action::GiveEffect(.., amount) if !(1..=EFFECT_MAX_AMOUNT).contains(amount) => Some(Problem::Amount),
             _ => None,
         }
     }
@@ -559,6 +657,15 @@ impl Action {
             Action::Unmute => json!({ "user_id": user_id, "duration": 0 }),
             Action::Ban(seconds, reason, kind) => json!({ "user_id": user_id, "duration": seconds, "reason": reason.trim(), "type": kind.key() }),
             Action::Unban => json!({ "user_id": user_id }),
+            // Either the id or the classname: the emulator reads item_name only where there is no itemid.
+            Action::GiveFurni(Furni::Id(id), amount) => json!({ "user_id": user_id, "itemid": id, "amount": amount }),
+            Action::GiveFurni(Furni::Name(name), amount) => json!({ "user_id": user_id, "item_name": name.trim(), "amount": amount }),
+            Action::GivePet(pet) => {
+                json!({ "user_id": user_id, "type": pet.kind, "race": pet.race, "color": pet.colour.trim(), "name": pet.name.trim() })
+            }
+            Action::GiveEffect(effect, duration, amount) => {
+                json!({ "user_id": user_id, "effect_id": effect, "duration": duration, "amount": amount })
+            }
         };
         rcon::request(self.key(), data)
     }
@@ -566,7 +673,17 @@ impl Action {
 
 /// Sends the action for the player to the emulator and returns its answer.
 pub async fn act(server: &dyn Server, user_id: i64, action: &Action) -> Result<Answer> {
-    rcon::send(server, &action.request(user_id)).await
+    let answer = rcon::send(server, &action.request(user_id)).await?;
+    // An emulator from before `givefurni` still has the housekeeping `user.grant_item`, which writes the copies to the
+    // database by base item id. It gives no live delivery and no "is this furni?" check, so it is only the fallback,
+    // and only for an id: that command does not know a classname.
+    if rcon::is_unknown_command(&answer) {
+        if let Action::GiveFurni(Furni::Id(item), amount) = action {
+            let older = crate::housekeeping::Action::GrantItem { user: user_id, item: *item, quantity: *amount };
+            return crate::housekeeping::send(server, &older).await;
+        }
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]
@@ -641,6 +758,25 @@ mod tests {
         );
         let v = parse(Action::Unban);
         assert_eq!((v["key"].as_str(), v["data"]["user_id"].as_i64()), (Some("unbanuser"), Some(7)));
+
+        // givefurni takes the id or the classname, never both: the emulator reads item_name only where there is no
+        // itemid, so sending both would make the classname look like it was ignored.
+        let v = parse(Action::GiveFurni(Furni::Id(4), 2));
+        assert_eq!((v["key"].as_str(), v["data"]["itemid"].as_i64(), v["data"]["amount"].as_i64()), (Some("givefurni"), Some(4), Some(2)));
+        assert!(v["data"].get("item_name").is_none());
+        let v = parse(Action::GiveFurni(Furni::Name(" throne ".into()), 1));
+        assert_eq!((v["key"].as_str(), v["data"]["item_name"].as_str()), (Some("givefurni"), Some("throne")));
+        assert!(v["data"].get("itemid").is_none());
+        let v = parse(Action::GivePet(Pet { kind: 15, race: 3, colour: "FFFFFF".into(), name: " Winner ".into() }));
+        assert_eq!(
+            (v["key"].as_str(), v["data"]["type"].as_i64(), v["data"]["race"].as_i64(), v["data"]["color"].as_str(), v["data"]["name"].as_str()),
+            (Some("givepet"), Some(15), Some(3), Some("FFFFFF"), Some("Winner"))
+        );
+        let v = parse(Action::GiveEffect(4, 0, 1));
+        assert_eq!(
+            (v["key"].as_str(), v["data"]["effect_id"].as_i64(), v["data"]["duration"].as_i64(), v["data"]["amount"].as_i64()),
+            (Some("giveeffect"), Some(4), Some(0), Some(1))
+        );
     }
 
     #[test]
@@ -654,6 +790,33 @@ mod tests {
         assert!(Action::Alert("  ".into()).problem().is_some());
         assert!(Action::SetRank(0).problem().is_some());
         assert!(Action::Disconnect.problem().is_none() && Action::Disconnect.online_only());
+
+        // The grants' own checks, as the emulator makes them (GiveFurni.validate, GivePet.check, GiveEffect.check).
+        let pet = |name: &str| Pet { kind: 0, race: 0, colour: "FFFFFF".into(), name: name.into() };
+        assert!(Action::GiveFurni(Furni::Id(4), 1).problem().is_none());
+        assert!(Action::GiveFurni(Furni::Name("throne".into()), 1).problem().is_none());
+        assert!(Action::GiveFurni(Furni::Id(0), 1).problem().is_some());
+        assert!(Action::GiveFurni(Furni::Name("  ".into()), 1).problem().is_some());
+        assert!(Action::GiveFurni(Furni::Id(4), FURNI_MAX_AMOUNT + 1).problem().is_some());
+        assert!(Action::GiveFurni(Furni::Id(4), 0).problem().is_some());
+        // A whole number is an id, anything else a classname.
+        assert_eq!(Furni::parse(" 12 "), Furni::Id(12));
+        assert_eq!(Furni::parse("throne"), Furni::Name("throne".into()));
+        assert!(Action::GivePet(pet("Rex")).problem().is_none());
+        assert!(Action::GivePet(pet("Re")).problem().is_some());
+        assert!(Action::GivePet(pet("x".repeat(PET_NAME_MAX + 1).as_str())).problem().is_some());
+        assert!(Action::GivePet(pet("Re x")).problem().is_some());
+        // Monster plants, gnomes and leprechauns need more than a type, a breed and a colour.
+        for kind in PET_NOT_GIVEN {
+            assert!(Action::GivePet(Pet { kind, ..pet("Rex") }).problem().is_some());
+        }
+        assert!(Action::GivePet(Pet { colour: "GGGGGG".into(), ..pet("Rex") }).problem().is_some());
+        assert!(Action::GivePet(Pet { colour: "FFF".into(), ..pet("Rex") }).problem().is_some());
+        assert!(Action::GivePet(Pet { race: -1, ..pet("Rex") }).problem().is_some());
+        assert!(Action::GiveEffect(4, 0, 1).problem().is_none());
+        assert!(Action::GiveEffect(0, 0, 1).problem().is_some());
+        assert!(Action::GiveEffect(4, -1, 1).problem().is_some());
+        assert!(Action::GiveEffect(4, 0, EFFECT_MAX_AMOUNT + 1).problem().is_some());
         assert!(!Action::GiveBadge("A".into()).online_only());
         assert!(Action::Mute(0).problem().is_some() && Action::Mute(MUTE_MAX_SECONDS + 1).problem().is_some());
         assert!(Action::Mute(60).problem().is_none() && !Action::Mute(60).online_only());

@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::catalog_admin::{self, Catalogue, Offer, Page};
-use crate::server::Result;
+use crate::server::{shell_quote, Result, Server};
 use crate::sql_session::{quote, SqlSession, SqlValue};
 
 /// The page layouts the emulator knows (`CatalogPageLayouts`); a page with another layout is not loaded.
@@ -368,6 +368,60 @@ pub fn asset_problems(cat: Catalogue, catalog: &Catalog, names: &HashMap<i64, St
     found
 }
 
+/// The `items_base` name of every furni id, which says the bundle and icon files it needs.
+pub async fn load_item_names(session: &SqlSession, database: &str) -> Result<HashMap<i64, String>> {
+    let rows = session.select(&format!("SELECT id, item_name FROM {}.items_base", quote(database)), Vec::new()).await?;
+    Ok(rows.iter().map(|r| (int(r.first()), text(r.get(1)))).collect())
+}
+
+/// Reads what [`list_assets_in`] printed: a section per folder, opened by its marker, whose first line is '+' when the
+/// folder is there. No '+' means the folder itself was not found, which is not a folder without files.
+fn parse_assets(output: &str) -> AssetFiles {
+    let mut files = AssetFiles::default();
+    let mut section: Option<bool> = None;
+    for line in output.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match line {
+            "== furniture" => section = Some(true),
+            "== icons" => section = Some(false),
+            "+" => match section {
+                Some(true) => files.furniture_found = true,
+                Some(false) => files.icons_found = true,
+                None => {}
+            },
+            name => match section {
+                Some(true) => {
+                    files.furniture.insert(name.to_string());
+                }
+                Some(false) => {
+                    files.icons.insert(name.to_string());
+                }
+                None => {}
+            },
+        }
+    }
+    files
+}
+
+/// The file names of the two folders, as the server has them. A folder that is not there prints its marker and nothing
+/// else, so that it is told apart from an empty one; neither is an error.
+pub async fn list_assets_in(server: &dyn Server, furniture: &str, icons: &str) -> Result<AssetFiles> {
+    let mut script = String::new();
+    for (marker, folder) in [("furniture", furniture), ("icons", icons)] {
+        let folder = shell_quote(folder);
+        script.push_str(&format!("echo '== {marker}'
+[ -d {folder} ] && {{ echo '+'; find {folder} -maxdepth 1 -type f -printf '%f\\n' 2>/dev/null; }}
+"));
+    }
+    script.push_str("true");
+    Ok(parse_assets(&server.run_as_root(&script).await?.output))
+}
+
+/// [`list_assets_in`] on the folders this server's gamedata layout gives (Settings -> Gamedata layout), which may keep
+/// either of them outside gamedata.
+pub async fn list_assets(server: &dyn Server) -> Result<AssetFiles> {
+    list_assets_in(server, &crate::octane::gamedata_path("furniture"), &crate::octane::gamedata_path("icons")).await
+}
+
 /// The problems of both catalogues.
 pub async fn check(session: &SqlSession, database: &str) -> Result<Vec<Problem>> {
     let reference = load_reference(session, database).await?;
@@ -434,6 +488,17 @@ mod tests {
         let problems = asset_problems(Catalogue::Normal, &catalog, &names, &found(&["rare_dragonlamp.nitro"], &[]));
         assert_eq!(problems.iter().filter(|p| p.kind == Kind::OfferBundleMissing).count(), 0);
         assert!(problems.iter().any(|p| p.kind == Kind::OfferIconMissing && p.value == "rare_dragonlamp_4_icon.png"));
+    }
+
+    #[test]
+    fn a_folder_that_was_not_found_is_not_a_folder_without_files() {
+        // '+' is what says the folder is there; the marker alone is printed either way.
+        let read = parse_assets("== furniture\n+\nchair.hab\n== icons\n+\n");
+        assert!(read.furniture_found, "the furniture folder was there");
+        assert!(read.icons_found, "the icons folder was there, holding nothing");
+        assert!(read.icons.is_empty());
+        let read = parse_assets("== furniture\n+\nchair.hab\n== icons\n");
+        assert!(read.furniture_found && !read.icons_found, "the icons folder itself was not there");
     }
 
     #[test]

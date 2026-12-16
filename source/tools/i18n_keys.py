@@ -4,9 +4,14 @@ crates/app/assets/i18n/keys.json, and lists per language the keys its JSON file 
     python source/tools/i18n_keys.py            # write keys.json, report what is missing
     python source/tools/i18n_keys.py --missing  # also write <lang>.missing.json with the untranslated keys
     python source/tools/i18n_keys.py --check    # change nothing; fail when keys.json or a language is behind the code
+    python source/tools/i18n_keys.py --sort     # rewrite the language files sorted by key, without the texts the
+                                                # window no longer has
 
 --check is what the CI runs: without it a text added to the window but never collected into keys.json stays out of
 every language file without anything failing, because the window's own test only checks the keys that keys.json names.
+
+The language files are kept sorted by key, like keys.json, so that two branches adding texts insert in different
+places instead of both appending at the tail, where git cannot merge them.
 """
 
 import json
@@ -86,6 +91,25 @@ def missing_of(lang, keys):
     return [k for k in keys if not table.get(k)]
 
 
+def write_language(lang, table):
+    """Writes the language's table sorted by key, the way keys.json is written."""
+    with open(os.path.join(I18N, f"{lang}.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({k: table[k] for k in sorted(table)}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+
+def sort(keys):
+    """Rewrites every language file sorted by key, without the texts the window no longer has."""
+    known = set(keys)
+    for lang in LANGUAGES:
+        table = language(lang)
+        kept = {k: v for k, v in table.items() if k in known}
+        dropped = len(table) - len(kept)
+        write_language(lang, kept)
+        print(f"{lang}: {len(kept)} texts" + (f", {dropped} the window no longer has taken out" if dropped else ""))
+    print("The texts taken out are in the git history, should a window text come back.")
+
+
 def write(keys, also_missing):
     with open(os.path.join(I18N, "keys.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(keys, f, ensure_ascii=False, indent=2)
@@ -124,12 +148,29 @@ def check(keys):
     for lang, missing in untranslated.items():
         if missing:
             show(f"  {lang}: {len(missing)} text(s) without a translation:", missing)
-    if not uncollected and not gone and not any(untranslated.values()):
-        print("  keys.json is up to date and every language has every text.")
+    # Sorted by key and nothing the window lost: this is what keeps two branches from both appending at the tail.
+    unsorted, stale = [], {}
+    for lang in LANGUAGES:
+        table = language(lang)
+        if list(table) != sorted(table):
+            unsorted.append(lang)
+        left = [k for k in table if k not in set(keys)]
+        if left:
+            stale[lang] = left
+    if unsorted:
+        print(f"  not sorted by key: {', '.join(unsorted)}")
+    for lang, left in stale.items():
+        show(f"  {lang}: {len(left)} text(s) the window no longer has:", left)
+    if not uncollected and not gone and not any(untranslated.values()) and not unsorted and not stale:
+        print("  keys.json is up to date, every language has every text, and the files are sorted.")
         return 0
-    print("\nRun: python source/tools/i18n_keys.py --missing")
-    print("It rewrites keys.json and writes <lang>.missing.json per language; fill those in, add them to <lang>.json,")
-    print("and run it again (without --missing) until every language says 0 missing.")
+    if uncollected or gone or any(untranslated.values()):
+        print("\nRun: python source/tools/i18n_keys.py --missing")
+        print("It rewrites keys.json and writes <lang>.missing.json per language; fill those in, add them to")
+        print("<lang>.json, and run it again (without --missing) until every language says 0 missing.")
+    if unsorted or stale:
+        print("\nRun: python source/tools/i18n_keys.py --sort")
+        print("It rewrites the language files sorted by key, without the texts the window no longer has.")
     return 1
 
 
@@ -137,6 +178,9 @@ def main():
     keys = collect()
     if "--check" in sys.argv:
         return check(keys)
+    if "--sort" in sys.argv:
+        sort(keys)
+        return 0
     write(keys, "--missing" in sys.argv)
     return 0
 

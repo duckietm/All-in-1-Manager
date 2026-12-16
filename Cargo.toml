@@ -42,7 +42,7 @@ tar = "0.4"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2"
-mysql_async = { version = "0.35.1", default-features = false, features = ["minimal", "rustls-tls"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal", "rustls-tls"] }
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "x11", "wayland"] }
 egui_extras = { version = "0.31.1", features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "ico", "webp", "bmp"] }

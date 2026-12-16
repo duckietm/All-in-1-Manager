@@ -77,6 +77,10 @@ pub enum Kind {
     PageIncludeInvalid,
     PageIncludeMissing,
     PageUnreachable,
+    // The Manager's own, below: what the emulator's check does not look at, because it reads the database only. Their
+    // codes start with MANAGER_ so that a log never suggests Polaris reported them.
+    OfferBundleMissing,
+    OfferIconMissing,
 }
 
 impl Kind {
@@ -97,7 +101,15 @@ impl Kind {
             Kind::PageIncludeInvalid => "PAGE_INCLUDE_INVALID",
             Kind::PageIncludeMissing => "PAGE_INCLUDE_MISSING",
             Kind::PageUnreachable => "PAGE_ANCESTOR_NOT_AVAILABLE",
+            Kind::OfferBundleMissing => "MANAGER_OFFER_BUNDLE_MISSING",
+            Kind::OfferIconMissing => "MANAGER_OFFER_ICON_MISSING",
         }
+    }
+
+    /// The Manager's own problems, which Polaris' catalogue check does not report: the files of the furni an offer
+    /// sells. Told apart from the emulator's so that neither is read as the other.
+    pub fn is_manager(self) -> bool {
+        matches!(self, Kind::OfferBundleMissing | Kind::OfferIconMissing)
     }
 
     pub fn is_page(self) -> bool {
@@ -306,6 +318,56 @@ pub async fn load_reference(session: &SqlSession, database: &str) -> Result<Refe
     Ok(Reference { furni: furni.iter().map(|r| int(r.first())).collect(), currencies })
 }
 
+/// The file names the server's furniture and icon folders hold, and whether each folder was there at all: a folder
+/// that could not be read is not a folder without files, and the view says so instead of reporting every furni.
+#[derive(Debug, Clone, Default)]
+pub struct AssetFiles {
+    pub furniture: HashSet<String>,
+    pub icons: HashSet<String>,
+    pub furniture_found: bool,
+    pub icons_found: bool,
+}
+
+impl AssetFiles {
+    /// Whether a folder holds this name, compared in lower case: a server's file system may keep another case than the
+    /// name in items_base.
+    fn holds(files: &HashSet<String>, name: &str) -> bool {
+        let lower = name.to_lowercase();
+        files.iter().any(|f| f.to_lowercase() == lower)
+    }
+}
+
+/// The furni an offer sells whose bundle or icon the server does not have, one problem per furni: `value` is the file
+/// to put in the folder. A furni no `items_base` row has is left to [`Kind::OfferItemMissing`], and a folder that was
+/// not found reports nothing, so that an unreadable server never looks like an empty hotel.
+pub fn asset_problems(cat: Catalogue, catalog: &Catalog, names: &HashMap<i64, String>, files: &AssetFiles) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for offer in &catalog.offers {
+        let mut problem = |kind: Kind, value: String| {
+            found.push(Problem { kind, cat, id: offer.id, name: offer.catalog_name.clone(), value });
+        };
+        for token in offer.item_ids.split(';').filter(|t| !t.trim().is_empty()) {
+            // '@1234' names another offer of this catalogue, whose own furni are checked on that offer.
+            if token.trim().starts_with('@') {
+                continue;
+            }
+            let Some(id) = token.trim().split(':').next().and_then(|p| p.trim().parse::<i64>().ok()) else { continue };
+            let Some(item_name) = names.get(&id) else { continue };
+            let bundles = crate::furni_import::bundle_file_names(item_name);
+            if files.furniture_found && !bundles.iter().any(|b| AssetFiles::holds(&files.furniture, b)) {
+                if let Some(first) = bundles.first() {
+                    problem(Kind::OfferBundleMissing, first.clone());
+                }
+            }
+            let icon = crate::furni_import::icon_file_name(item_name);
+            if files.icons_found && !AssetFiles::holds(&files.icons, &icon) {
+                problem(Kind::OfferIconMissing, icon);
+            }
+        }
+    }
+    found
+}
+
 /// The problems of both catalogues.
 pub async fn check(session: &SqlSession, database: &str) -> Result<Vec<Problem>> {
     let reference = load_reference(session, database).await?;
@@ -337,6 +399,47 @@ mod tests {
         let mut kinds: Vec<(Kind, i64)> = found.iter().map(|p| (p.kind, p.id)).collect();
         kinds.sort();
         kinds
+    }
+
+    /// Both folders read, holding these names.
+    fn found(furniture: &[&str], icons: &[&str]) -> AssetFiles {
+        AssetFiles {
+            furniture: furniture.iter().map(|f| f.to_string()).collect(),
+            icons: icons.iter().map(|f| f.to_string()).collect(),
+            furniture_found: true,
+            icons_found: true,
+        }
+    }
+
+    #[test]
+    fn a_furni_without_its_bundle_is_a_problem_of_its_own() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "1;2")], ..Catalog::default() };
+        let names = HashMap::from([(1, "chair".to_string()), (2, "table".to_string())]);
+        let problems = asset_problems(Catalogue::Normal, &catalog, &names, &found(&["chair.hab"], &[]));
+        assert!(problems.iter().any(|p| p.kind == Kind::OfferBundleMissing && p.value == "table.hab"));
+        assert!(!problems.iter().any(|p| p.kind == Kind::OfferBundleMissing && p.value.starts_with("chair")));
+    }
+
+    #[test]
+    fn a_furni_that_is_not_in_items_base_is_left_to_the_other_check() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "7")], ..Catalog::default() };
+        let problems = asset_problems(Catalogue::Normal, &catalog, &HashMap::new(), &found(&[], &[]));
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn a_nitro_bundle_counts_and_every_colour_needs_its_icon() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "1")], ..Catalog::default() };
+        let names = HashMap::from([(1, "rare_dragonlamp*4".to_string())]);
+        let problems = asset_problems(Catalogue::Normal, &catalog, &names, &found(&["rare_dragonlamp.nitro"], &[]));
+        assert_eq!(problems.iter().filter(|p| p.kind == Kind::OfferBundleMissing).count(), 0);
+        assert!(problems.iter().any(|p| p.kind == Kind::OfferIconMissing && p.value == "rare_dragonlamp_4_icon.png"));
+    }
+
+    #[test]
+    fn the_manager_codes_are_its_own() {
+        assert!(Kind::OfferBundleMissing.is_manager() && !Kind::OfferPageMissing.is_manager());
+        assert!(Kind::OfferBundleMissing.code().starts_with("MANAGER_"));
     }
 
     #[test]

@@ -1465,10 +1465,12 @@ afterwards `gamedata-permissions` gives the emulator and NGINX access again.
 
 The config JSON files are only added when they are missing: hotels and the emulator edit them (custom furniture,
 badge texts). Tick **Also replace config JSON files** to overwrite them with the downloaded ones. One exception:
-`EffectMap.json` gets the effects a newer Habbo added (those whose id it does not have yet, such as `TestFX246`,
-`EnchantedBroomstick` and `Spin`), added after its own entries, which stay as they are (the old file is kept as
-`EffectMap.json.bak-<time>`). Without that the new effects' `.hab` files would reach `effect/` but the client, which
-only loads what EffectMap.json lists, would never know them. New furniture also
+`EffectMap.json`, `FigureMap.json` and `FigureData.json` get the effects and clothes a newer Habbo added: the effects
+whose id EffectMap.json does not have yet (such as `TestFX246`, `EnchantedBroomstick` and `Spin`), the clothing
+libraries FigureMap.json does not list, and in FigureData.json the palettes, colours, set types and sets (by id) it does
+not have. They are added after the file's own entries, which stay as they are (the old file is kept as
+`<name>.bak-<time>`). Without that the new `.hab` files would reach `effect/` and `figure/` but the client, which only
+loads what these files list, would never know them. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
 retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
 `interaction_type` from the bundle's logic type (dice, trophy, clothing, ...). Guild furni and badge displays can

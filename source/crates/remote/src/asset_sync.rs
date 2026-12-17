@@ -344,70 +344,178 @@ fn parse_listing(output: &str) -> HashMap<usize, HashMap<String, (i64, f64)>> {
     remote
 }
 
-/// EffectMap.json on the server, where the gamedata layout puts it.
-pub fn server_effect_map() -> String {
-    let layout = &aio_core::ServerLayout::current().gamedata_layout;
-    aio_core::GamedataLayout::resolve(&crate::octane::gamedata(), layout.get("effectmap"))
+/// A config file Habbo adds to with every release, which Deploy Assets otherwise keeps as the server has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrowingConfig {
+    /// Which effect is in which effect/ library.
+    EffectMap,
+    /// Which clothing part is in which clothes/ library.
+    FigureMap,
+    /// The wearable sets and their colours.
+    FigureData,
 }
 
-/// An effect's id as text, whether the file has it as "246" or 246.
-fn effect_id(effect: &serde_json::Value) -> Option<String> {
-    match effect.get("id")? {
+impl GrowingConfig {
+    pub const ALL: [GrowingConfig; 3] = [GrowingConfig::EffectMap, GrowingConfig::FigureMap, GrowingConfig::FigureData];
+
+    /// The file's name, as Get Assets saves it in config/.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            GrowingConfig::EffectMap => "EffectMap.json",
+            GrowingConfig::FigureMap => "FigureMap.json",
+            GrowingConfig::FigureData => "FigureData.json",
+        }
+    }
+
+    fn layout_key(self) -> &'static str {
+        match self {
+            GrowingConfig::EffectMap => "effectmap",
+            GrowingConfig::FigureMap => "figuremap",
+            GrowingConfig::FigureData => "figuredata",
+        }
+    }
+
+    /// The file on the server, where the gamedata layout puts it.
+    pub fn server_path(self) -> String {
+        let layout = &aio_core::ServerLayout::current().gamedata_layout;
+        aio_core::GamedataLayout::resolve(&crate::octane::gamedata(), layout.get(self.layout_key()))
+    }
+
+    /// The server's file with what `downloaded` has and it lacks added, and the names of what was added. None when the
+    /// server's file is not this kind of file.
+    pub fn merge(self, on_server: &str, downloaded: &str) -> Option<(String, Vec<String>)> {
+        let mut server: serde_json::Value = serde_json::from_str(on_server.trim_start_matches('\u{feff}')).ok()?;
+        let downloaded: serde_json::Value = serde_json::from_str(downloaded.trim_start_matches('\u{feff}')).ok()?;
+        let added = match self {
+            GrowingConfig::EffectMap => add_missing(server.get_mut("effects")?, downloaded.get("effects")?, &id_text, |e| text_of(e, "lib"))?,
+            GrowingConfig::FigureMap => {
+                // Library ids are names ("hh_human_hats"); Habbo's own casing varies over the years.
+                let lower = |l: &serde_json::Value| id_text(l).map(|id| id.to_lowercase());
+                add_missing(server.get_mut("libraries")?, downloaded.get("libraries")?, &lower, |l| text_of(l, "id"))?
+            }
+            GrowingConfig::FigureData => {
+                let mut added = Vec::new();
+                // Palettes by id, and in a palette its colours by id.
+                let (ours, theirs) = (server.get_mut("palettes")?, downloaded.get("palettes")?);
+                added.extend(add_missing(ours, theirs, &id_text, |p| format!("palette {}", text_of(p, "id")))?);
+                for palette in theirs.as_array()? {
+                    let id = id_text(palette);
+                    let Some(own) = ours.as_array_mut()?.iter_mut().find(|p| id.is_some() && id_text(p) == id) else { continue };
+                    let (Some(own), Some(new)) = (own.get_mut("colors"), palette.get("colors")) else { continue };
+                    added.extend(add_missing(own, new, &id_text, |c| format!("colour {}", text_of(c, "id"))).unwrap_or_default());
+                }
+                // Set types by type ("hr", "ch" ...), and in a set type its sets by id.
+                let kind = |t: &serde_json::Value| t.get("type").and_then(|k| k.as_str()).map(str::to_string);
+                let (ours, theirs) = (server.get_mut("setTypes")?, downloaded.get("setTypes")?);
+                added.extend(add_missing(ours, theirs, &kind, |t| format!("{} (all its sets)", text_of(t, "type")))?);
+                for set_type in theirs.as_array()? {
+                    let Some(name) = kind(set_type) else { continue };
+                    let Some(own) = ours.as_array_mut()?.iter_mut().find(|t| kind(t).as_deref() == Some(name.as_str())) else { continue };
+                    let (Some(own), Some(new)) = (own.get_mut("sets"), set_type.get("sets")) else { continue };
+                    added.extend(add_missing(own, new, &id_text, |s| format!("{name}-{}", text_of(s, "id"))).unwrap_or_default());
+                }
+                added
+            }
+        };
+        Some((serde_json::to_string_pretty(&server).ok()? + "\n", added))
+    }
+}
+
+/// An entry's id as text, whether the file has it as "246" or 246.
+fn id_text(entry: &serde_json::Value) -> Option<String> {
+    match entry.get("id")? {
         serde_json::Value::String(id) => Some(id.trim().to_string()),
         serde_json::Value::Number(id) => Some(id.to_string()),
         _ => None,
     }
 }
 
-/// The server's EffectMap.json with the downloaded effects it does not have (by id) added after its own, which stay as
-/// the hotel has them, and the libraries of the added ones. None when the server's file is not an effect map.
-pub fn merge_effect_map(on_server: &str, downloaded: &str) -> Option<(String, Vec<String>)> {
-    let mut server: serde_json::Value = serde_json::from_str(on_server.trim_start_matches('\u{feff}')).ok()?;
-    let downloaded: serde_json::Value = serde_json::from_str(downloaded.trim_start_matches('\u{feff}')).ok()?;
-    let theirs = downloaded.get("effects")?.as_array()?;
-    let ours = server.get_mut("effects")?.as_array_mut()?;
-    let known: std::collections::HashSet<String> = ours.iter().filter_map(effect_id).collect();
-    let mut added = Vec::new();
-    for effect in theirs {
-        if effect_id(effect).is_some_and(|id| !known.contains(&id)) {
-            added.push(effect.get("lib").and_then(|l| l.as_str()).unwrap_or("?").to_string());
-            ours.push(effect.clone());
-        }
+fn text_of(entry: &serde_json::Value, key: &str) -> String {
+    match entry.get(key) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+        None => "?".into(),
     }
-    Some((serde_json::to_string_pretty(&server).ok()? + "\n", added))
 }
 
-const WRITE_EFFECT_MAP: &str = r#"f={{File}}
+/// Appends to the array `ours` every entry of `theirs` whose key it does not have; entries without a key are left
+/// out. Returns their names. None when either is not an array.
+fn add_missing(
+    ours: &mut serde_json::Value,
+    theirs: &serde_json::Value,
+    key: &dyn Fn(&serde_json::Value) -> Option<String>,
+    name: impl Fn(&serde_json::Value) -> String,
+) -> Option<Vec<String>> {
+    let theirs = theirs.as_array()?;
+    let ours = ours.as_array_mut()?;
+    let mut known: std::collections::HashSet<String> = ours.iter().filter_map(key).collect();
+    let mut added = Vec::new();
+    for entry in theirs {
+        if let Some(k) = key(entry) {
+            if known.insert(k) {
+                added.push(name(entry));
+                ours.push(entry.clone());
+            }
+        }
+    }
+    Some(added)
+}
+
+const WRITE_CONFIG: &str = r#"f={{File}}
 cp -p "$f" "$f.bak-$(date +%Y%m%d-%H%M%S)"
 cat > "$f.new"
 chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new"
 mv -f "$f.new" "$f"
-echo "EffectMap.json: the old one is kept as $(basename "$f").bak-<time>""#;
+echo "$(basename "$f"): the old one is kept as $(basename "$f").bak-<time>""#;
 
-/// Deploy Assets keeps the server's config files (the hotel edits them), so a newer Habbo's effects would reach effect/
-/// as .hab but never the EffectMap.json the client reads: they would not exist for it. This adds the effects the
-/// downloaded map has and the server's lacks, and changes nothing else in it. Returns the libraries it added; nothing
-/// happens without a downloaded map, without one on the server (Deploy Assets uploads it whole then) or with one that
-/// is not an effect map.
-pub async fn add_new_effects(server: &dyn Server, assets_folder: &Path, write: bool, log: Log<'_>) -> Result<Vec<String>> {
-    let local = crate::habbo_assets::gamedata_folder(assets_folder).join("config").join("EffectMap.json");
-    let Ok(downloaded) = std::fs::read_to_string(&local) else { return Ok(Vec::new()) };
-    let path = server_effect_map();
-    let quoted = shell_quote(&path);
-    let read = server.run_as_root(&format!("[ -f {quoted} ] && cat {quoted}")).await?;
-    if !read.succeeded() {
-        return Ok(Vec::new());
+/// What was (or would be) added to one config file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigAdditions {
+    pub file: GrowingConfig,
+    pub names: Vec<String>,
+}
+
+/// Deploy Assets keeps the server's config files (the hotel edits them), so a newer Habbo's effects and clothes would
+/// reach effect/ and clothes/ as .hab but never the EffectMap.json, FigureMap.json and FigureData.json the client reads:
+/// they would not exist for it. This adds to those files what the downloaded ones have and the server's lack, and
+/// changes nothing else in them. With `write` false it only says what it would add. Nothing happens for a file that
+/// was not downloaded, that the server does not have (Deploy Assets uploads it whole then), or that is not that kind of
+/// file there.
+pub async fn add_new_entries(server: &dyn Server, assets_folder: &Path, write: bool, log: Log<'_>) -> Result<Vec<ConfigAdditions>> {
+    let config = crate::habbo_assets::gamedata_folder(assets_folder).join("config");
+    let mut all = Vec::new();
+    for file in GrowingConfig::ALL {
+        let Ok(downloaded) = std::fs::read_to_string(config.join(file.file_name())) else { continue };
+        let path = file.server_path();
+        let quoted = shell_quote(&path);
+        let read = server.run_as_root(&format!("[ -f {quoted} ] && cat {quoted}")).await?;
+        if !read.succeeded() {
+            continue;
+        }
+        let Some((merged, names)) = file.merge(&read.output, &downloaded) else {
+            log(&format!("  {path} is not a {} this can add to: left as it is", file.file_name()));
+            continue;
+        };
+        if names.is_empty() {
+            continue;
+        }
+        if write {
+            log(&format!("> {path}: {} new from Habbo: {}", names.len(), short_list(&names, 12)));
+            let script = script::with_prelude(&WRITE_CONFIG.replace("{{File}}", &quoted));
+            script::run(server, &script, log, &format!("Adding the new entries to {} failed", file.file_name()), Some(&merged)).await?;
+        }
+        all.push(ConfigAdditions { file, names });
     }
-    let Some((merged, added)) = merge_effect_map(&read.output, &downloaded) else {
-        log(&format!("  {path} is not an effect map this can add to: left as it is"));
-        return Ok(Vec::new());
-    };
-    if added.is_empty() || !write {
-        return Ok(added);
+    Ok(all)
+}
+
+/// The first `max` names, and how many more there are.
+pub fn short_list(names: &[String], max: usize) -> String {
+    if names.len() <= max {
+        names.join(", ")
+    } else {
+        format!("{} and {} more", names[..max].join(", "), names.len() - max)
     }
-    log(&format!("> {path}: {} new effect(s) from Habbo: {}", added.len(), added.join(", ")));
-    script::run(server, &script::with_prelude(&WRITE_EFFECT_MAP.replace("{{File}}", &shell_quote(&path))), log, "Adding the new effects to EffectMap.json failed", Some(&merged)).await?;
-    Ok(added)
 }
 
 /// Free bytes on the file system holding /var/www/gamedata, or /var/www if that does not exist yet.
@@ -862,19 +970,48 @@ mod tests {
     fn new_effects_are_added_and_the_hotels_own_stay() {
         let server = r#"{"effects":[{"id":"1","lib":"Dance1","type":"dance","revision":1},{"id":245,"lib":"DuckGod","type":"fx","revision":9},{"id":"900","lib":"MyCustomFx","type":"fx","revision":1}]}"#;
         let habbo = r#"{"effects":[{"id":"1","lib":"Dance1","type":"dance","revision":2},{"id":"245","lib":"DuckGod","type":"fx","revision":74993},{"id":"246","lib":"TestFX246","type":"fx","revision":75628},{"id":"247","lib":"EnchantedBroomstick","type":"fx","revision":75898},{"id":"248","lib":"Spin","type":"fx","revision":75981}]}"#;
-        let (merged, added) = merge_effect_map(server, habbo).unwrap();
+        let (merged, added) = GrowingConfig::EffectMap.merge(server, habbo).unwrap();
         assert_eq!(added, ["TestFX246", "EnchantedBroomstick", "Spin"]);
         let merged: serde_json::Value = serde_json::from_str(&merged).unwrap();
         let effects = merged["effects"].as_array().unwrap();
         // The hotel's own entries first and unchanged (revision 1 stays, the custom 900 stays), then Habbo's new ones.
-        let ids: Vec<String> = effects.iter().filter_map(effect_id).collect();
+        let ids: Vec<String> = effects.iter().filter_map(id_text).collect();
         assert_eq!(ids, ["1", "245", "900", "246", "247", "248"]);
         assert_eq!(effects[0]["revision"], 1);
         // Run again: nothing more to add.
-        let (_, again) = merge_effect_map(&serde_json::to_string(&merged).unwrap(), habbo).unwrap();
+        let (_, again) = GrowingConfig::EffectMap.merge(&serde_json::to_string(&merged).unwrap(), habbo).unwrap();
         assert!(again.is_empty());
         // Not an effect map: left alone.
-        assert!(merge_effect_map("{\"x\":1}", habbo).is_none());
-        assert!(merge_effect_map("not json", habbo).is_none());
+        assert!(GrowingConfig::EffectMap.merge("{\"x\":1}", habbo).is_none());
+        assert!(GrowingConfig::EffectMap.merge("not json", habbo).is_none());
+    }
+
+    #[test]
+    fn new_clothes_are_added_and_the_hotels_own_stay() {
+        // FigureMap.json: libraries by id, whatever their casing.
+        let server = r#"{"libraries":[{"id":"hh_human_hats","revision":1,"parts":[]},{"id":"My_Custom_Hat","revision":1,"parts":[]}]}"#;
+        let habbo = r#"{"libraries":[{"id":"HH_human_hats","revision":9,"parts":[]},{"id":"hat_U_newhat","revision":9,"parts":[{"id":5001,"type":"ha"}]}]}"#;
+        let (merged, added) = GrowingConfig::FigureMap.merge(server, habbo).unwrap();
+        assert_eq!(added, ["hat_U_newhat"]);
+        let merged: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(merged["libraries"].as_array().unwrap().len(), 3);
+        assert_eq!(merged["libraries"][0]["revision"], 1, "the hotel's entry stays as it is");
+
+        // FigureData.json: palettes and their colours, set types and their sets.
+        let server = r#"{"palettes":[{"id":1,"colors":[{"id":1,"hexCode":"FFFFFF"}]}],
+            "setTypes":[{"type":"hr","paletteId":1,"sets":[{"id":100,"sellable":false},{"id":99999,"sellable":true}]}]}"#;
+        let habbo = r#"{"palettes":[{"id":1,"colors":[{"id":1,"hexCode":"000000"},{"id":2,"hexCode":"AAAAAA"}]},{"id":7,"colors":[]}],
+            "setTypes":[{"type":"hr","paletteId":1,"sets":[{"id":100,"sellable":true},{"id":3331,"sellable":true}]},{"type":"fx","paletteId":1,"sets":[]}]}"#;
+        let (merged, added) = GrowingConfig::FigureData.merge(server, habbo).unwrap();
+        assert_eq!(added, ["palette 7", "colour 2", "fx (all its sets)", "hr-3331"]);
+        let merged: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(merged["palettes"][0]["colors"][0]["hexCode"], "FFFFFF", "the hotel's colour stays");
+        let hair = merged["setTypes"][0]["sets"].as_array().unwrap();
+        assert_eq!(hair.iter().filter_map(id_text).collect::<Vec<_>>(), ["100", "99999", "3331"]);
+        assert_eq!(hair[0]["sellable"], false, "the hotel's own choice stays");
+        // Again: nothing more.
+        assert!(GrowingConfig::FigureData.merge(&serde_json::to_string(&merged).unwrap(), habbo).unwrap().1.is_empty());
+        assert!(GrowingConfig::FigureData.merge(r#"{"palettes":[]}"#, habbo).is_none());
+        assert_eq!(short_list(&["a".into(), "b".into(), "c".into()], 2), "a, b and 1 more");
     }
 }

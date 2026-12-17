@@ -144,7 +144,7 @@ cp -p "$f" "$f.bak-$(date +%Y%m%d-%H%M%S)"
 cat > "$f.new"
 chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new"
 mv -f "$f.new" "$f"
-echo "EffectMap.json: the old one is kept as $(basename "$f").bak-<time>"
+echo "$(basename "$f"): the old one is kept as $(basename "$f").bak-<time>"
 --- stdin
 {
   "effects": [

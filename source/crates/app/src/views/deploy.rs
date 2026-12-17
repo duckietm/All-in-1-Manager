@@ -93,11 +93,20 @@ fn sources() -> Vec<asset_sync::Source> {
     asset_sync::sources(&assets_folder())
 }
 
-/// The summary's sentence for the effects put into the server's EffectMap.json.
-fn effects_added(libraries: &[String]) -> String {
+/// "EffectMap.json: 3 (TestFX246, EnchantedBroomstick, Spin); FigureData.json: 2 (hr-3331, ...)".
+fn additions_list(additions: &[asset_sync::ConfigAdditions]) -> String {
+    additions
+        .iter()
+        .map(|a| format!("{}: {} ({})", a.file.file_name(), a.names.len(), asset_sync::short_list(&a.names, 8)))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The summary's sentence for what was put into the server's config files.
+fn config_added(additions: &[asset_sync::ConfigAdditions]) -> String {
     tf(
-        "{count} new effect(s) added to the server's EffectMap.json ({names}); the hotel's own entries are unchanged.",
-        &[("count", &libraries.len().to_string()), ("names", &libraries.join(", "))],
+        "Added from Habbo, after the hotel's own entries (unchanged): {list}.",
+        &[("list", &additions_list(additions))],
     )
 }
 
@@ -233,14 +242,11 @@ impl InstallStep for AssetSyncStep {
         let plans = asset_sync::plan_sources(server.as_ref(), &sources, overwrite).await?;
         self.show_plans(&sources, &plans);
         let count: usize = plans.iter().map(|p| p.upload_count()).sum();
-        // The server's EffectMap.json is kept (config/ is only added): effects a newer Habbo added are put into it.
-        let new_effects = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server.as_ref(), &assets_folder(), false, &|_: &str| {}).await? };
-        if count == 0 && !new_effects.is_empty() {
-            ui.detected(
-                ResultKind::Info,
-                &tf("{count} new effect(s) to add to the server's EffectMap.json", &[("count", &new_effects.len().to_string())]),
-                &new_effects.join(", "),
-            );
+        // The server's config files are kept (config/ is only added): the effects and clothes a newer Habbo added are
+        // put into its EffectMap.json, FigureMap.json and FigureData.json.
+        let additions = if overwrite { Vec::new() } else { asset_sync::add_new_entries(server.as_ref(), &assets_folder(), false, &|_: &str| {}).await? };
+        if count == 0 && !additions.is_empty() {
+            ui.detected(ResultKind::Info, t("New effects or clothes from Habbo to add to the server's config files"), &additions_list(&additions));
             return Ok(false);
         }
         if count == 0 {
@@ -294,10 +300,10 @@ impl InstallStep for AssetSyncStep {
             ui.done(t("not needed"));
             ui.done(t("nothing to send"));
             ui.done(t("not needed"));
-            let added = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server, &assets_folder(), true, &log).await? };
+            let added = if overwrite { Vec::new() } else { asset_sync::add_new_entries(server, &assets_folder(), true, &log).await? };
             if !added.is_empty() {
                 octane::refresh_gamedata_version_after(server, &log).await;
-                let summary = effects_added(&added);
+                let summary = config_added(&added);
                 *self.summary.lock() = Some(summary.clone());
                 return Ok(ui.succeeded(t("The assets are on the server"), &summary));
             }
@@ -351,7 +357,7 @@ impl InstallStep for AssetSyncStep {
         ui.done(&tf("{count} files", &[("count", &files.to_string())]));
 
         // After the upload: a server without EffectMap.json just got the downloaded one whole.
-        let added = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server, &assets_folder(), true, &log).await? };
+        let added = if overwrite { Vec::new() } else { asset_sync::add_new_entries(server, &assets_folder(), true, &log).await? };
         asset_sync::fix_permissions(server, &log).await?;
         // New or changed assets: every client loads the gamedata again at its next start.
         octane::refresh_gamedata_version_after(server, &log).await;
@@ -364,7 +370,7 @@ impl InstallStep for AssetSyncStep {
             per_folder.join(", ")
         );
         if !added.is_empty() {
-            summary = format!("{summary} {}", effects_added(&added));
+            summary = format!("{summary} {}", config_added(&added));
         }
         *self.summary.lock() = Some(summary.clone());
         Ok(ui.succeeded(

@@ -180,8 +180,9 @@ async fn asset_sync_scripts() {
     const ON_SERVER: &str = r#"{"effects":[{"id":"245","lib":"DuckGod","type":"fx","revision":1},{"id":"900","lib":"MyFx","type":"fx","revision":1}]}"#;
     let folder = effects.clone();
     check("asset_sync_add_new_effects", answer(&[("&& cat ", ON_SERVER)]), |s| async move {
-        let added = asset_sync::add_new_effects(&*s, &folder, true, &|_| {}).await?;
-        assert_eq!(added, ["TestFX246"]);
+        let added = asset_sync::add_new_entries(&*s, &folder, true, &|_| {}).await?;
+        assert_eq!(added.len(), 1, "only EffectMap.json was downloaded");
+        assert_eq!(added[0].names, ["TestFX246"]);
         Ok(())
     })
     .await;

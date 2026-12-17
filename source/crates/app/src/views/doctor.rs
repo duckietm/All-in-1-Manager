@@ -223,7 +223,7 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             Status::Warning,
             t("Client settings"),
             tf(
-                "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.",
+                "{count} setting(s) are under a name a newer Octane replaced. Update Octane (or the Octane step) moves them, and takes out an older name set next to its new name when both say the same. Where the two differ its log names them: keep the one you mean in the client's config/ and delete the other.",
                 &[("count", &count.to_string())],
             ),
             None,

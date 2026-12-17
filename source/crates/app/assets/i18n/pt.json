@@ -4248,7 +4248,7 @@
   "{count} selected": "{count} selecionados",
   "{count} selected · {size} in files": "{count} selecionado(s) · {size} em arquivos",
   "{count} sellable sets are given by no clothing furni: see the list below.": "{count} sets vendáveis não são dados por nenhum furni de roupa: veja a lista abaixo.",
-  "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.": "{count} definições estão sob um nome que um Octane mais recente substituiu. Corre o passo Octane (ou Atualizar Octane) para as mover, ou yarn config:sync no cliente para a lista.",
+  "{count} setting(s) are under a name a newer Octane replaced. Update Octane (or the Octane step) moves them, and takes out an older name set next to its new name when both say the same. Where the two differ its log names them: keep the one you mean in the client's config/ and delete the other.": "{count} configuração(ões) estão sob um nome que um Octane mais novo substituiu. Atualizar Octane (ou o passo do Octane) as move e remove um nome antigo ao lado do seu nome novo quando ambos dizem o mesmo. Onde os dois diferem, o log os nomeia: mantenha em config/ do cliente o que você quer e apague o outro.",
   "{count} settings": "{count} configurações",
   "{count} settings saved. The emulator reads them with :update_config or a restart.": "{count} definições guardadas. O emulador lê-as com :update_config ou um reinício.",
   "{count} shown": "{count} mostradas",

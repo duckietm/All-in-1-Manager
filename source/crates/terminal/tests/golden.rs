@@ -1,5 +1,6 @@
-//! Feeds tests/scenarios.txt into the Rust emulator and compares the dumps with tests/golden/*.txt, which
-//! tools/parity-terminal writes from the C# TerminalEmulator. A mismatch means the Rust port is wrong.
+//! Feeds tests/scenarios.txt into the emulator and compares the dumps with tests/golden/*.txt: they say what the
+//! terminal draws today, so that a change to one escape sequence cannot quietly change another screen. When a change
+//! is meant, the dumps are rewritten with `AIO_UPDATE_GOLDEN=1`, the way the other golden files are.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -202,20 +203,28 @@ fn run_scenarios() -> Vec<(String, String)> {
 }
 
 #[test]
-fn screens_match_csharp() {
+fn screens_match_the_golden_files() {
     let golden = tests_dir().join("golden");
     let mut failures = Vec::new();
     let results = run_scenarios();
     assert!(results.len() >= 25, "only {} scenarios", results.len());
     for (name, actual) in &results {
-        let expected = std::fs::read_to_string(golden.join(format!("{name}.txt")))
-            .unwrap_or_else(|e| panic!("{name}: no golden file ({e}); written by tools/parity-terminal, in the git history up to commit 50dd986"));
+        let path = golden.join(format!("{name}.txt"));
+        // AIO_UPDATE_GOLDEN=1 cargo test: after an intended change, write the new dump over the golden file. A new
+        // scenario has no file yet, so this is also how its first dump is written; read it before committing it.
+        if std::env::var_os("AIO_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, actual).unwrap();
+            continue;
+        }
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("{name}: no golden file ({e}). If this scenario is new, write its dump with AIO_UPDATE_GOLDEN=1 cargo test")
+        });
         if &expected != actual {
             let line = expected.lines().zip(actual.lines()).position(|(a, b)| a != b).unwrap_or(0);
             let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.actual.txt"));
             std::fs::write(&out, actual).unwrap();
             failures.push(format!(
-                "{name}: line {}\n  expected: {:?}\n  actual:   {:?}\n  ({})",
+                "{name}: line {}\n  golden: {:?}\n  now:    {:?}\n  (the whole dump is in {})",
                 line + 1,
                 expected.lines().nth(line).unwrap_or(""),
                 actual.lines().nth(line).unwrap_or(""),
@@ -223,7 +232,13 @@ fn screens_match_csharp() {
             ));
         }
     }
-    assert!(failures.is_empty(), "{} of {} scenarios differ:\n{}", failures.len(), results.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} screens differ from the golden files:\n{}\n\nIf these changes are meant, read the dumps above, then write them over the golden files with:\n  AIO_UPDATE_GOLDEN=1 cargo test --workspace",
+        failures.len(),
+        results.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]

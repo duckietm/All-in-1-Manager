@@ -1,5 +1,6 @@
-//! Parity with the C# installer: a scenario runs against the recording server and what it sent must equal the
-//! golden file `tests/golden/<name>.txt` that `tools/parity` wrote from the C# code.
+//! The golden files: a scenario runs against the recording server, and what the step sent must equal the golden file
+//! `tests/golden/<name>.txt` byte for byte. They say what the installer sends today, so that a change to one command
+//! cannot quietly change another; when a change is meant, the files are rewritten with `AIO_UPDATE_GOLDEN=1`.
 
 #![allow(dead_code)]
 
@@ -17,7 +18,7 @@ pub fn golden_dir() -> PathBuf {
 pub fn log(_: &str) {}
 
 /// Runs `scenario` against a fresh recorder (answered by `respond`) and compares the record with the golden file.
-/// An error is written as "!!! <message>", like the harness writes the C# exception.
+/// An error is written as "!!! <message>", so that a step that gives up is held by the file as well.
 pub async fn check<F, Fut, T>(name: &str, respond: Option<Box<dyn Fn(&str, &str, Option<&str>) -> CommandResult + Send + Sync>>, scenario: F)
 where
     F: FnOnce(std::sync::Arc<Recorder>) -> Fut,
@@ -37,7 +38,13 @@ where
 /// Compares a text with the golden file and points at the first difference.
 pub fn compare(name: &str, actual: &str) {
     let path = golden_dir().join(format!("{name}.txt"));
-    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e} (the golden files come from the C# harness tools/parity, in the git history up to commit 50dd986)", path.display()));
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e}\n\nThere is no golden file for {name} yet. If this scenario is new, write it with:\n  \
+             AIO_UPDATE_GOLDEN=1 cargo test --workspace\nand read the file it writes before committing it.",
+            path.display()
+        )
+    });
     if expected == actual {
         return;
     }
@@ -51,7 +58,11 @@ pub fn compare(name: &str, actual: &str) {
     let _ = std::fs::write(out.join(format!("{name}.txt")), actual);
     let line = expected.lines().zip(actual.lines()).position(|(e, a)| e != a).unwrap_or_else(|| expected.lines().count().min(actual.lines().count()));
     panic!(
-        "{name}: differs from the C# installer at line {}\n  C#:   {:?}\n  Rust: {:?}\n(full output in target/golden-actual/{name}.txt)",
+        "{name}: what the step sends differs from the golden file at line {}\n  golden: {:?}\n  now:    {:?}\n\n\
+         The whole output is in target/golden-actual/{name}.txt: compare it with\n  \
+         source/crates/remote/tests/golden/{name}.txt\n\
+         If this change is meant, read that diff, then write the new text over the golden file with:\n  \
+         AIO_UPDATE_GOLDEN=1 cargo test --workspace",
         line + 1,
         expected.lines().nth(line).unwrap_or("<end>"),
         actual.lines().nth(line).unwrap_or("<end>")

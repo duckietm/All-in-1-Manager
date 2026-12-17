@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn the_binary_carries_the_client_images() {
         let archive = zip::ZipArchive::new(std::io::Cursor::new(CLIENT_ASSETS)).unwrap();
-        assert!(archive.file_names().any(|n| n.starts_with("images/")));
+        assert!(archive.file_names().any(|n| n.is_ok_and(|n| n.starts_with("images/"))));
     }
 
 }

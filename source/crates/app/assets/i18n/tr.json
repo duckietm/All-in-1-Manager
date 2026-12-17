@@ -4224,6 +4224,8 @@
   "{count} missing": "{count} eksik",
   "{count} more are missing but have no .hab or .nitro file in the download.": "{count} tane daha eksik, ama indirilenlerde .hab veya .nitro dosyaları yok.",
   "{count} new": "{count} yeni",
+  "{count} new effect(s) added to the server's EffectMap.json ({names}); the hotel's own entries are unchanged.": "Sunucunun EffectMap.json dosyasına {count} yeni efekt eklendi ({names}); otelin kendi girdileri değişmedi.",
+  "{count} new effect(s) to add to the server's EffectMap.json": "Sunucunun EffectMap.json dosyasına eklenecek {count} yeni efekt",
   "{count} new furniture": "{count} yeni mobi",
   "{count} new furniture: {floor} floor, {wall} wall, of which {variants} colour variants.": "{count} yeni mobi: {floor} zemin, {wall} duvar; bunların {variants} tanesi renk varyantı.",
   "{count} new offer ids": "{count} yeni offer id",

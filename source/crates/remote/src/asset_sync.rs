@@ -344,6 +344,72 @@ fn parse_listing(output: &str) -> HashMap<usize, HashMap<String, (i64, f64)>> {
     remote
 }
 
+/// EffectMap.json on the server, where the gamedata layout puts it.
+pub fn server_effect_map() -> String {
+    let layout = &aio_core::ServerLayout::current().gamedata_layout;
+    aio_core::GamedataLayout::resolve(&crate::octane::gamedata(), layout.get("effectmap"))
+}
+
+/// An effect's id as text, whether the file has it as "246" or 246.
+fn effect_id(effect: &serde_json::Value) -> Option<String> {
+    match effect.get("id")? {
+        serde_json::Value::String(id) => Some(id.trim().to_string()),
+        serde_json::Value::Number(id) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
+/// The server's EffectMap.json with the downloaded effects it does not have (by id) added after its own, which stay as
+/// the hotel has them, and the libraries of the added ones. None when the server's file is not an effect map.
+pub fn merge_effect_map(on_server: &str, downloaded: &str) -> Option<(String, Vec<String>)> {
+    let mut server: serde_json::Value = serde_json::from_str(on_server.trim_start_matches('\u{feff}')).ok()?;
+    let downloaded: serde_json::Value = serde_json::from_str(downloaded.trim_start_matches('\u{feff}')).ok()?;
+    let theirs = downloaded.get("effects")?.as_array()?;
+    let ours = server.get_mut("effects")?.as_array_mut()?;
+    let known: std::collections::HashSet<String> = ours.iter().filter_map(effect_id).collect();
+    let mut added = Vec::new();
+    for effect in theirs {
+        if effect_id(effect).is_some_and(|id| !known.contains(&id)) {
+            added.push(effect.get("lib").and_then(|l| l.as_str()).unwrap_or("?").to_string());
+            ours.push(effect.clone());
+        }
+    }
+    Some((serde_json::to_string_pretty(&server).ok()? + "\n", added))
+}
+
+const WRITE_EFFECT_MAP: &str = r#"f={{File}}
+cp -p "$f" "$f.bak-$(date +%Y%m%d-%H%M%S)"
+cat > "$f.new"
+chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new"
+mv -f "$f.new" "$f"
+echo "EffectMap.json: the old one is kept as $(basename "$f").bak-<time>""#;
+
+/// Deploy Assets keeps the server's config files (the hotel edits them), so a newer Habbo's effects would reach effect/
+/// as .hab but never the EffectMap.json the client reads: they would not exist for it. This adds the effects the
+/// downloaded map has and the server's lacks, and changes nothing else in it. Returns the libraries it added; nothing
+/// happens without a downloaded map, without one on the server (Deploy Assets uploads it whole then) or with one that
+/// is not an effect map.
+pub async fn add_new_effects(server: &dyn Server, assets_folder: &Path, write: bool, log: Log<'_>) -> Result<Vec<String>> {
+    let local = crate::habbo_assets::gamedata_folder(assets_folder).join("config").join("EffectMap.json");
+    let Ok(downloaded) = std::fs::read_to_string(&local) else { return Ok(Vec::new()) };
+    let path = server_effect_map();
+    let quoted = shell_quote(&path);
+    let read = server.run_as_root(&format!("[ -f {quoted} ] && cat {quoted}")).await?;
+    if !read.succeeded() {
+        return Ok(Vec::new());
+    }
+    let Some((merged, added)) = merge_effect_map(&read.output, &downloaded) else {
+        log(&format!("  {path} is not an effect map this can add to: left as it is"));
+        return Ok(Vec::new());
+    };
+    if added.is_empty() || !write {
+        return Ok(added);
+    }
+    log(&format!("> {path}: {} new effect(s) from Habbo: {}", added.len(), added.join(", ")));
+    script::run(server, &script::with_prelude(&WRITE_EFFECT_MAP.replace("{{File}}", &shell_quote(&path))), log, "Adding the new effects to EffectMap.json failed", Some(&merged)).await?;
+    Ok(added)
+}
+
 /// Free bytes on the file system holding /var/www/gamedata, or /var/www if that does not exist yet.
 pub async fn free_space(server: &dyn Server) -> Result<i64> {
     let command = format!(
@@ -790,5 +856,25 @@ mod tests {
         };
         assert_eq!(plan.upload_count(), 2);
         assert_eq!(plan.upload_bytes(), 15);
+    }
+
+    #[test]
+    fn new_effects_are_added_and_the_hotels_own_stay() {
+        let server = r#"{"effects":[{"id":"1","lib":"Dance1","type":"dance","revision":1},{"id":245,"lib":"DuckGod","type":"fx","revision":9},{"id":"900","lib":"MyCustomFx","type":"fx","revision":1}]}"#;
+        let habbo = r#"{"effects":[{"id":"1","lib":"Dance1","type":"dance","revision":2},{"id":"245","lib":"DuckGod","type":"fx","revision":74993},{"id":"246","lib":"TestFX246","type":"fx","revision":75628},{"id":"247","lib":"EnchantedBroomstick","type":"fx","revision":75898},{"id":"248","lib":"Spin","type":"fx","revision":75981}]}"#;
+        let (merged, added) = merge_effect_map(server, habbo).unwrap();
+        assert_eq!(added, ["TestFX246", "EnchantedBroomstick", "Spin"]);
+        let merged: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        let effects = merged["effects"].as_array().unwrap();
+        // The hotel's own entries first and unchanged (revision 1 stays, the custom 900 stays), then Habbo's new ones.
+        let ids: Vec<String> = effects.iter().filter_map(effect_id).collect();
+        assert_eq!(ids, ["1", "245", "900", "246", "247", "248"]);
+        assert_eq!(effects[0]["revision"], 1);
+        // Run again: nothing more to add.
+        let (_, again) = merge_effect_map(&serde_json::to_string(&merged).unwrap(), habbo).unwrap();
+        assert!(again.is_empty());
+        // Not an effect map: left alone.
+        assert!(merge_effect_map("{\"x\":1}", habbo).is_none());
+        assert!(merge_effect_map("not json", habbo).is_none());
     }
 }

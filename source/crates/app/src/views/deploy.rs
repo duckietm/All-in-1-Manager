@@ -85,8 +85,20 @@ pub struct AssetSyncStep {
 }
 
 /// The downloaded Habbo assets (Assets → Habbo assets).
+fn assets_folder() -> std::path::PathBuf {
+    aio_core::InstallerSettings::load().assets_folder()
+}
+
 fn sources() -> Vec<asset_sync::Source> {
-    asset_sync::sources(&aio_core::InstallerSettings::load().assets_folder())
+    asset_sync::sources(&assets_folder())
+}
+
+/// The summary's sentence for the effects put into the server's EffectMap.json.
+fn effects_added(libraries: &[String]) -> String {
+    tf(
+        "{count} new effect(s) added to the server's EffectMap.json ({names}); the hotel's own entries are unchanged.",
+        &[("count", &libraries.len().to_string()), ("names", &libraries.join(", "))],
+    )
 }
 
 fn source_list(sources: &[asset_sync::Source]) -> String {
@@ -221,6 +233,16 @@ impl InstallStep for AssetSyncStep {
         let plans = asset_sync::plan_sources(server.as_ref(), &sources, overwrite).await?;
         self.show_plans(&sources, &plans);
         let count: usize = plans.iter().map(|p| p.upload_count()).sum();
+        // The server's EffectMap.json is kept (config/ is only added): effects a newer Habbo added are put into it.
+        let new_effects = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server.as_ref(), &assets_folder(), false, &|_: &str| {}).await? };
+        if count == 0 && !new_effects.is_empty() {
+            ui.detected(
+                ResultKind::Info,
+                &tf("{count} new effect(s) to add to the server's EffectMap.json", &[("count", &new_effects.len().to_string())]),
+                &new_effects.join(", "),
+            );
+            return Ok(false);
+        }
         if count == 0 {
             let local: usize = plans.iter().map(|p| p.local_count).sum();
             ui.detected(
@@ -272,6 +294,13 @@ impl InstallStep for AssetSyncStep {
             ui.done(t("not needed"));
             ui.done(t("nothing to send"));
             ui.done(t("not needed"));
+            let added = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server, &assets_folder(), true, &log).await? };
+            if !added.is_empty() {
+                octane::refresh_gamedata_version_after(server, &log).await;
+                let summary = effects_added(&added);
+                *self.summary.lock() = Some(summary.clone());
+                return Ok(ui.succeeded(t("The assets are on the server"), &summary));
+            }
             let summary = t("Nothing to upload: the server already has every file.").to_string();
             *self.summary.lock() = Some(summary.clone());
             return Ok(ui.succeeded(t("The server is up to date"), &summary));
@@ -321,17 +350,22 @@ impl InstallStep for AssetSyncStep {
         log(&format!("  {files} files in {elapsed:.0} seconds ({})", rate(total as f64 / elapsed.max(0.1))));
         ui.done(&tf("{count} files", &[("count", &files.to_string())]));
 
+        // After the upload: a server without EffectMap.json just got the downloaded one whole.
+        let added = if overwrite { Vec::new() } else { asset_sync::add_new_effects(server, &assets_folder(), true, &log).await? };
         asset_sync::fix_permissions(server, &log).await?;
         // New or changed assets: every client loads the gamedata again at its next start.
         octane::refresh_gamedata_version_after(server, &log).await;
         ui.done("www-data");
 
         let per_folder: Vec<String> = chosen.iter().map(|p| format!("{} {}", p.mapping.name.to_lowercase(), p.upload_count())).collect();
-        let summary = format!(
+        let mut summary = format!(
             "{}{}.",
             tf("{count} files ({size}) uploaded: ", &[("count", &files.to_string()), ("size", &bytes(total))]),
             per_folder.join(", ")
         );
+        if !added.is_empty() {
+            summary = format!("{summary} {}", effects_added(&added));
+        }
         *self.summary.lock() = Some(summary.clone());
         Ok(ui.succeeded(
             t("The assets are on the server"),

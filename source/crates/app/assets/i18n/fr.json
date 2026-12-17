@@ -4224,6 +4224,8 @@
   "{count} missing": "{count} manquant(s)",
   "{count} more are missing but have no .hab or .nitro file in the download.": "{count} autres manquent, mais n'ont pas de fichier .hab ou .nitro dans le téléchargement.",
   "{count} new": "{count} nouveau(x)",
+  "{count} new effect(s) added to the server's EffectMap.json ({names}); the hotel's own entries are unchanged.": "{count} nouvel(s) effet(s) ajouté(s) à l'EffectMap.json du serveur ({names}) ; les entrées propres à l'hôtel sont inchangées.",
+  "{count} new effect(s) to add to the server's EffectMap.json": "{count} nouvel(s) effet(s) à ajouter à l'EffectMap.json du serveur",
   "{count} new furniture": "{count} nouveaux mobis",
   "{count} new furniture: {floor} floor, {wall} wall, of which {variants} colour variants.": "{count} nouveaux mobis : {floor} au sol, {wall} muraux, dont {variants} variantes de couleur.",
   "{count} new offer ids": "{count} nouveaux offer ids",

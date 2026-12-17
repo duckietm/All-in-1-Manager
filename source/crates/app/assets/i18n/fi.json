@@ -4224,6 +4224,8 @@
   "{count} missing": "{count} puuttuu",
   "{count} more are missing but have no .hab or .nitro file in the download.": "{count} muuta puuttuu, mutta niillä ei ole .hab- tai .nitro-tiedostoa latauksessa.",
   "{count} new": "{count} uutta",
+  "{count} new effect(s) added to the server's EffectMap.json ({names}); the hotel's own entries are unchanged.": "Palvelimen EffectMap.json-tiedostoon lisätty {count} uutta efektiä ({names}); hotellin omat rivit ennallaan.",
+  "{count} new effect(s) to add to the server's EffectMap.json": "{count} uutta efektiä lisättäväksi palvelimen EffectMap.json-tiedostoon",
   "{count} new furniture": "{count} uutta kalustetta",
   "{count} new furniture: {floor} floor, {wall} wall, of which {variants} colour variants.": "{count} uutta kalustetta: {floor} lattia, {wall} seinä, joista {variants} värivarianttia.",
   "{count} new offer ids": "{count} uutta offer-id:tä",

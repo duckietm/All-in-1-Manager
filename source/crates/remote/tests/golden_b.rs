@@ -9,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use aio_core::DatabaseCredentials;
 use aio_remote::recorder::Recorder;
 use aio_remote::{asset_sync, emulator, emulator_assets, gamedata_files, ui_texts, CommandResult};
-use common::{check, compare, log};
+use common::{answer, check, compare, log};
 
 type Respond = Option<Box<dyn Fn(&str, &str, Option<&str>) -> CommandResult + Send + Sync>>;
 
@@ -166,6 +166,23 @@ async fn asset_sync_scripts() {
     check("asset_sync_upload_failed", None, |s| async move {
         let plans = asset_sync::plan_sources(&*s, &asset_sync::sources(&folder), false).await?;
         asset_sync::upload(&*s, &plans[0], &|_| {}).await
+    })
+    .await;
+    // A newer Habbo's effects go into the server's own EffectMap.json (config/ is only added, so it is never replaced).
+    let effects = dir.path().join("effects");
+    let config = effects.join("gamedata").join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("EffectMap.json"),
+        r#"{"effects":[{"id":"245","lib":"DuckGod","type":"fx","revision":74993},{"id":"246","lib":"TestFX246","type":"fx","revision":75628}]}"#,
+    )
+    .unwrap();
+    const ON_SERVER: &str = r#"{"effects":[{"id":"245","lib":"DuckGod","type":"fx","revision":1},{"id":"900","lib":"MyFx","type":"fx","revision":1}]}"#;
+    let folder = effects.clone();
+    check("asset_sync_add_new_effects", answer(&[("&& cat ", ON_SERVER)]), |s| async move {
+        let added = asset_sync::add_new_effects(&*s, &folder, true, &|_| {}).await?;
+        assert_eq!(added, ["TestFX246"]);
+        Ok(())
     })
     .await;
     check("asset_sync_free_space", by_kind("123456\n", "", "", 0), |s| async move {

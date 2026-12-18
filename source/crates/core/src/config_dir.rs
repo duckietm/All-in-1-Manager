@@ -135,6 +135,14 @@ pub fn load_sql_login(host: &str) -> Option<DatabaseCredentials> {
 pub fn remember_sql_login(host: &str, user: &str, password: &str, port: u16) -> std::io::Result<PathBuf> {
     let old = std::fs::read_to_string(database_credentials_path(host)).ok();
     let credentials = DatabaseCredentials::with_root_login(old.as_deref(), host, user, password, port);
+    // mariadb.txt has no quoting: a password with spaces at its ends, or " #" in it, would be read back differently
+    // (trimmed, or cut at the comment), and the remembered login would fail every time. Such a login is not kept.
+    if DatabaseCredentials::parse_root(&credentials.to_file_text()).as_ref() != Some(&credentials) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "mariadb.txt cannot hold this password as it is (spaces at its ends, or a space before #), so it is not remembered",
+        ));
+    }
     if old.as_deref().and_then(DatabaseCredentials::parse_root).as_ref() == Some(&credentials) {
         return Ok(database_credentials_path(host));
     }

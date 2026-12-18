@@ -109,14 +109,15 @@ impl DatabaseCredentials {
     }
 }
 
-/// A value without its comment: `#` at the start or after a space starts one; `pa#ss` keeps its `#`.
-fn without_comment(value: &str) -> &str {
-    let value = value.trim();
-    let start = value
+/// A value (all that follows `=`) without its comment: `#` after a space starts one (`root_password=   # note`). A `#`
+/// right after `=` or inside the value is part of it, so `#Secret1` and `pa#ss` stay passwords, as they were before
+/// comments were read.
+fn without_comment(raw: &str) -> &str {
+    let start = raw
         .char_indices()
-        .find(|&(i, c)| c == '#' && (i == 0 || value[..i].ends_with(char::is_whitespace)))
-        .map_or(value.len(), |(i, _)| i);
-    value[..start].trim_end()
+        .find(|&(i, c)| c == '#' && i > 0 && raw[..i].ends_with(char::is_whitespace))
+        .map_or(raw.len(), |(i, _)| i);
+    raw[..start].trim()
 }
 
 #[cfg(test)]
@@ -144,8 +145,26 @@ mod tests {
         assert_eq!(DatabaseCredentials::parse_root(user_file), None);
         let c = DatabaseCredentials::parse("host=h # the server\nroot_password=abc # note\ncms_password=pa#ss\nport=3307\t# tab").unwrap();
         assert_eq!((c.host.as_str(), c.root_password.as_str(), c.cms_password.as_str(), c.port), ("h", "abc", "pa#ss", 3307));
-        assert_eq!(without_comment("#x"), "");
+        assert_eq!(without_comment("#x"), "#x");
+        assert_eq!(without_comment("   #x"), "");
         assert_eq!(without_comment(" a#b #c "), "a#b");
+        // A password that starts with # (written by hand, from before comments were read) is still read.
+        let c = DatabaseCredentials::parse("host=h\nroot_password=#Secret1\ncms_password=c").unwrap();
+        assert_eq!(c.root_password, "#Secret1");
+    }
+
+    /// What config_dir::remember_sql_login checks before it keeps a login: the file must give the password back as is.
+    #[test]
+    fn passwords_that_survive_the_file() {
+        let back = |password: &str| {
+            let c = DatabaseCredentials::with_root_login(None, "h", "root", password, 3306);
+            DatabaseCredentials::parse_root(&c.to_file_text()).map(|r| r.root_password)
+        };
+        for kept in ["Secret1", "#Secret1", "pa#ss", "a b"] {
+            assert_eq!(back(kept).as_deref(), Some(kept));
+        }
+        assert_eq!(back("abc #1").as_deref(), Some("abc"));
+        assert_eq!(back(" x ").as_deref(), Some("x"));
     }
 
     #[test]

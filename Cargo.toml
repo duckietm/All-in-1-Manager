@@ -20,7 +20,7 @@ async-trait = "0.1"
 tokio = { version = "1.54", features = ["full"] }
 tokio-util = "0.7"
 futures = "0.3"
-reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 regex = "1"
@@ -39,14 +39,14 @@ pbkdf2 = "0.12"
 bcrypt-pbkdf = "0.10"
 flate2 = "1"
 tar = "0.4"
-zip = { version = "2.6.1", default-features = false, features = ["deflate"] }
-russh = { version = "0.65", default-features = false, features = ["ring", "flate2", "rsa"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2"
-mysql_async = { version = "0.35.1", default-features = false, features = ["minimal", "rustls-tls"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal", "rustls-tls"] }
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "x11", "wayland"] }
 egui_extras = { version = "0.31.1", features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "ico", "webp", "bmp"] }
-rfd = "0.15.4"
+rfd = "0.18"
 sys-locale = "0.3"
 tempfile = "3"
 

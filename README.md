@@ -23,10 +23,11 @@ The window speaks **English, Italiano, Français, Deutsch, Nederlands, Español,
 the system language). A choice applies at once and is remembered. The logs of the steps stay in English: they
 are what the server prints, and what you paste into a question.
 
-> This is the Rust version of the installer (2.x). It does the same as the C# installer 1.0.x, command for command
-> (see [Parity with the C# installer](#parity-with-the-c-installer)), as one program without .NET: one `.exe` for
-> Windows and one file for Linux. `configuration/` (settings, SSH keys, database passwords) and the encrypted settings
-> backups are the same files, so an existing configuration keeps working.
+> This is the Rust version of the installer (2.x). It grew out of the C# installer 1.0.x, which it replaced command
+> for command, as one program without .NET: one `.exe` for Windows and one file for Linux. `configuration/`
+> (settings, SSH keys, database passwords) and the encrypted settings backups are the same files, so a configuration
+> from the C# installer keeps working. The commands themselves have moved on since; what the installer sends today is
+> held byte for byte by [the golden files](#the-golden-files).
 
 **Settings → Look** switches between this **Hotel** look and the **Professional** look of the All-in-1 Converter
 (indigo, soft cards). It is stored in `configuration/settings.json` and applies at the next start; **Restart
@@ -1924,11 +1925,21 @@ Catalogue; the changes go to the running emulator over RCON, the way the catalog
   of 0 never ends) and a mute (`users_settings.mute_end_timestamp`). The password hash, the SSO ticket, the remember-me
   token, the secret key and the pincode are never read.
 - **Actions (RCON)**: give credits (`givecredits`), give points of a currency type (`givepoints`), give a badge
-  (`givebadge`), set the rank (`setrank`), send an alert (`alertuser`) and disconnect (`disconnect`). Each asks first,
-  shows the emulator's answer and reads the player again. Credits, points, badges and the rank also work for an
-  offline player: the emulator writes them to the database. An alert and a disconnect only reach a player who is
-  online. The emulator keeps its own limits: `rcon.grant.max_amount` (default 1,000,000 a grant) and
+  (`givebadge`), give furni (`givefurni`), give a pet (`givepet`), give an avatar effect (`giveeffect`), set the rank
+  (`setrank`), send an alert (`alertuser`) and disconnect (`disconnect`). Each asks first,
+  shows the emulator's answer and reads the player again. Everything but an alert and a disconnect also works for an
+  offline player: the emulator writes it to the database, and the player finds it at the next login. The emulator
+  keeps its own limits: `rcon.grant.max_amount` (default 1,000,000 a grant) and
   `rcon.setrank.max_rank` (default 12) in its config, and it logs a rank change.
+  - **Furni**: an `items_base` id or a classname (`throne`), 1 to 100 copies (`rcon.givefurni.max_amount`). A player
+    who is online sees them in the open inventory at once. Only floor and wall furni; the emulator refuses anything
+    else by itself. An emulator from before `givefurni` falls back to the housekeeping `user.grant_item`, which takes
+    an id only and shows the copies at the next inventory opening.
+  - **Pet**: the type (a `pet_actions.pet_type`: 0 dog, 1 cat, 15 horse ...), the breed, a colour of six hex digits
+    and a name of 3 to 15 letters or digits, as the shop takes it. The pet inventory limit holds. Monster plants,
+    gnomes and leprechauns need more than a type, a breed and a colour and cannot be given here.
+  - **Effect**: the effect id, how long one copy lasts once switched on (1 hour to 30 days, or for good) and 1 to 100
+    copies, as buying it that many times. A permanent effect stays permanent when timed copies are added later.
 - **Housekeeping on the player** (needs the emulator's `housekeeping` RCON command, see [Housekeeping](#housekeeping)):
   kick with a reason, a trade lock (1 hour to 30 days), reset the password (a new random one, shown once), a
   temporary rank (1 hour to a year; the rank before it comes back by itself), give furni (an `items_base` id, 1 to
@@ -2484,7 +2495,8 @@ python source/tools/build.py dev               # debug build    -> public/dev/al
 python source/tools/build.py release           # release build  -> public/release/ (with Assets/ next to it)
 python source/tools/build.py fast              # the same, quick to rebuild -> public/release/
 python source/tools/build.py dev --run         # and start it
-cargo test --workspace                         # all tests, including the parity tests
+cargo test --workspace                         # all tests, including the golden files
+python source/tools/i18n_keys.py --check       # what the CI checks: keys.json and the eight languages are up to date
 ```
 
 `public/dev` and `public/release` are where you run the program while developing and the copy you hand out; each
@@ -2521,15 +2533,28 @@ AIO_SCREENSHOT=install.png AIO_SCREENSHOT_PAGE=install AIO_SCREENSHOT_STEP=2 AIO
 The pictures in `public/docs/screenshots` are made this way with the latest release, in English and the light theme
 (the dark ones in the dark theme), from a folder whose `configuration/settings.json` lists a few sample servers.
 
-### Parity with the C# installer
+### The golden files
 
-Every script, SQL statement and file the installer sends to the server comes from the C# installer's code, and the
-tests prove it is the same text, byte for byte: `source/crates/remote/tests/golden/*.txt` (about 350 files) were written by
-the C# code itself (the last C# version, 1.0.2), through a harness that compiled its `Remote/*.cs` against a recording
-connection, for every install step and tool and their variants (https/http, Cloudflare, a CMS, a re-run ...). The
-Rust steps run the same scenarios against the recording server of `aio-remote` and must produce the same files.
-The same was done for the terminal emulator (27 screen dumps). The harnesses (`tools/parity`, `tools/parity-terminal`) and
-the C# sources they compile are in the git history up to commit `50dd986`.
+`source/crates/remote/tests/golden/*.txt` (about 350 files) hold the exact text of every script, SQL statement and
+file the installer sends to the server, for every install step and tool and their variants (https/http, Cloudflare, a
+CMS, a re-run ...). Each step runs its scenarios against the recording server of `aio-remote`, and the test fails
+when a single byte differs. The same was done for the terminal emulator (27 screen dumps).
+
+They started as a parity harness: the files were written by the C# installer 1.0.2 itself, by compiling its
+`Remote/*.cs` against a recording connection, so that the Rust rewrite could be proved to send the same commands.
+That parity is finished and no longer a goal — the installer has moved on, and keeping a command identical to the C#
+version would now mean keeping its bugs. The files are regression tests: they say what the installer sends today, so
+that a change to one command cannot quietly change another.
+
+When a change to a step is meant to change what it sends, run the tests, **read the diff** in
+`target/golden-actual/`, and write the new text over the golden file with:
+
+```bash
+AIO_UPDATE_GOLDEN=1 cargo test --workspace
+```
+
+The harnesses (`tools/parity`, `tools/parity-terminal`) and the C# sources they compiled are in the git history up to
+commit `50dd986`.
 
 ### On GitHub
 
@@ -2578,7 +2603,7 @@ source/                          The code
   crates/remote/                 Everything that happens on the server
     src/server.rs                The Server trait: commands as root, streaming, follow, stdin, SFTP, tunnel, shell
     src/ssh.rs                   The SSH login (russh): password, keyboard-interactive or key, the OS check, sudo -> root
-    src/recorder.rs              A Server that records instead of running (dry run, parity tests)
+    src/recorder.rs              A Server that records instead of running (dry run, golden tests)
     src/script.rs, prelude.sh    The script runner and the prelude every install script starts with
     src/nginx.rs, php.rs, mariadb.rs, dev_tools.rs, git_clone.rs, emulator.rs, web_access.rs, hotel_site.rs,
     src/octane.rs, harden.rs, ssh_login.rs, root_authorized_keys.rs    The install steps
@@ -2595,6 +2620,7 @@ source/                          The code
     src/views/                   One file per page or step (dashboard, login, the steps, addons, tools, settings ...)
     src/update.rs                The update at startup
     assets/i18n/*.json           The translations (English is the key); source/tools/i18n_keys.py lists what is missing
+                                 (--check, which the CI runs, only reports and fails; it writes nothing)
 ```
 
 ## Credits

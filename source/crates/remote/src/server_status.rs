@@ -775,11 +775,18 @@ octanecms 0.9.1\n";
             .iter()
             .map(|(wait, name)| format!("sleep {wait}\necho \"repo {name}\"\nf() {{ echo \"  more {name}\"; }}; f"))
             .collect();
-        let started = std::time::Instant::now();
-        let output = std::process::Command::new("bash").arg("-c").arg(in_parallel(&blocks)).output().unwrap();
-        let elapsed = started.elapsed().as_secs_f64();
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "repo a\n  more a\nrepo b\n  more b\nrepo c\n  more c\n");
-        assert!(elapsed < 0.95, "at once, not one after the other ({elapsed:.2} s)");
+        let run = |script: String| {
+            let started = std::time::Instant::now();
+            let output = std::process::Command::new("bash").arg("-c").arg(script).output().unwrap();
+            (String::from_utf8_lossy(&output.stdout).into_owned(), started.elapsed().as_secs_f64())
+        };
+        let (stdout, at_once) = run(in_parallel(&blocks));
+        assert_eq!(stdout, "repo a\n  more a\nrepo b\n  more b\nrepo c\n  more c\n");
+        // The same blocks one after the other wait 1.0 s against the 0.6 s of the longest, so running both here keeps
+        // the gap whatever the machine costs to spawn bash. A fixed bound does not: 0.95 s left a loaded macOS runner
+        // 0.35 s for three subshells, and the run that spent 0.95 s had in fact run the blocks at once.
+        let (_, one_by_one) = run(blocks.join("\n"));
+        assert!(at_once < one_by_one - 0.25, "at once ({at_once:.2} s), one after the other ({one_by_one:.2} s)");
     }
 
     #[test]

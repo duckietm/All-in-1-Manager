@@ -158,6 +158,15 @@ else
   # npm install, not npm ci: npm ci needs a package-lock.json, and Octane CMS' branches do not always have one. It
   # installs what package.json asks for (as package-lock.json pins it when there is one); the pull puts back a
   # package-lock.json it changes.
+  if [ "$(uname -m)" = x86_64 ]; then
+    cpu_flags=" $(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | cut -d: -f2) "
+    cpu_missing=""
+    case "$cpu_flags" in *" ssse3 "*) ;; *) cpu_missing="SSSE3" ;; esac
+    case "$cpu_flags" in *" sse4_1 "*) ;; *) cpu_missing="${cpu_missing:+$cpu_missing, }SSE4.1" ;; esac
+    if [ -n "$(echo $cpu_flags)" ] && [ -n "$cpu_missing" ]; then
+      fail "This processor lacks $cpu_missing: Node.js then has no WebAssembly SIMD, and npm run build stops with \"Wasm SIMD unsupported\". On a VPS the virtual CPU is shown as a generic model (\"Common KVM processor\", kvm64): ask the host to set its CPU type to \"host\" (or x86-64-v2 or newer), then run this step again."
+    fi
+  fi
   echo "> npm install"
   run npm install --no-audit --no-fund || fail "npm install stopped (see above)."
   echo "> npm run build"

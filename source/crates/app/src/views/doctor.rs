@@ -223,7 +223,7 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             Status::Warning,
             t("Client settings"),
             tf(
-                "{count} setting(s) are under a name a newer Octane replaced. Run the Octane step (or Update Octane) to move them, or run yarn config:sync in the client for the list.",
+                "{count} setting(s) are under a name a newer Octane replaced. Update Octane (or the Octane step) moves them, and takes out an older name set next to its new name when both say the same. Where the two differ its log names them: keep the one you mean in the client's config/ and delete the other.",
                 &[("count", &count.to_string())],
             ),
             None,
@@ -256,6 +256,22 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
         Some(true) => lines.push(line(Status::Ok, t("Clock"), t("Synchronised (NTP).").into(), None)),
         Some(false) => lines.push(line(Status::Warning, t("Clock"), t("Not synchronised: certificates and apt need the right time.").into(), None)),
         None => {}
+    }
+    if let Some(cpu) = &facts.processor {
+        let host = t("On a VPS: ask the host to set the CPU type to \"host\" (or x86-64-v2 or newer).");
+        let missing = cpu.missing.join(", ");
+        if cpu.is_fine() {
+            lines.push(line(Status::Ok, t("Processor"), t("x86-64-v2 or newer.").into(), None));
+        } else if cpu.blocks_node_build() {
+            let detail = tf(
+                "Not x86-64-v2 (missing: {features}): building Octane CMS stops with \"Wasm SIMD unsupported\", because Node.js needs SSSE3 and SSE4.1 for WebAssembly SIMD.",
+                &[("features", &missing)],
+            );
+            lines.push(line(Status::Problem, t("Processor"), format!("{detail} {host}"), None));
+        } else {
+            let detail = tf("Not x86-64-v2 (missing: {features}): the hotel runs, but more and more prebuilt tools require it.", &[("features", &missing)]);
+            lines.push(line(Status::Warning, t("Processor"), format!("{detail} {host}"), None));
+        }
     }
     lines.sort_by_key(|l| l.status);
     lines
@@ -470,5 +486,18 @@ mod tests {
         assert!(lines.iter().any(|l| l.title == "Reboot"));
         // Services that are not installed are not listed.
         assert!(!lines.iter().any(|l| l.title == "MariaDB" || l.title == "Database backup"));
+    }
+
+    #[test]
+    fn the_processor_line() {
+        let cpu = |output: &str| classify(&facts(output)).into_iter().find(|l| l.title == "Processor");
+        let generic = cpu("machine=x86_64\ncpu_flags= fpu sse sse2 pni cx16 lahf_lm hypervisor\n").unwrap();
+        assert_eq!(generic.status, Status::Problem);
+        assert!(generic.detail.contains("SSSE3, SSE4.1, SSE4.2, POPCNT") && generic.detail.contains("Octane CMS"), "{}", generic.detail);
+        let almost = cpu("machine=x86_64\ncpu_flags= sse sse2 pni ssse3 cx16 sse4_1 lahf_lm\n").unwrap();
+        assert_eq!(almost.status, Status::Warning);
+        assert!(almost.detail.contains("SSE4.2, POPCNT"), "{}", almost.detail);
+        assert_eq!(cpu("machine=x86_64\ncpu_flags= pni ssse3 cx16 sse4_1 sse4_2 popcnt lahf_lm\n").unwrap().status, Status::Ok);
+        assert!(cpu("machine=aarch64\ncpu_flags= fp asimd\n").is_none());
     }
 }

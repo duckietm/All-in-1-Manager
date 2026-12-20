@@ -1446,7 +1446,8 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                     send(Rcon::GivePet(players_admin::Pet {
                         kind: number(&inputs.pet_type),
                         race: number(&inputs.pet_race),
-                        colour: inputs.pet_colour.trim().to_string(),
+                        // Empty: the white the field shows.
+                        colour: if inputs.pet_colour.trim().is_empty() { "FFFFFF".into() } else { inputs.pet_colour.trim().to_string() },
                         name: inputs.pet_name.trim().to_string(),
                     }));
                 }

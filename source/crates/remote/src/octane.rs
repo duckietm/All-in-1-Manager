@@ -919,9 +919,11 @@ const jsoncEntries = text => {
 // the example's default next to the old one, and the client, which reads the new name when both are there, would
 // quietly drop the hotel's choice. `taken` holds the keys already set (in any file) or already renamed: a new name
 // the hotel set itself is never overwritten. Returns what moved, and what was left for the client to read as the
-// older name (a switch whose value is not true/false, and a name that became one field of an object).
-const renameOldKeys = (text, renames, taken, example) => {
-    const moved = [], kept = [], dead = [];
+// older name (a switch whose value is not true/false, and a name that became one field of an object). `valueOf` gives
+// the value a key has in the hotel's files: an older name set next to the name that replaced it, with the same meaning,
+// is taken out (the client only reads the new name, so nothing changes); `removed` names those.
+const renameOldKeys = (text, renames, taken, example, valueOf = () => undefined) => {
+    const moved = [], kept = [], dead = [], removed = [];
     // The comment above a renamed switch describes the older name ("On: everyone counts as VIP"), so it says the
     // opposite of what the new name now holds: the example's own comment for the new name takes its place.
     const commentOf = key => {
@@ -934,11 +936,35 @@ const renameOldKeys = (text, renames, taken, example) => {
     for (;;) {
         const { entries } = jsoncEntries(text);
         const entry = entries.find(e => renames.has(e.key) && !taken.has(e.key));
-        if (!entry) return { text, moved, kept, dead };
+        if (!entry) return { text, moved, kept, dead, removed };
         const target = renames.get(entry.key);
         // The hotel set the name that replaced it as well. The client reads that one, so this older name is not read
-        // at all any more: it is named here rather than changed, since only the hotel knows which of the two it meant.
-        if (taken.has(target.key)) { taken.add(entry.key); dead.push(`${entry.key} (${target.key} is set too)`); continue; }
+        // at all any more. Where both say the same it goes; where they differ it is named rather than changed, since
+        // only the hotel knows which of the two it meant.
+        if (taken.has(target.key)) {
+            taken.add(entry.key);
+            const older = valueOf(entry.key), newer = valueOf(target.key);
+            const same = target.field ? false
+                : target.inverted ? typeof older === 'boolean' && newer === !older
+                : older !== undefined && JSON.stringify(older) === JSON.stringify(newer);
+            if (!same) { dead.push(`${entry.key} (${target.key} is set too)`); continue; }
+            const { entries: all } = jsoncEntries(text);
+            const previous = all[all.indexOf(entry) - 1];
+            let from = entry.start, to = entry.end;
+            if (entry.comma) {
+                // Up to the next entry's line, so no second blank line is left behind.
+                to = entry.end + 1;
+                while (text[to] === ' ' || text[to] === '\t') to++;
+                if (text[to] === '\n') to++;
+                while (/^[ \t]*\n/.test(text.slice(to, to + 200))) to = text.indexOf('\n', to) + 1;
+            } else if (previous && previous.comma) {
+                // The last entry: the comma before it goes with it.
+                from = text.indexOf(',', previous.end);
+            }
+            text = text.slice(0, from) + text.slice(to);
+            removed.push(`${entry.key} (${target.key} says the same)`);
+            continue;
+        }
         // The key was folded into one field of an object (loginview.images.background): the value does not move on its
         // own, and the client still reads the older name.
         if (target.field) { taken.add(entry.key); kept.push(`${entry.key} -> ${target.key}`); continue; }
@@ -1089,16 +1115,19 @@ const layered = async () => {
     // added from the example below, which would otherwise bring in the default next to it.
     if (renamedKeys.size) {
         const taken = new Set();
-        for (const file of files) for (const key of Object.keys(parse(file, texts.get(file)))) if (!renamedKeys.has(key)) taken.add(key);
+        const current = {};
+        for (const file of files) Object.assign(current, parse(file, texts.get(file)));
+        for (const key of Object.keys(current)) if (!renamedKeys.has(key)) taken.add(key);
         for (const file of files) {
             if (created.has(file)) continue;
             const theirs = exampleFile(file.replace(/^config\//, 'config.example/'));
             const sameFile = theirs === path.join(dir, file) || !fs.existsSync(theirs);
-            const { text, moved, kept, dead } = renameOldKeys(texts.get(file), renamedKeys, taken, sameFile ? null : read(theirs));
-            if (moved.length) {
+            const { text, moved, kept, dead, removed } = renameOldKeys(texts.get(file), renamedKeys, taken, sameFile ? null : read(theirs), key => current[key]);
+            if (moved.length || removed.length) {
                 parse(file, text);
                 texts.set(file, text);
-                note(file, `${moved.length} renamed setting(s) kept with their value: ${moved.join(', ')}`);
+                if (moved.length) note(file, `${moved.length} renamed setting(s) kept with their value: ${moved.join(', ')}`);
+                if (removed.length) note(file, `${removed.length} older name(s) taken out, the name that replaced them was set too: ${removed.join(', ')}`);
             }
             if (kept.length) note(file, `${kept.length} older name(s) left as they are, still read by the client: ${kept.join(', ')}`);
             if (dead.length) note(file, `${dead.length} older name(s) the client no longer reads, yours to take out: ${dead.join(', ')}`);
@@ -1348,16 +1377,18 @@ const renames = new Map([
     ['chat.styles.disabled', {{ key: 'chat.styles.excluded' }}],
     ['login_background', {{ key: 'loginview', field: ['images', 'background'] }}],
     ['radio.url', {{ key: 'radio.stations.url' }}],
+    ['toolbar.hide.quests', {{ key: 'toolbar.quests.enabled', inverted: true }}],
+    ['safety_quiz.disabled', {{ key: 'safety.quiz.enabled', inverted: true }}],
 ]);
-const hotel = '{{\n    // On: everyone is VIP.\n    "hc.disabled": true,\n\n    "chat.styles.disabled": [2, 9],\n\n    "login_background": "blue.png",\n\n    "radio.url": "a",\n\n    "radio.stations.url": "b"\n}}\n';
+const hotel = '{{\n    // On: everyone is VIP.\n    "hc.disabled": true,\n\n    "chat.styles.disabled": [2, 9],\n\n    "login_background": "blue.png",\n\n    "radio.url": "a",\n\n    "radio.stations.url": "b",\n\n    // Old.\n    "toolbar.hide.quests": false,\n\n    "toolbar.quests.enabled": true,\n\n    "safety.quiz.enabled": false,\n\n    "safety_quiz.disabled": true\n}}\n';
 const example = '{{\n    // Off: everyone is VIP.\n    "hc.enabled": true,\n\n    "chat.styles.excluded": [],\n\n    "brand.new": 42\n}}\n';
 const parseJsonc = text => JSON.parse(text.replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}}\]])/g, '$1'));
 // The keys the hotel already sets, as the step fills them in before renaming: a new name it set itself wins.
 const taken = new Set(Object.keys(parseJsonc(hotel)).filter(k => !renames.has(k)));
-const renamed = renameOldKeys(hotel, renames, taken, example);
+const renamed = renameOldKeys(hotel, renames, taken, example, key => parseJsonc(hotel)[key]);
 const after = addMissingKeys(renamed.text, example);
 const values = parseJsonc(after.text);
-console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, dead: renamed.dead, added: after.added, text: after.text }}));
+console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, dead: renamed.dead, removed: renamed.removed, added: after.added, text: after.text }}));
 "#,
                 script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
             ),
@@ -1381,6 +1412,16 @@ console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, 
         // than changed, because only the hotel knows which of the two it meant.
         assert_eq!(answer["values"]["radio.stations.url"], serde_json::json!("b"));
         assert_eq!(answer["dead"], serde_json::json!(["radio.url (radio.stations.url is set too)"]));
+        // An older name next to the one that replaced it, meaning the same, goes (the middle entry and the last one,
+        // whose comma before it goes too); the file stays valid.
+        assert_eq!(
+            answer["removed"],
+            serde_json::json!(["toolbar.hide.quests (toolbar.quests.enabled says the same)", "safety_quiz.disabled (safety.quiz.enabled says the same)"])
+        );
+        assert!(answer["values"].get("toolbar.hide.quests").is_none() && answer["values"].get("safety_quiz.disabled").is_none());
+        assert_eq!(answer["values"]["toolbar.quests.enabled"], serde_json::json!(true));
+        assert_eq!(answer["values"]["safety.quiz.enabled"], serde_json::json!(false));
+        assert!(!answer["text"].as_str().unwrap().contains("// Old."));
         // Only a genuinely new setting is added, never a new name whose value just moved.
         assert_eq!(answer["added"], serde_json::json!(["brand.new"]));
     }

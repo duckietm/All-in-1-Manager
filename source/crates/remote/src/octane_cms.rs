@@ -468,6 +468,7 @@ else
   # npm install, not npm ci: npm ci needs a package-lock.json, and Octane CMS' branches do not always have one. It
   # installs what package.json asks for (as package-lock.json pins it when there is one); the pull puts back a
   # package-lock.json it changes.
+  {{CpuCheck}}
   echo "> npm install"
   run npm install --no-audit --no-fund || fail "npm install stopped (see above)."
   echo "> npm run build"
@@ -487,7 +488,7 @@ pub async fn build(server: &dyn Server, log: Log<'_>) -> Result<()> {
 
 /// [`build`] for the Octane CMS in `dir` (the development server's copy).
 pub async fn build_in(server: &dyn Server, dir: &str, log: Log<'_>) -> Result<()> {
-    let body = fill(BUILD, &[("Environment", ENVIRONMENT), ("Directory", dir)]);
+    let body = fill(BUILD, &[("Environment", ENVIRONMENT), ("Directory", dir), ("CpuCheck", &crate::cpu::NODE_BUILD_CHECK.replace('\n', "\n  "))]);
     script::run(server, &script::with_prelude(&body), log, "Building Octane CMS failed", None).await
 }
 

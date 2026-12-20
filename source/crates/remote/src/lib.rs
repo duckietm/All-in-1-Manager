@@ -21,6 +21,7 @@ pub mod logs_admin;
 pub mod catalog_texts;
 pub mod atom_cms;
 pub mod cms_site;
+pub mod cpu;
 pub mod crowdsec;
 pub mod custom_cms;
 pub mod default_catalog;

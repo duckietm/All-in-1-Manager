@@ -17,6 +17,7 @@ pub mod players_view;
 pub mod housekeeping_view;
 pub mod client_config;
 pub mod gamedata_editor;
+pub mod emulator_settings;
 pub mod hotel_view_manager;
 pub mod clone;
 pub mod crowdsec;

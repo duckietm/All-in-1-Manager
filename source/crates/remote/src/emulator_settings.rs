@@ -99,6 +99,52 @@ pub fn problem(value: &str) -> Option<String> {
     None
 }
 
+/// The last word of a key that, together with a stored 0 or 1, makes the setting a switch.
+///
+/// Both halves are needed, and that is the whole point. Of the 155 keys Polaris' own migrations seed, 69 hold 0 or
+/// 1, and they are not all switches: `new_user_credits`, `recycler.ducket_cost`, `marketplace.tokens.price`,
+/// `wheel.free_spins_per_day` and `gamecenter.snowwar.pve.players.min` are amounts that happen to sit at 0 or 1. A
+/// tick box for those would turn "how many credits a new user gets" into a switch and write 0 or 1 where a number
+/// belongs, so a guess from the value alone is not allowed. The words here are the ones that mean a switch and
+/// nothing else; no key Polaris seeds with a number other than 0 or 1 ends in any of them. A switch this list does
+/// not know (`smtp.use_tls`, `debug_sso`) simply keeps its text box, which costs nothing.
+const SWITCH_WORDS: [&str; 10] = ["enabled", "disabled", "active", "allowed", "required", "visible", "shown", "enable", "disable", "useimage"];
+
+/// What a value looks like, which is what the window offers to edit it with and what it holds a new value to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// 0 or 1, under a key whose last word means a switch.
+    Switch,
+    /// A whole number, including one that is 0 or 1 under any other key.
+    Number,
+    Text,
+}
+
+/// The shape of a setting as it stands in the hotel's own table. The stored value is the only evidence there is:
+/// the emulator publishes no type for a key, so what a hotel already has is what a new value is measured against.
+pub fn shape(key: &str, value: &str) -> Shape {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    if (value == "0" || value == "1") && SWITCH_WORDS.contains(&last) {
+        return Shape::Switch;
+    }
+    if !value.is_empty() && value.strip_prefix('-').unwrap_or(value).chars().all(|c| c.is_ascii_digit()) {
+        return Shape::Number;
+    }
+    Shape::Text
+}
+
+/// What is odd about a new value next to the one the hotel has, or None. It warns and never refuses: the emulator,
+/// not this window, decides what it accepts, and a hotel may well have a reason to put text where a number was.
+pub fn doubt(key: &str, stored: &str, value: &str) -> Option<String> {
+    match shape(key, stored) {
+        Shape::Switch if value != "0" && value != "1" => Some(format!("This setting was {stored}; the emulator reads it as 0 or 1.")),
+        Shape::Number if shape(key, value) != Shape::Number => {
+            Some(format!("This setting was the number {stored}, and the new value is not a number."))
+        }
+        _ => None,
+    }
+}
+
 pub async fn load(session: &SqlSession, database: &str) -> Result<Vec<Setting>> {
     let rows = session.select(&settings_sql(database), Vec::new()).await?;
     Ok(rows.iter().map(|row| setting_from(row)).collect())
@@ -143,6 +189,38 @@ mod tests {
         assert_eq!(setting("gamecenter.snowwar.pve.enabled", "1").group(), "gamecenter");
         assert_eq!(setting("debug", "0").group(), "debug");
         assert_eq!(setting("", "").group(), "");
+    }
+
+    #[test]
+    fn a_switch_needs_both_the_value_and_the_word() {
+        // Real keys Polaris seeds, with the values it seeds them with.
+        assert_eq!(shape("hotel.maintenance.enabled", "0"), Shape::Switch);
+        assert_eq!(shape("bubblealerts.notif_friendonline.useimage", "1"), Shape::Switch);
+        // Amounts that sit at 0 or 1 stay numbers: a tick box here would write a switch over a quantity.
+        assert_eq!(shape("new_user_credits", "0"), Shape::Number);
+        assert_eq!(shape("marketplace.tokens.price", "1"), Shape::Number);
+        assert_eq!(shape("wheel.free_spins_per_day", "1"), Shape::Number);
+        assert_eq!(shape("gamecenter.snowwar.pve.players.min", "1"), Shape::Number);
+        // A switch word with a value that is not 0 or 1 is not a switch either.
+        assert_eq!(shape("hotel.maintenance.enabled", "2"), Shape::Number);
+        assert_eq!(shape("hotel.maintenance.enabled", "yes"), Shape::Text);
+        // The rest.
+        assert_eq!(shape("hotel.room.wallfurni.max", "4000"), Shape::Number);
+        assert_eq!(shape("apollyon.cooldown.amount", "-1"), Shape::Number);
+        assert_eq!(shape("hotel.chat.flood.mode", "mute"), Shape::Text);
+        assert_eq!(shape("camera.url", ""), Shape::Text);
+    }
+
+    #[test]
+    fn the_doubt_warns_and_never_refuses() {
+        assert_eq!(doubt("hotel.room.wallfurni.max", "4000", "8000"), None);
+        assert_eq!(doubt("hotel.chat.flood.mode", "mute", "budget"), None);
+        assert_eq!(doubt("hotel.maintenance.enabled", "0", "1"), None);
+        // A number that becomes text, and a switch that becomes neither 0 nor 1.
+        assert!(doubt("hotel.room.wallfurni.max", "4000", "lots").is_some());
+        assert!(doubt("hotel.maintenance.enabled", "0", "true").is_some());
+        // Text may become anything: only the hotel knows what that key holds.
+        assert_eq!(doubt("camera.url", "http://example.com/", "42"), None);
     }
 
     #[test]

@@ -521,11 +521,26 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
                 };
                 let label = ui.add_sized([KEY_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(&key).size(12.5)).truncate());
                 label.on_hover_text(if comment.is_empty() { key.clone() } else { format!("{key}\n{comment}") });
+                let shape = admin::shape(&key, &stored);
                 ui.vertical(|ui| {
                     let Some((_, value)) = s.edits.get_mut(index) else { return };
-                    ui.add_sized([VALUE_WIDTH, FIELD_HEIGHT], egui::TextEdit::singleline(value));
+                    // Only a key whose own name says switch, and that holds 0 or 1, gets a tick box: an amount
+                    // sitting at 0 or 1 keeps its text box, so a number is never written as a switch.
+                    if shape == admin::Shape::Switch {
+                        let mut on = value == "1";
+                        let label = if on { t("On (1)") } else { t("Off (0)") };
+                        if ui.add_sized([VALUE_WIDTH, FIELD_HEIGHT], egui::Checkbox::new(&mut on, label)).changed() {
+                            *value = if on { "1" } else { "0" }.to_string();
+                        }
+                    } else {
+                        ui.add_sized([VALUE_WIDTH, FIELD_HEIGHT], egui::TextEdit::singleline(value));
+                    }
+                    let doubt = (*value != stored).then(|| admin::doubt(&key, &stored, value)).flatten();
                     if let Some(problem) = admin::problem(value) {
                         ui.label(RichText::new(problem).size(12.0).color(palette.error_text));
+                    } else if let Some(doubt) = doubt {
+                        // A warning, not a refusal: the emulator decides what it accepts, and the save goes through.
+                        ui.label(RichText::new(doubt).size(12.0).color(palette.warning_text));
                     } else if *value != stored {
                         widgets::muted(ui, palette, &tf("Was: {value}", &[("value", &stored)]), 12.0);
                     } else if !comment.is_empty() {

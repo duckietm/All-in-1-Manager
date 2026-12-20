@@ -31,6 +31,7 @@ pub mod develop;
 pub mod doctor;
 pub mod emulator;
 pub mod emulator_assets;
+pub mod emulator_settings;
 pub mod emulator_monitor;
 pub mod exceptions;
 pub mod external_texts;

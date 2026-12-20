@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::catalog_admin::{self, Catalogue, Offer, Page};
-use crate::server::Result;
+use crate::server::{shell_quote, Result, Server};
 use crate::sql_session::{quote, SqlSession, SqlValue};
 
 /// The page layouts the emulator knows (`CatalogPageLayouts`); a page with another layout is not loaded.
@@ -77,6 +77,10 @@ pub enum Kind {
     PageIncludeInvalid,
     PageIncludeMissing,
     PageUnreachable,
+    // The Manager's own, below: what the emulator's check does not look at, because it reads the database only. Their
+    // codes start with MANAGER_ so that a log never suggests Polaris reported them.
+    OfferBundleMissing,
+    OfferIconMissing,
 }
 
 impl Kind {
@@ -97,7 +101,15 @@ impl Kind {
             Kind::PageIncludeInvalid => "PAGE_INCLUDE_INVALID",
             Kind::PageIncludeMissing => "PAGE_INCLUDE_MISSING",
             Kind::PageUnreachable => "PAGE_ANCESTOR_NOT_AVAILABLE",
+            Kind::OfferBundleMissing => "MANAGER_OFFER_BUNDLE_MISSING",
+            Kind::OfferIconMissing => "MANAGER_OFFER_ICON_MISSING",
         }
+    }
+
+    /// The Manager's own problems, which Polaris' catalogue check does not report: the files of the furni an offer
+    /// sells. Told apart from the emulator's so that neither is read as the other.
+    pub fn is_manager(self) -> bool {
+        matches!(self, Kind::OfferBundleMissing | Kind::OfferIconMissing)
     }
 
     pub fn is_page(self) -> bool {
@@ -306,6 +318,110 @@ pub async fn load_reference(session: &SqlSession, database: &str) -> Result<Refe
     Ok(Reference { furni: furni.iter().map(|r| int(r.first())).collect(), currencies })
 }
 
+/// The file names the server's furniture and icon folders hold, and whether each folder was there at all: a folder
+/// that could not be read is not a folder without files, and the view says so instead of reporting every furni.
+#[derive(Debug, Clone, Default)]
+pub struct AssetFiles {
+    pub furniture: HashSet<String>,
+    pub icons: HashSet<String>,
+    pub furniture_found: bool,
+    pub icons_found: bool,
+}
+
+impl AssetFiles {
+    /// Whether a folder holds this name, compared in lower case: a server's file system may keep another case than the
+    /// name in items_base.
+    fn holds(files: &HashSet<String>, name: &str) -> bool {
+        let lower = name.to_lowercase();
+        files.iter().any(|f| f.to_lowercase() == lower)
+    }
+}
+
+/// The furni an offer sells whose bundle or icon the server does not have, one problem per furni: `value` is the file
+/// to put in the folder. A furni no `items_base` row has is left to [`Kind::OfferItemMissing`], and a folder that was
+/// not found reports nothing, so that an unreadable server never looks like an empty hotel.
+pub fn asset_problems(cat: Catalogue, catalog: &Catalog, names: &HashMap<i64, String>, files: &AssetFiles) -> Vec<Problem> {
+    let mut found = Vec::new();
+    for offer in &catalog.offers {
+        let mut problem = |kind: Kind, value: String| {
+            found.push(Problem { kind, cat, id: offer.id, name: offer.catalog_name.clone(), value });
+        };
+        for token in offer.item_ids.split(';').filter(|t| !t.trim().is_empty()) {
+            // '@1234' names another offer of this catalogue, whose own furni are checked on that offer.
+            if token.trim().starts_with('@') {
+                continue;
+            }
+            let Some(id) = token.trim().split(':').next().and_then(|p| p.trim().parse::<i64>().ok()) else { continue };
+            let Some(item_name) = names.get(&id) else { continue };
+            let bundles = crate::furni_import::bundle_file_names(item_name);
+            if files.furniture_found && !bundles.iter().any(|b| AssetFiles::holds(&files.furniture, b)) {
+                if let Some(first) = bundles.first() {
+                    problem(Kind::OfferBundleMissing, first.clone());
+                }
+            }
+            let icon = crate::furni_import::icon_file_name(item_name);
+            if files.icons_found && !AssetFiles::holds(&files.icons, &icon) {
+                problem(Kind::OfferIconMissing, icon);
+            }
+        }
+    }
+    found
+}
+
+/// The `items_base` name of every furni id, which says the bundle and icon files it needs.
+pub async fn load_item_names(session: &SqlSession, database: &str) -> Result<HashMap<i64, String>> {
+    let rows = session.select(&format!("SELECT id, item_name FROM {}.items_base", quote(database)), Vec::new()).await?;
+    Ok(rows.iter().map(|r| (int(r.first()), text(r.get(1)))).collect())
+}
+
+/// Reads what [`list_assets_in`] printed: a section per folder, opened by its marker, whose first line is '+' when the
+/// folder is there. No '+' means the folder itself was not found, which is not a folder without files.
+fn parse_assets(output: &str) -> AssetFiles {
+    let mut files = AssetFiles::default();
+    let mut section: Option<bool> = None;
+    for line in output.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match line {
+            "== furniture" => section = Some(true),
+            "== icons" => section = Some(false),
+            "+" => match section {
+                Some(true) => files.furniture_found = true,
+                Some(false) => files.icons_found = true,
+                None => {}
+            },
+            name => match section {
+                Some(true) => {
+                    files.furniture.insert(name.to_string());
+                }
+                Some(false) => {
+                    files.icons.insert(name.to_string());
+                }
+                None => {}
+            },
+        }
+    }
+    files
+}
+
+/// The file names of the two folders, as the server has them. A folder that is not there prints its marker and nothing
+/// else, so that it is told apart from an empty one; neither is an error.
+pub async fn list_assets_in(server: &dyn Server, furniture: &str, icons: &str) -> Result<AssetFiles> {
+    let mut script = String::new();
+    for (marker, folder) in [("furniture", furniture), ("icons", icons)] {
+        let folder = shell_quote(folder);
+        script.push_str(&format!("echo '== {marker}'
+[ -d {folder} ] && {{ echo '+'; find {folder} -maxdepth 1 -type f -printf '%f\\n' 2>/dev/null; }}
+"));
+    }
+    script.push_str("true");
+    Ok(parse_assets(&server.run_as_root(&script).await?.output))
+}
+
+/// [`list_assets_in`] on the folders this server's gamedata layout gives (Settings -> Gamedata layout), which may keep
+/// either of them outside gamedata.
+pub async fn list_assets(server: &dyn Server) -> Result<AssetFiles> {
+    list_assets_in(server, &crate::octane::gamedata_path("furniture"), &crate::octane::gamedata_path("icons")).await
+}
+
 /// The problems of both catalogues.
 pub async fn check(session: &SqlSession, database: &str) -> Result<Vec<Problem>> {
     let reference = load_reference(session, database).await?;
@@ -337,6 +453,58 @@ mod tests {
         let mut kinds: Vec<(Kind, i64)> = found.iter().map(|p| (p.kind, p.id)).collect();
         kinds.sort();
         kinds
+    }
+
+    /// Both folders read, holding these names.
+    fn found(furniture: &[&str], icons: &[&str]) -> AssetFiles {
+        AssetFiles {
+            furniture: furniture.iter().map(|f| f.to_string()).collect(),
+            icons: icons.iter().map(|f| f.to_string()).collect(),
+            furniture_found: true,
+            icons_found: true,
+        }
+    }
+
+    #[test]
+    fn a_furni_without_its_bundle_is_a_problem_of_its_own() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "1;2")], ..Catalog::default() };
+        let names = HashMap::from([(1, "chair".to_string()), (2, "table".to_string())]);
+        let problems = asset_problems(Catalogue::Normal, &catalog, &names, &found(&["chair.hab"], &[]));
+        assert!(problems.iter().any(|p| p.kind == Kind::OfferBundleMissing && p.value == "table.hab"));
+        assert!(!problems.iter().any(|p| p.kind == Kind::OfferBundleMissing && p.value.starts_with("chair")));
+    }
+
+    #[test]
+    fn a_furni_that_is_not_in_items_base_is_left_to_the_other_check() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "7")], ..Catalog::default() };
+        let problems = asset_problems(Catalogue::Normal, &catalog, &HashMap::new(), &found(&[], &[]));
+        assert!(problems.is_empty());
+    }
+
+    #[test]
+    fn a_nitro_bundle_counts_and_every_colour_needs_its_icon() {
+        let catalog = Catalog { offers: vec![offer(1, 10, "1")], ..Catalog::default() };
+        let names = HashMap::from([(1, "rare_dragonlamp*4".to_string())]);
+        let problems = asset_problems(Catalogue::Normal, &catalog, &names, &found(&["rare_dragonlamp.nitro"], &[]));
+        assert_eq!(problems.iter().filter(|p| p.kind == Kind::OfferBundleMissing).count(), 0);
+        assert!(problems.iter().any(|p| p.kind == Kind::OfferIconMissing && p.value == "rare_dragonlamp_4_icon.png"));
+    }
+
+    #[test]
+    fn a_folder_that_was_not_found_is_not_a_folder_without_files() {
+        // '+' is what says the folder is there; the marker alone is printed either way.
+        let read = parse_assets("== furniture\n+\nchair.hab\n== icons\n+\n");
+        assert!(read.furniture_found, "the furniture folder was there");
+        assert!(read.icons_found, "the icons folder was there, holding nothing");
+        assert!(read.icons.is_empty());
+        let read = parse_assets("== furniture\n+\nchair.hab\n== icons\n");
+        assert!(read.furniture_found && !read.icons_found, "the icons folder itself was not there");
+    }
+
+    #[test]
+    fn the_manager_codes_are_its_own() {
+        assert!(Kind::OfferBundleMissing.is_manager() && !Kind::OfferPageMissing.is_manager());
+        assert!(Kind::OfferBundleMissing.code().starts_with("MANAGER_"));
     }
 
     #[test]

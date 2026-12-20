@@ -21,8 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
-use super::sql_editor::login::{remember_sql_login, Login, Prompt};
-use super::sql_editor::text;
+use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
 use crate::gui::theme::Palette;
 use crate::gui::{widgets, Page as AppPage, Request, Shared, View};
@@ -231,48 +230,28 @@ impl Ctl {
             }
         };
         let host = server.login().host.clone();
-        let saved = aio_core::config_dir::load_sql_login(&host);
-        let mut login = Login {
-            user: saved.as_ref().map(|s| s.root_user.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()),
-            password: saved.as_ref().map(|s| s.root_password.clone()).unwrap_or_default(),
-            port: saved.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(3306),
-            remember: false,
-        };
-        let mut problem = saved.is_none().then(|| t("No saved MariaDB password for this server on this computer: enter an account.").to_string());
-        let mut ask = ask_first || saved.is_none();
-        let session = loop {
-            if ask {
-                let (prompt, answer) = Prompt::new(&host, &login, problem.take());
-                if self.with(generation, |s| s.prompt = Some(prompt)).is_none() {
-                    return;
-                }
-                match answer.await.ok().flatten() {
-                    Some(entered) => login = entered,
-                    None => {
-                        self.with(generation, |s| {
-                            s.login_visible = true;
-                            s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
-                        });
-                        return;
-                    }
-                }
+        let session = match login::log_in(
+            &*server,
+            &self.shared,
+            &host,
+            ask_first,
+            server.is_dry_run(),
+            |prompt| self.with(generation, |s| s.prompt = Some(prompt)).is_some(),
+            |subtitle| {
+                self.with(generation, |s| s.subtitle = subtitle);
+            },
+        )
+        .await
+        {
+            Outcome::Open(session) => session,
+            Outcome::Cancelled => {
+                self.with(generation, |s| {
+                    s.login_visible = true;
+                    s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
+                });
+                return;
             }
-            self.with(generation, |s| s.subtitle = tf("Connecting to MariaDB as {user} ...", &[("user", &login.user)]));
-            match SqlSession::open(&*server, &login.user, &login.password, login.port).await {
-                Ok(session) => {
-                    remember_sql_login(&self.shared, &host, &login);
-                    break session;
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    problem = Some(if text::is_access_denied(&message) {
-                        tf("MariaDB refused {user}: {message}", &[("user", &login.user), ("message", &message)])
-                    } else {
-                        tf("Could not reach MariaDB on 127.0.0.1:{port} of the server: {message}", &[("port", &login.port.to_string()), ("message", &message)])
-                    });
-                    ask = true;
-                }
-            }
+            Outcome::Gone => return,
         };
         let session = Arc::new(session);
         let subtitle = tf("The catalogue of {database} on {host}, through the SSH tunnel.", &[("database", &database), ("host", &host)]);

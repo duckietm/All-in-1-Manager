@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use aio_remote::doctor::{self, Facts, Service};
+use aio_remote::schema_contract::{self, Found, NAMED_IN_A_LINE};
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
@@ -103,6 +104,49 @@ fn firewall_line(facts: &Facts) -> Line {
     } else {
         line(Status::Ok, t("Firewall"), t("ufw is on.").into(), None)
     }
+}
+
+/// The hotel's database against the schema the emulator publishes in its jar. None when there is nothing to
+/// compare: an emulator that was never built, one older than the contract, or a database that could not be read.
+/// What is missing means a migration never ran, so the fix is the restart that runs it.
+pub fn schema_line(found: &Found) -> Option<Line> {
+    let contract = found.contract.as_ref()?;
+    if !found.compared() {
+        return None;
+    }
+    let tables = contract.tables.len().to_string();
+    let columns = contract.column_count().to_string();
+    let gaps = found.gaps();
+    if gaps.is_empty() {
+        return Some(line(
+            Status::Ok,
+            t("Database schema"),
+            tf("Every table and column this emulator reads is there ({tables} tables, {columns} columns).", &[("tables", &tables), ("columns", &columns)]),
+            None,
+        ));
+    }
+    let mut names: Vec<String> = Vec::new();
+    for gap in gaps.iter().take(NAMED_IN_A_LINE) {
+        if gap.table_missing {
+            names.push(tf("{table} (the whole table)", &[("table", &gap.table)]));
+        } else {
+            names.extend(gap.missing_columns.iter().map(|c| format!("{}.{c}", gap.table)));
+        }
+    }
+    if gaps.len() > NAMED_IN_A_LINE {
+        names.push(tf("and {count} more", &[("count", &(gaps.len() - NAMED_IN_A_LINE).to_string())]));
+    }
+    let missing_tables = gaps.iter().filter(|g| g.table_missing).count();
+    let missing_columns: usize = gaps.iter().map(|g| g.missing_columns.len()).sum();
+    Some(line(
+        Status::Problem,
+        t("Database schema"),
+        tf(
+            "The database is missing {tables} table(s) and {columns} column(s) this emulator reads: {names}. A migration never ran: the emulator runs the ones it needs when it starts, so restarting it usually settles this. If it comes back, a migration failed and the emulator's log says which.",
+            &[("tables", &missing_tables.to_string()), ("columns", &missing_columns.to_string()), ("names", &names.join(", "))],
+        ),
+        Some(Fix::RestartEmulator),
+    ))
 }
 
 /// One line of the result.
@@ -317,7 +361,19 @@ impl DoctorView {
         }
         let state = self.state.clone();
         shared.spawn(async move {
-            let result = doctor::check(server.as_ref()).await.map(|facts| classify(&facts)).map_err(|e| step::error_message(&e));
+            let result = match doctor::check(server.as_ref()).await {
+                Ok(facts) => {
+                    let mut lines = classify(&facts);
+                    // A read of its own: an emulator with no contract in its jar, or a database that cannot be read,
+                    // leaves the rest of the check exactly as it was.
+                    if let Ok(found) = schema_contract::check(server.as_ref()).await {
+                        lines.extend(schema_line(&found));
+                        lines.sort_by_key(|l| l.status);
+                    }
+                    Ok(lines)
+                }
+                Err(e) => Err(step::error_message(&e)),
+            };
             let mut state = state.lock();
             state.result = Some(result);
             state.at = Some(chrono::Local::now());
@@ -345,7 +401,7 @@ impl View for DoctorView {
                 ui.vertical(|ui| {
                     ui.label(widgets::title_text(t("Health check"), 17.0));
                     let when = at.map(|a| tf("Checked at {time}. Nothing on the server is changed by the check.", &[("time", &a.format("%H:%M:%S").to_string())]));
-                    widgets::muted(ui, palette, &when.unwrap_or_else(|| t("Reads the services, disk, memory, certificate, backups, updates, firewall and clock.").into()), 12.5);
+                    widgets::muted(ui, palette, &when.unwrap_or_else(|| t("Reads the services, disk, memory, certificate, backups, updates, firewall, clock and the database schema.").into()), 12.5);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.add_enabled(!checking, widgets::primary_button(t("Check again"))).clicked() {
@@ -499,5 +555,41 @@ mod tests {
         assert!(almost.detail.contains("SSE4.2, POPCNT"), "{}", almost.detail);
         assert_eq!(cpu("machine=x86_64\ncpu_flags= pni ssse3 cx16 sse4_1 sse4_2 popcnt lahf_lm\n").unwrap().status, Status::Ok);
         assert!(cpu("machine=aarch64\ncpu_flags= fp asimd\n").is_none());
+    }
+
+    /// A script output the schema check would give: the contract in the jar, then the database's own columns.
+    fn found(columns: &str) -> Found {
+        let contract = r#"{"schemaVersion": 1, "tables": {"users": ["id", "online_time"], "hotel_view": ["id", "christmas_enabled"]}}"#;
+        schema_contract::parse(&format!("jar=/x.jar\ndatabase=hotel\ncontract\n{contract}\n=== end ===\ncolumns\n{columns}\n=== end ===\n"))
+    }
+
+    #[test]
+    fn the_schema_line_is_green_when_the_database_has_everything() {
+        let line = schema_line(&found("users.id\nusers.online_time\nhotel_view.id\nhotel_view.christmas_enabled")).unwrap();
+        assert_eq!((line.status, line.fix), (Status::Ok, None));
+        assert!(line.detail.contains("2 tables") && line.detail.contains("4 columns"), "{}", line.detail);
+    }
+
+    #[test]
+    fn a_column_a_migration_never_added_is_a_problem_the_restart_fixes() {
+        let line = schema_line(&found("users.id\nusers.online_time\nhotel_view.id")).unwrap();
+        assert_eq!((line.status, line.fix), (Status::Problem, Some(Fix::RestartEmulator)));
+        assert!(line.detail.contains("hotel_view.christmas_enabled"), "{}", line.detail);
+        assert!(line.detail.contains("0 table(s) and 1 column(s)"), "{}", line.detail);
+    }
+
+    #[test]
+    fn a_table_that_is_not_there_at_all_is_named_as_the_whole_table() {
+        let line = schema_line(&found("users.id\nusers.online_time")).unwrap();
+        assert_eq!(line.status, Status::Problem);
+        assert!(line.detail.contains("hotel_view (the whole table)"), "{}", line.detail);
+        assert!(line.detail.contains("1 table(s) and 0 column(s)"), "{}", line.detail);
+    }
+
+    #[test]
+    fn an_emulator_without_a_contract_adds_no_line() {
+        assert!(schema_line(&schema_contract::parse("jar=\ndatabase=hotel\nnote=no jar\n")).is_none());
+        // The contract alone, with a database that could not be read, says nothing either.
+        assert!(schema_line(&found("")).is_none());
     }
 }

@@ -1,6 +1,8 @@
 //! The hotel view (the landing page players see before they enter a room) as Polaris stores it:
 //!
-//! * `hotelview_landing_settings` (one row, id 1): the scene images and where they sit, and the Hall of Fame box.
+//! * `hotelview_landing_settings` (one row, id 1): the scene images and where they sit, the Hall of Fame box, and the
+//!   options a later migration added (the background under the toolbar, the Christmas decoration), which are read and
+//!   written only when the hotel's table has their column.
 //! * `hotelview_landing_slots` (ids 1 to 5): the widgets, each with a type, texts, a link and a JSON config
 //!   (`config_json`) the client reads more options from (`positionX`, `endsAt`, `catalogPage`, `voteOptions`, ...).
 //! * `hotelview_landing_votes`: the votes cast on a vote slot.
@@ -75,6 +77,47 @@ pub struct Scene {
     pub hall_of_fame_enabled: bool,
     pub hall_of_fame_mode: String,
     pub hall_of_fame_currency_type: i64,
+    /// The background is drawn under the toolbar instead of above it ([`SceneColumns::background_under_toolbar`]).
+    pub background_under_toolbar: bool,
+    /// The client draws its Christmas decoration, snow and lights, over the landing view
+    /// ([`SceneColumns::christmas_enabled`]).
+    pub christmas_enabled: bool,
+}
+
+/// The scene columns a later Polaris migration added: `background_under_toolbar` (V20261207120000) and
+/// `christmas_enabled` (V20261219120000). A hotel whose emulator has not run that migration does not have the
+/// column, so it stays out of both statements and its option is not offered, instead of every read of the scene
+/// failing on a column the database does not know.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SceneColumns {
+    pub background_under_toolbar: bool,
+    pub christmas_enabled: bool,
+}
+
+impl SceneColumns {
+    /// Their names, in the order the statements put them after the columns every hotel has.
+    fn names(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.background_under_toolbar {
+            names.push("background_under_toolbar");
+        }
+        if self.christmas_enabled {
+            names.push("christmas_enabled");
+        }
+        names
+    }
+}
+
+/// Which optional columns this hotel's table has, from the rows of [`scene_columns_sql`].
+pub fn scene_columns_from(rows: &[Vec<SqlValue>]) -> SceneColumns {
+    let has = |name: &str| rows.iter().any(|row| text(row.first()).trim().eq_ignore_ascii_case(name));
+    SceneColumns { background_under_toolbar: has("background_under_toolbar"), christmas_enabled: has("christmas_enabled") }
+}
+
+/// The columns the hotel's `hotelview_landing_settings` really has (the database is the parameter). No rows: the
+/// table is not there.
+pub fn scene_columns_sql() -> String {
+    "SELECT `COLUMN_NAME` FROM `information_schema`.`COLUMNS` WHERE `TABLE_SCHEMA` = ? AND `TABLE_NAME` = 'hotelview_landing_settings'".to_string()
 }
 
 impl Default for Scene {
@@ -88,21 +131,35 @@ impl Default for Scene {
             hall_of_fame_enabled: false,
             hall_of_fame_mode: HALL_OF_FAME_MODES[0].into(),
             hall_of_fame_currency_type: 0,
+            background_under_toolbar: false,
+            christmas_enabled: false,
         }
     }
 }
 
+/// The columns every hotel has. The optional ones of [`SceneColumns`] follow them.
 const SCENE_COLUMNS: &str = "`background_url`, `left_url`, `right_url`, `drape_url`, `left_x`, `left_y`, `right_x`, `right_y`, `drape_x`, `drape_y`, `hall_of_fame_x`, `hall_of_fame_y`, `hall_of_fame_enabled`, `hall_of_fame_mode`, `hall_of_fame_currency_type`";
 
-pub fn scene_sql(database: &str) -> String {
-    format!("SELECT {SCENE_COLUMNS} FROM {}.`hotelview_landing_settings` WHERE `id` = 1", quote(database))
+/// The columns both statements name, this hotel's optional ones last.
+fn scene_column_list(columns: SceneColumns) -> String {
+    let mut list = SCENE_COLUMNS.to_string();
+    for name in columns.names() {
+        list.push_str(&format!(", `{name}`"));
+    }
+    list
+}
+
+pub fn scene_sql(database: &str, columns: SceneColumns) -> String {
+    format!("SELECT {} FROM {}.`hotelview_landing_settings` WHERE `id` = 1", scene_column_list(columns), quote(database))
 }
 
 /// Writes row 1, adding it when the table is empty (the migration adds it, a hand-made table may not).
-pub fn save_scene_sql(database: &str) -> String {
-    let marks = vec!["?"; 16].join(", ");
-    let updates = SCENE_COLUMNS.split(", ").map(|c| format!("{c} = VALUES({c})")).collect::<Vec<_>>().join(", ");
-    format!("INSERT INTO {}.`hotelview_landing_settings` (`id`, {SCENE_COLUMNS}) VALUES ({marks}) ON DUPLICATE KEY UPDATE {updates}", quote(database))
+pub fn save_scene_sql(database: &str, columns: SceneColumns) -> String {
+    let list = scene_column_list(columns);
+    // The id and one per column.
+    let marks = vec!["?"; list.split(", ").count() + 1].join(", ");
+    let updates = list.split(", ").map(|c| format!("{c} = VALUES({c})")).collect::<Vec<_>>().join(", ");
+    format!("INSERT INTO {}.`hotelview_landing_settings` (`id`, {list}) VALUES ({marks}) ON DUPLICATE KEY UPDATE {updates}", quote(database))
 }
 
 /// The URL fields' size (VARCHAR(512)).
@@ -127,7 +184,7 @@ pub fn scene_problem(scene: &Scene) -> Option<String> {
     None
 }
 
-fn scene_params(scene: &Scene) -> Vec<SqlValue> {
+fn scene_params(scene: &Scene, columns: SceneColumns) -> Vec<SqlValue> {
     let mut params = vec![SqlValue::Int(1)];
     for url in [&scene.background_url, &scene.left_url, &scene.right_url, &scene.drape_url] {
         params.push(SqlValue::Text(url.trim().to_string()));
@@ -136,6 +193,13 @@ fn scene_params(scene: &Scene) -> Vec<SqlValue> {
     params.push(SqlValue::Int(scene.hall_of_fame_enabled as i64));
     params.push(SqlValue::Text(scene.hall_of_fame_mode.clone()));
     params.push(SqlValue::Int(scene.hall_of_fame_currency_type));
+    for name in columns.names() {
+        let on = match name {
+            "background_under_toolbar" => scene.background_under_toolbar,
+            _ => scene.christmas_enabled,
+        };
+        params.push(SqlValue::Int(on as i64));
+    }
     params
 }
 
@@ -405,6 +469,8 @@ pub fn setting_problem(key: &str, value: &str) -> Option<String> {
 #[derive(Debug, Clone, Default)]
 pub struct HotelView {
     pub scene: Option<Scene>,
+    /// Which optional scene columns this hotel has: the options the window offers, and what a save writes.
+    pub scene_columns: SceneColumns,
     pub slots: Vec<Slot>,
     /// Votes cast per slot id.
     pub votes: Vec<(i64, i64)>,
@@ -433,12 +499,14 @@ fn text(value: Option<&SqlValue>) -> String {
     }
 }
 
-pub fn scene_from(row: &[SqlValue]) -> Scene {
+pub fn scene_from(row: &[SqlValue], columns: SceneColumns) -> Scene {
     let mut positions = [-1; 8];
     for (i, position) in positions.iter_mut().enumerate() {
         *position = int(row.get(4 + i));
     }
     let mode = text(row.get(13));
+    // The optional columns follow the 15 every hotel has, in the order [`SceneColumns::names`] lists them.
+    let christmas_at = if columns.background_under_toolbar { 16 } else { 15 };
     Scene {
         background_url: text(row.first()),
         left_url: text(row.get(1)),
@@ -448,6 +516,8 @@ pub fn scene_from(row: &[SqlValue]) -> Scene {
         hall_of_fame_enabled: int(row.get(12)) != 0,
         hall_of_fame_mode: if HALL_OF_FAME_MODES.contains(&mode.as_str()) { mode } else { HALL_OF_FAME_MODES[0].into() },
         hall_of_fame_currency_type: int(row.get(14)).max(0),
+        background_under_toolbar: columns.background_under_toolbar && int(row.get(15)) != 0,
+        christmas_enabled: columns.christmas_enabled && int(row.get(christmas_at)) != 0,
     }
 }
 
@@ -479,9 +549,15 @@ fn missing_table(error: &str) -> bool {
 }
 
 pub async fn load(session: &SqlSession, database: &str) -> Result<HotelView> {
-    let mut view = HotelView::default();
-    match session.select(&scene_sql(database), Vec::new()).await {
-        Ok(rows) => view.scene = Some(rows.first().map(|r| scene_from(r)).unwrap_or_default()),
+    // Which optional columns the hotel has decides what both statements name. When this cannot be read, the scene is
+    // loaded with the columns every hotel has, as it was before those migrations.
+    let columns = match session.select(&scene_columns_sql(), vec![SqlValue::Text(database.to_string())]).await {
+        Ok(rows) => scene_columns_from(&rows),
+        Err(_) => SceneColumns::default(),
+    };
+    let mut view = HotelView { scene_columns: columns, ..HotelView::default() };
+    match session.select(&scene_sql(database, columns), Vec::new()).await {
+        Ok(rows) => view.scene = Some(rows.first().map(|r| scene_from(r, columns)).unwrap_or_default()),
         Err(error) if missing_table(&error.to_string()) => view.missing.push("hotelview_landing_settings".into()),
         Err(error) => return Err(error),
     }
@@ -512,8 +588,8 @@ pub async fn load(session: &SqlSession, database: &str) -> Result<HotelView> {
     Ok(view)
 }
 
-pub async fn save_scene(session: &SqlSession, database: &str, scene: &Scene) -> Result<()> {
-    session.execute(&[(save_scene_sql(database), scene_params(scene))]).await?;
+pub async fn save_scene(session: &SqlSession, database: &str, scene: &Scene, columns: SceneColumns) -> Result<()> {
+    session.execute(&[(save_scene_sql(database, columns), scene_params(scene, columns))]).await?;
     Ok(())
 }
 
@@ -637,22 +713,66 @@ mod tests {
         assert!(!filled[0].enabled && filled[0].kind == "promotion");
     }
 
+    /// The columns every hotel has, in the order the statements read them.
+    fn base_row() -> Vec<SqlValue> {
+        let mut row: Vec<SqlValue> = ["bg", "l", "r", "d"].iter().map(|t| SqlValue::Text(t.to_string())).collect();
+        row.extend((0..8).map(SqlValue::Int));
+        row.extend([SqlValue::Int(1), SqlValue::Text("weird".into()), SqlValue::Int(-3)]);
+        row
+    }
+
     #[test]
     fn scenes_are_checked_and_read() {
         assert!(scene_problem(&Scene::default()).is_none());
         assert!(scene_problem(&Scene { hall_of_fame_mode: "best".into(), ..Scene::default() }).is_some());
         assert!(scene_problem(&Scene { positions: [-2, 0, 0, 0, 0, 0, 0, 0], ..Scene::default() }).is_some());
         assert!(scene_problem(&Scene { background_url: "x".repeat(513), ..Scene::default() }).is_some());
-        let mut row: Vec<SqlValue> = ["bg", "l", "r", "d"].iter().map(|t| SqlValue::Text(t.to_string())).collect();
-        row.extend((0..8).map(SqlValue::Int));
-        row.extend([SqlValue::Int(1), SqlValue::Text("weird".into()), SqlValue::Int(-3)]);
-        let scene = scene_from(&row);
+        let none = SceneColumns::default();
+        let scene = scene_from(&base_row(), none);
         assert_eq!(scene.positions, [0, 1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(scene.hall_of_fame_mode, "latest_registered");
         assert_eq!(scene.hall_of_fame_currency_type, 0);
         assert!(scene.hall_of_fame_enabled);
-        assert_eq!(scene_params(&scene).len(), 16);
-        assert_eq!(save_scene_sql("db").matches('?').count(), 16);
+        // A hotel without the later migrations: neither option is read, and neither is written.
+        assert!(!scene.background_under_toolbar && !scene.christmas_enabled);
+        assert_eq!(scene_params(&scene, none).len(), 16);
+        assert_eq!(save_scene_sql("db", none).matches('?').count(), 16);
+        assert!(!scene_sql("db", none).contains("christmas_enabled"));
+    }
+
+    #[test]
+    fn the_optional_columns_are_read_and_written_when_the_hotel_has_them() {
+        let both = SceneColumns { background_under_toolbar: true, christmas_enabled: true };
+        let mut row = base_row();
+        row.extend([SqlValue::Int(0), SqlValue::Int(1)]);
+        let scene = scene_from(&row, both);
+        assert!(!scene.background_under_toolbar);
+        assert!(scene.christmas_enabled);
+        // Both statements name them, and every column still has its parameter.
+        for sql in [scene_sql("db", both), save_scene_sql("db", both)] {
+            assert!(sql.contains("`background_under_toolbar`") && sql.contains("`christmas_enabled`"), "{sql}");
+        }
+        assert_eq!(scene_params(&scene, both).len(), 18);
+        assert_eq!(save_scene_sql("db", both).matches('?').count(), 18);
+        // Only the Christmas migration ran: its value is the first one after the columns every hotel has.
+        let christmas = SceneColumns { background_under_toolbar: false, christmas_enabled: true };
+        let mut row = base_row();
+        row.push(SqlValue::Int(1));
+        let scene = scene_from(&row, christmas);
+        assert!(scene.christmas_enabled && !scene.background_under_toolbar);
+        assert_eq!(scene_params(&scene, christmas).len(), 17);
+        assert!(!scene_sql("db", christmas).contains("`background_under_toolbar`"));
+    }
+
+    #[test]
+    fn the_hotels_own_columns_say_which_options_exist() {
+        let rows = |names: &[&str]| names.iter().map(|n| vec![SqlValue::Text((*n).into())]).collect::<Vec<_>>();
+        assert_eq!(scene_columns_from(&rows(&["background_url", "left_url"])), SceneColumns::default());
+        // information_schema reports the name as the table has it; a hand-made table may upper-case it.
+        let found = scene_columns_from(&rows(&["BACKGROUND_UNDER_TOOLBAR", "christmas_enabled"]));
+        assert_eq!(found, SceneColumns { background_under_toolbar: true, christmas_enabled: true });
+        assert!(scene_columns_sql().contains("information_schema"));
+        assert_eq!(scene_columns_sql().matches('?').count(), 1);
     }
 
     #[test]

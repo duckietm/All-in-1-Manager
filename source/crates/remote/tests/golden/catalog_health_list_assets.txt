@@ -1,0 +1,6 @@
+=== root
+echo '== furniture'
+[ -d '/var/www/gamedata/furniture' ] && { echo '+'; find '/var/www/gamedata/furniture' -maxdepth 1 -type f -printf '%f\n' 2>/dev/null; }
+echo '== icons'
+[ -d '/var/www/gamedata/icons' ] && { echo '+'; find '/var/www/gamedata/icons' -maxdepth 1 -type f -printf '%f\n' 2>/dev/null; }
+true

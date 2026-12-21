@@ -17,8 +17,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
-use super::sql_editor::login::{remember_sql_login, Login, Prompt};
-use super::sql_editor::text;
+use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
 use crate::gui::theme::Palette;
 use crate::gui::{widgets, Page as AppPage, Request, Shared, View};
@@ -62,6 +61,19 @@ fn mode_name(mode: &str) -> &'static str {
         "currency" => t("Most of a currency"),
         _ => t("Newest players"),
     }
+}
+
+/// The scene options whose column this hotel's database does not have: named, so the window says which migration the
+/// emulator still owes it instead of leaving a checkbox silently out.
+fn missing_scene_options(columns: admin::SceneColumns) -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if !columns.background_under_toolbar {
+        missing.push(t("Background under the toolbar"));
+    }
+    if !columns.christmas_enabled {
+        missing.push(t("Christmas decoration"));
+    }
+    missing
 }
 
 #[derive(Default, Clone)]
@@ -244,48 +256,28 @@ impl Ctl {
             }
         };
         let host = server.login().host.clone();
-        let saved = aio_core::config_dir::load_sql_login(&host);
-        let mut login = Login {
-            user: saved.as_ref().map(|s| s.root_user.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()),
-            password: saved.as_ref().map(|s| s.root_password.clone()).unwrap_or_default(),
-            port: saved.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(3306),
-            remember: false,
-        };
-        let mut problem = saved.is_none().then(|| t("No saved MariaDB password for this server on this computer: enter an account.").to_string());
-        let mut ask = ask_first || saved.is_none();
-        let session = loop {
-            if ask {
-                let (prompt, answer) = Prompt::new(&host, &login, problem.take());
-                if self.with(generation, |s| s.prompt = Some(prompt)).is_none() {
-                    return false;
-                }
-                match answer.await.ok().flatten() {
-                    Some(entered) => login = entered,
-                    None => {
-                        self.with(generation, |s| {
-                            s.login_visible = true;
-                            s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
-                        });
-                        return false;
-                    }
-                }
+        let session = match login::log_in(
+            &*server,
+            &self.shared,
+            &host,
+            ask_first,
+            server.is_dry_run(),
+            |prompt| self.with(generation, |s| s.prompt = Some(prompt)).is_some(),
+            |subtitle| {
+                self.with(generation, |s| s.subtitle = subtitle);
+            },
+        )
+        .await
+        {
+            Outcome::Open(session) => session,
+            Outcome::Cancelled => {
+                self.with(generation, |s| {
+                    s.login_visible = true;
+                    s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
+                });
+                return false;
             }
-            self.with(generation, |s| s.subtitle = tf("Connecting to MariaDB as {user} ...", &[("user", &login.user)]));
-            match SqlSession::open(&*server, &login.user, &login.password, login.port).await {
-                Ok(session) => {
-                    remember_sql_login(&self.shared, &host, &login);
-                    break session;
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    problem = Some(if text::is_access_denied(&message) {
-                        tf("MariaDB refused {user}: {message}", &[("user", &login.user), ("message", &message)])
-                    } else {
-                        tf("Could not reach MariaDB on 127.0.0.1:{port} of the server: {message}", &[("port", &login.port.to_string()), ("message", &message)])
-                    });
-                    ask = true;
-                }
-            }
+            Outcome::Gone => return false,
         };
         let session = Arc::new(session);
         let subtitle = tf("The hotel view in {database} on {host}, through the SSH tunnel.", &[("database", &database), ("host", &host)]);
@@ -373,13 +365,21 @@ impl Ctl {
 
     async fn save_scene(self) {
         let Some((_, session, database)) = self.session() else { return };
-        let Some(scene) = self.lock().scene.clone() else { return };
+        let (scene, columns) = {
+            let state = self.lock();
+            let Some(scene) = state.scene.clone() else { return };
+            (scene, state.data.as_ref().map(|d| d.scene_columns).unwrap_or_default())
+        };
         if let Some(problem) = admin::scene_problem(&scene) {
             self.lock().error(problem);
             return;
         }
-        self.write(t("The scene is saved. Reload the hotel view to show it.").into(), async move { admin::save_scene(&session, &database, &scene).await }, |s| s.scene_dirty = false)
-            .await;
+        self.write(
+            t("The scene is saved. Reload the hotel view to show it.").into(),
+            async move { admin::save_scene(&session, &database, &scene, columns).await },
+            |s| s.scene_dirty = false,
+        )
+        .await;
     }
 
     async fn save_news(self) {
@@ -853,6 +853,8 @@ fn scene_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
         widgets::muted(ui, palette, t("There is no hotelview_landing_settings table."), 12.5);
         return;
     };
+    // Two options live in columns a later migration adds: a hotel whose emulator has not run it does not have them.
+    let columns = s.data.as_ref().map(|d| d.scene_columns).unwrap_or_default();
     let mut changed = false;
     widgets::muted(ui, palette, t("Empty images use the client's own. A position of -1 is the client's default place."), 12.0);
     ui.add_space(4.0);
@@ -866,6 +868,32 @@ fn scene_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
             changed |= number_row(ui, name, position, -1..=10_000);
         }
     });
+    ui.add_space(10.0);
+    ui.label(RichText::new(t("Options")).size(13.0).strong());
+    egui::Grid::new("hotel-view-scene-options").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        if columns.background_under_toolbar {
+            ui.add_sized([LABEL_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(t("Toolbar")).size(12.5)));
+            changed |= ui
+                .checkbox(&mut scene.background_under_toolbar, RichText::new(t("Draw the background under the toolbar")).size(12.5))
+                .changed();
+            ui.end_row();
+        }
+        if columns.christmas_enabled {
+            ui.add_sized([LABEL_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(t("Christmas")).size(12.5)));
+            changed |= ui
+                .checkbox(&mut scene.christmas_enabled, RichText::new(t("Snow and lights over the hotel view")).size(12.5))
+                .changed();
+            ui.end_row();
+        }
+    });
+    for missing in missing_scene_options(columns) {
+        widgets::muted(
+            ui,
+            palette,
+            &tf("{option}: the hotel's database does not have it yet. Update the emulator and start it once, so its migrations add the column.", &[("option", missing)]),
+            12.0,
+        );
+    }
     ui.add_space(10.0);
     ui.label(RichText::new(t("Hall of Fame")).size(13.0).strong());
     egui::Grid::new("hotel-view-hof").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
@@ -1081,6 +1109,14 @@ mod tests {
         assert_eq!(value["other"], "kept");
         edit.json = "[".into();
         assert!(edit.merged().is_err());
+    }
+
+    #[test]
+    fn only_the_options_the_database_lacks_are_named() {
+        assert_eq!(missing_scene_options(admin::SceneColumns { background_under_toolbar: true, christmas_enabled: true }), Vec::<&str>::new());
+        assert_eq!(missing_scene_options(admin::SceneColumns::default()).len(), 2);
+        let one = missing_scene_options(admin::SceneColumns { background_under_toolbar: true, christmas_enabled: false });
+        assert_eq!(one, [t("Christmas decoration")]);
     }
 
     #[test]

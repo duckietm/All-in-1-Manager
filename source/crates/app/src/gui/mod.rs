@@ -72,6 +72,7 @@ pub enum Page {
     Players,
     Housekeeping,
     HotelView,
+    EmulatorSettings,
     Gamedata,
     ClientConfig,
     Debug,
@@ -254,6 +255,7 @@ pub struct App {
     players: views::players_view::PlayersView,
     housekeeping: views::housekeeping_view::HousekeepingView,
     hotel_view: views::hotel_view_manager::HotelViewManager,
+    emulator_settings: views::emulator_settings::EmulatorSettings,
     gamedata: views::gamedata_editor::GamedataEditor,
     client_config: views::client_config::ClientConfigView,
     debug: views::debug::DebugView,
@@ -309,6 +311,7 @@ impl App {
             players: views::players_view::PlayersView::new(&shared),
             housekeeping: views::housekeeping_view::HousekeepingView::new(&shared),
             hotel_view: views::hotel_view_manager::HotelViewManager::new(&shared),
+            emulator_settings: views::emulator_settings::EmulatorSettings::new(&shared),
             gamedata: views::gamedata_editor::GamedataEditor::new(&shared),
             client_config: views::client_config::ClientConfigView::new(&shared),
             debug: views::debug::DebugView::new(&shared),
@@ -343,6 +346,7 @@ impl App {
             || self.players.busy()
             || self.housekeeping.busy()
             || self.hotel_view.busy()
+            || self.emulator_settings.busy()
             || self.gamedata.busy()
             || self.client_config.busy()
             || self.settings.busy()
@@ -420,6 +424,7 @@ impl App {
         self.players.session_changed(&shared);
         self.housekeeping.session_changed(&shared);
         self.hotel_view.session_changed(&shared);
+        self.emulator_settings.session_changed(&shared);
         self.gamedata.session_changed(&shared);
         self.client_config.session_changed(&shared);
         self.debug.session_changed(&shared);
@@ -623,6 +628,14 @@ impl App {
                     tf("The players of {host}: details from the database, actions over RCON.", &[("host", &host)])
                 },
             ),
+            Page::EmulatorSettings => (
+                t("Emulator settings").into(),
+                if session.is_none() {
+                    t("Every setting of the emulator (emulator_settings), grouped and searchable, edited in the database through the SSH login.").into()
+                } else {
+                    tf("The emulator settings of {host}: every key the hotel has.", &[("host", &host)])
+                },
+            ),
             Page::HotelView => (
                 t("Hotel view").into(),
                 if session.is_none() {
@@ -807,7 +820,7 @@ impl App {
                                 ("Asset Explorer", Icon::FolderSync, Page::AssetExplorer),
                             ],
                         ),
-                        ("sidebar:hotel", t("HOTEL"), vec![(t("Catalogue"), Icon::Shopping, Page::CatalogManager), (t("Catalogue explorer"), Icon::FolderSync, Page::CatalogExplorer), (t("Builders Club explorer"), Icon::Cube, Page::BuildersExplorer), (t("Content"), Icon::Star, Page::Content), (t("Logs"), Icon::History, Page::Logs), (t("Players"), Icon::Account, Page::Players), (t("Housekeeping"), Icon::Shield, Page::Housekeeping), (t("Hotel view"), Icon::Image, Page::HotelView), (t("Gamedata"), Icon::File, Page::Gamedata), (t("Client configuration"), Icon::Cog, Page::ClientConfig)]),
+                        ("sidebar:hotel", t("HOTEL"), vec![(t("Catalogue"), Icon::Shopping, Page::CatalogManager), (t("Catalogue explorer"), Icon::FolderSync, Page::CatalogExplorer), (t("Builders Club explorer"), Icon::Cube, Page::BuildersExplorer), (t("Content"), Icon::Star, Page::Content), (t("Logs"), Icon::History, Page::Logs), (t("Players"), Icon::Account, Page::Players), (t("Housekeeping"), Icon::Shield, Page::Housekeeping), (t("Hotel view"), Icon::Image, Page::HotelView), (t("Gamedata"), Icon::File, Page::Gamedata), (t("Client configuration"), Icon::Cog, Page::ClientConfig), (t("Emulator settings"), Icon::Cog, Page::EmulatorSettings)]),
                         ("sidebar:tools", t("TOOLS"), vec![(t("Tools"), Icon::Wrench, Page::Tools), ("Debug", Icon::Bug, Page::Debug), (t("History"), Icon::History, Page::History)]),
                         ("sidebar:general", t("GENERAL"), vec![(t("Settings"), Icon::Cog, Page::Settings), (t("About"), Icon::Info, Page::About)]),
                     ];
@@ -889,7 +902,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let wizard_status = match self.page {
-                        Page::Dashboard | Page::Tools | Page::Settings | Page::About | Page::AssetExplorer | Page::GetAssets | Page::RetroAssets | Page::AssetTools | Page::SqlEditor | Page::CatalogManager | Page::CatalogExplorer | Page::BuildersExplorer | Page::Content | Page::Logs | Page::Players | Page::Housekeeping | Page::HotelView | Page::Gamedata | Page::ClientConfig | Page::Debug | Page::History | Page::CatalogRip | Page::RoomRip => None,
+                        Page::Dashboard | Page::Tools | Page::Settings | Page::About | Page::AssetExplorer | Page::GetAssets | Page::RetroAssets | Page::AssetTools | Page::SqlEditor | Page::CatalogManager | Page::CatalogExplorer | Page::BuildersExplorer | Page::Content | Page::Logs | Page::Players | Page::Housekeeping | Page::HotelView | Page::EmulatorSettings | Page::Gamedata | Page::ClientConfig | Page::Debug | Page::History | Page::CatalogRip | Page::RoomRip => None,
                         _ => Some(()),
                     }
                     .and_then(|_| self.wizards.all().into_iter().find(|w| w.is_busy()).map(|w| w.status()))
@@ -969,6 +982,7 @@ impl App {
             Page::Players => Some(t("The players are read from the hotel database through the login to the server.").to_string()),
             Page::Housekeeping => Some(t("Housekeeping reaches the hotel database and the emulator through the login to the server.").to_string()),
             Page::HotelView => Some(t("The hotel view editor reaches the hotel database through the login to the server.").to_string()),
+            Page::EmulatorSettings => Some(t("The emulator settings are read from the hotel database through the login to the server.").to_string()),
             Page::Gamedata => Some(t("The gamedata editor reads and writes the files on the server through the login to the server.").to_string()),
             Page::ClientConfig => Some(t("The client configuration is read and written on the server through the login to the server.").to_string()),
             _ => None,
@@ -1014,6 +1028,7 @@ impl App {
             Page::Players => self.players.show(ui, palette, &shared),
             Page::Housekeeping => self.housekeeping.show(ui, palette, &shared),
             Page::HotelView => self.hotel_view.show(ui, palette, &shared),
+            Page::EmulatorSettings => self.emulator_settings.show(ui, palette, &shared),
             Page::Gamedata => self.gamedata.show(ui, palette, &shared),
             Page::ClientConfig => self.client_config.show(ui, palette, &shared),
             Page::Debug => self.debug.show(ui, palette, &shared),

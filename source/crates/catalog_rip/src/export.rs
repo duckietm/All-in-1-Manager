@@ -623,9 +623,16 @@ struct PageRow<'a> {
 
 const ROWS_PER_INSERT: usize = 250;
 
-/// Checked against Polaris' Flyway migrations: the newest one when `catalog_items` was last
-/// compared (it has rent_days since V20260907210000 and habbicon_id since V20260911150000).
-const POLARIS_NOTE: &str = "-- Columns match Polaris' catalog_items (migrations checked up to V20261125170000);
+/// The note at the top of catalog_items.sql.
+///
+/// It used to say how far someone had once read Polaris' migrations, which goes stale on its own and says nothing
+/// about the hotel the file is imported into. What the columns are checked against now is Polaris' own runtime
+/// schema contract, the list of what the emulator reads that it publishes inside its jar: all four catalogue tables
+/// agreed with it, column for column, when this was written (Polaris 4.2.130 and the migrations through
+/// V20261219120000). [`CATALOGUE_COLUMNS`] pins the lists, so a change here has to be a deliberate one, and the
+/// health check compares a hotel's own database against the contract of the jar it runs, which is the only place
+/// where a hotel that is behind can actually be found.
+const POLARIS_NOTE: &str = "-- Columns match Polaris' catalog_items, as the emulator's own schema contract lists them;
 -- rent_days and habbicon_id are not in the packets: 0.
 
 ";

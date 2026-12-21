@@ -223,27 +223,72 @@ fn builders_club_pages_with_normal_ids_keep_their_offers() {
     assert!(sql.items.contains(", 3, 'rare_dragon_ltd',"), "{}", sql.items);
 }
 
-/// The `catalog_items` columns of Polaris' schema that the ripper writes (migrations checked up
-/// to V20261125170000: rent_days from V20260907210000, habbicon_id from V20260911150000).
-const POLARIS_CATALOG_ITEMS: [&str; 18] = [
-    "id", "item_ids", "page_id", "catalog_name", "cost_credits", "cost_points", "points_type",
-    "amount", "limited_stack", "limited_sells", "order_number", "offer_id", "song_id", "extradata",
-    "have_offer", "club_only", "rent_days", "habbicon_id",
+/// The columns of Polaris' catalogue tables that the ripper writes, in the order its INSERT names them.
+///
+/// They are what Polaris publishes itself: `db/runtime-schema-contract.json` inside its jar lists every table and
+/// column the emulator reads, and all four tables below agreed with it column for column when this was written
+/// (Polaris 4.2.130, and the migrations through V20261219120000, which agree with each other here). Pinning them
+/// means a column added or renamed on this side cannot slip into an export unnoticed; a hotel that is behind on
+/// the other side is found by the health check, which compares a hotel's own database against the contract of the
+/// jar that hotel runs.
+const POLARIS_CATALOGUE: [(&str, &[&str]); 4] = [
+    (
+        "catalog_pages",
+        &[
+            "id", "parent_id", "caption_save", "caption", "page_layout", "icon_color",
+            "icon_image", "min_rank", "order_num", "visible", "enabled", "club_only",
+            "catalog_mode", "vip_only", "page_headline", "page_teaser", "page_special",
+            "page_text1", "page_text2", "page_text_details", "page_text_teaser", "room_id",
+            "includes",
+        ],
+    ),
+    (
+        "catalog_items",
+        &[
+            "id", "item_ids", "page_id", "catalog_name", "cost_credits", "cost_points",
+            "points_type", "amount", "limited_stack", "limited_sells", "order_number", "offer_id",
+            "song_id", "extradata", "have_offer", "club_only", "rent_days", "habbicon_id",
+        ],
+    ),
+    (
+        "catalog_pages_bc",
+        &[
+            "id", "parent_id", "caption", "page_layout", "icon_color", "icon_image", "order_num",
+            "visible", "enabled", "page_headline", "page_teaser", "page_special", "page_text1",
+            "page_text2", "page_text_details", "page_text_teaser",
+        ],
+    ),
+    (
+        "catalog_items_bc",
+        &["id", "item_ids", "page_id", "catalog_name", "order_number", "extradata"],
+    ),
 ];
 
-#[test]
-fn catalog_items_has_polaris_columns() {
-    let sql = arcturus_sql(&catalog(), Some(&items()));
+/// The columns the INSERT of one file names.
+fn insert_columns<'a>(sql: &'a str, table: &str) -> Vec<&'a str> {
     let head = sql
-        .items
         .lines()
-        .find(|l| l.starts_with("INSERT INTO `catalog_items`"))
-        .unwrap();
+        .find(|l| l.starts_with(&format!("INSERT INTO `{table}` (")))
+        .unwrap_or_else(|| panic!("{table}: the file has no INSERT for it"));
     let list = head.split_once('(').unwrap().1.rsplit_once(')').unwrap().0;
-    let columns: Vec<&str> = list.split(", ").map(|c| c.trim_matches('`')).collect();
-    assert_eq!(columns, POLARIS_CATALOG_ITEMS);
-    assert!(sql.items.contains("V20261125170000"));
-    // Every row ends with the two new columns at 0 and has one value per column.
+    list.split(", ").map(|c| c.trim_matches('`')).collect()
+}
+
+#[test]
+fn every_catalogue_table_has_polaris_columns() {
+    let sql = arcturus_sql(&catalog(), Some(&items()));
+    for (table, expected) in POLARIS_CATALOGUE {
+        let file = match table {
+            "catalog_pages" => &sql.pages,
+            "catalog_items" => &sql.items,
+            "catalog_pages_bc" => &sql.pages_bc,
+            _ => &sql.items_bc,
+        };
+        assert_eq!(insert_columns(file, table), expected, "{table}");
+    }
+    // The note says what the columns were checked against, and no longer how far someone once read the migrations.
+    assert!(sql.items.contains("as the emulator's own schema contract lists them"), "{}", sql.items.lines().take(8).collect::<Vec<_>>().join("\n"));
+    // Every row ends with the two columns the packets do not carry, at 0, and has one value per column.
     let row = sql.items.lines().find(|l| l.starts_with("(300, '10', 3,")).unwrap();
     assert!(row.ends_with(", 0, 0),") || row.ends_with(", 0, 0);"), "{row}");
     // The Builders Club table has no such columns.

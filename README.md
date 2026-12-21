@@ -188,6 +188,12 @@ Logging in:
 
 - logs in over SSH (password, keyboard-interactive / PAM, or the SSH key),
 - reads `/etc/os-release` and refuses anything that is not Ubuntu or Debian,
+- reads the processor's flags (`uname -m`, `/proc/cpuinfo`, no root needed) and warns, without stopping, when an x86-64
+  server lacks x86-64-v2. What breaks there is the Octane CMS build: Node.js only has WebAssembly SIMD with SSSE3 and
+  SSE4.1, and without them `npm run build` stops with `Wasm SIMD unsupported`. The emulator, the Octane client, the
+  AtomCMS theme and the database run fine. A VPS that shows its virtual CPU as a generic model ("Common KVM processor",
+  kvm64, qemu64) has this; the host can set the CPU type to `host`. The Octane CMS step checks it too, before `npm
+  install`, and stops with that advice instead of failing halfway,
 - switches to root when the user is not root:
   - passwordless sudo (`NOPASSWD`) is detected and used,
   - otherwise the password is sent to `sudo -S` over **stdin**, so it never shows up in `ps`,
@@ -642,9 +648,11 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      moves to the new name where it stands, with the example's comment, and a switch that changed sense is turned over
      with it, so the setting goes on meaning what you chose. This happens **before** the settings below are added:
      without it, the new name would come in with the example's default beside the older one, and the client, which
-     reads the new name when both are there, would quietly drop your choice. Three cases are reported instead of
-     changed: a name you already set yourself (yours stands, the older one is named as one to take out), a name that
-     became one field of an object, and a switch whose value is not `true` or `false`;
+     reads the new name when both are there, would quietly drop your choice. Where you set both names and they say
+     the same (`hc.disabled: false` next to `hc.enabled: true`), the older one, which the client no longer reads, is
+     taken out. Three cases are reported instead of changed: both names set but saying different things (the new one
+     is what the client uses; keep the one you mean and delete the other), a name that became one field of an object,
+     and a switch whose value is not `true` or `false`;
    - **adds the settings a newer Octane brought**: every setting `config.example/<file>.jsonc` has and your
      `config/<file>.jsonc` lacks comes in with its comment and the example's value, right after the setting it follows in
      the example (your values, comments and own settings stay; the file is kept as `.bak-<time>`). A file
@@ -1458,7 +1466,13 @@ deleted: your own furniture, badges and the emulator's files stay. Before upload
 afterwards `gamedata-permissions` gives the emulator and NGINX access again.
 
 The config JSON files are only added when they are missing: hotels and the emulator edit them (custom furniture,
-badge texts). Tick **Also replace config JSON files** to overwrite them with the downloaded ones. New furniture also
+badge texts). Tick **Also replace config JSON files** to overwrite them with the downloaded ones. One exception:
+`EffectMap.json`, `FigureMap.json` and `FigureData.json` get the effects and clothes a newer Habbo added: the effects
+whose id EffectMap.json does not have yet (such as `TestFX246`, `EnchantedBroomstick` and `Spin`), the clothing
+libraries FigureMap.json does not list, and in FigureData.json the palettes, colours, set types and sets (by id) it does
+not have. They are added after the file's own entries, which stay as they are (the old file is kept as
+`<name>.bak-<time>`). Without that the new `.hab` files would reach `effect/` and `figure/` but the client, which only
+loads what these files list, would never know them. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
 retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
 `interaction_type` from the bundle's logic type (dice, trophy, clothing, ...). Guild furni and badge displays can
@@ -1600,8 +1614,9 @@ port; **Log in to MariaDB** asks again.
 
 ### Catalogue
 
-**HOTEL → Catalogue** edits the hotel catalogue in the database the emulator uses (`db.database` in its `config.ini`),
-through the same SSH tunnel and MariaDB login as the SQL Editor.
+**HOTEL → Catalogue** edits the hotel catalogue in the **Hotel database** of the server's profile (Settings → Server
+layout); when MariaDB has no database of that name, the one the emulator uses (`db.database` in its `config.ini`). It
+goes through the same SSH tunnel and MariaDB login as the SQL Editor.
 
 The pages and their offers are edited in the **Catalogue explorer** (below; **Pages and offers →** goes there). This
 page has the rest:
@@ -2241,7 +2256,7 @@ afterwards so the row shows the new version.
   | Gamedata (served on `/gamedata`) | `/var/www/gamedata` |
   | AtomCMS, and **AtomCMS installed**: Detect / Installed / Not installed | `/var/www/atomcms`, Detect |
   | Database backups | `/var/backups/all-in-1` |
-  | Hotel database (for new MariaDB passwords files) | `habbo` |
+  | Hotel database (the tools' database when MariaDB has it, and for new MariaDB passwords files) | `habbo` |
 
   Under **Web and other services**, for a server that keeps these elsewhere (a part already installed is not moved):
 
@@ -2291,7 +2306,9 @@ afterwards so the row shows the new version.
   uses Default. **Logging in to a server switches every path to its profile**: the status line says so
   (*Server paths: profile Test server.*) and the card shows *In use now*. Saving the profile in use, or giving the
   server you are logged in to another profile, applies at once: the next step or tool uses the new paths, no restart
-  needed. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
+  needed, and the open database pages (Catalogue, Catalogue explorer, SQL Editor, Players ...) connect again, to the
+  profile's **Hotel database**. A hotel database a tool asked you to pick is saved in the profile in use and holds
+  only until another profile comes in use. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
   `LayoutProfiles` (name and paths) and `ServerLayouts` (server → profile); the settings backup includes them.
 - **Repository branches**: the branch for Polaris, Octane, Octane-Renderer and Octane CMS: **main** or **dev**. This is the
   one choice the whole program follows: the clone steps of Install New Server, **Tools → Update emulator** and
@@ -2347,7 +2364,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 
 | Tool | What it does |
 |---|---|
-| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its port 3000), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering where Traefik sends it (127.0.0.1:85, or with a CMS on its own port that port, plus Octane on 127.0.0.1:85/client/; a redirect counts as an answer), disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall and the clock (NTP). A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, ...), with its usual question and log. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
+| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its port 3000), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering where Traefik sends it (127.0.0.1:85, or with a CMS on its own port that port, plus Octane on 127.0.0.1:85/client/; a redirect counts as an answer), disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall, the clock (NTP) and the processor (red without SSSE3/SSE4.1, which the Octane CMS build needs; yellow when the rest of x86-64-v2 is missing; not shown on other architectures). A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, ...), with its usual question and log. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
 | **Server status** | opens a page with only the live dashboard (**Back to the tools** at the bottom, or click **Tools** in the sidebar), refreshed every 2 seconds while it is on screen: CPU (with load and cores), memory (and swap), network in/out with a graph that scales between B/s, KB/s and MB/s, uptime, emulator running and players online, disks with how full they are, the users logged in on the server (`who`), and the git branch, commit, date and last change of the emulator, Octane, Octane-Renderer (and AtomCMS), with the emulator's JAR version and the Octane / Renderer package versions. The **Versions** panel also has an **Updates** column: when the page opens (and on **Check for updates**) every clone is fetched and the column says `up to date` or `3 new`, with the newest commit in the tooltip. Everything else is read from `/proc` in one short command per sample; nothing is installed on the server |
 | **Emulator & wired** | a live page about the emulator itself, without changing it: its CPU (% of one core and of the server), JVM memory against `-Xmx`, threads and uptime; the CPU of every wired thread (the coordinator that ticks every 50 ms, shards 0–5 that run the rooms' wired, and the heavy-rooms worker); where the emulator's CPU goes per thread group (wired, game logic, game connections, database, garbage collector, JIT, logging, RCON); and the rooms in the log's `Slow wired task: shard=, room=, took=ms` and "wired tasks waiting" warnings since the last start, with room names, slowest and total time, and the latest warnings. CPU comes from `/proc/<pid>/task/*/stat`; the full thread names from `jcmd Thread.print`, read only when new threads appear (a thread dump briefly pauses the JVM) |
 | **SSH terminal** | a command line on the server in the window, as the Tools login (root with your key): an xterm-compatible terminal (256 colours and truecolor, UTF-8, the alternate screen), so full-screen programs like `nano`, `vim` and `top` work. The terminal follows the window's size, keeps 5,000 lines of scrollback (wheel or Shift+PgUp), and selecting with the mouse + **Ctrl+Shift+C** copies; **Ctrl+Shift+V**, Shift+Insert or the middle button pastes (bracketed, so a pasted script does not run line by line); right-click has Copy / Paste / Select all / Clear scrollback; Ctrl + / − or **A− / A+** change the text size. The session keeps running while you look at other pages; `exit` ends it, **New session** starts another. Under it is the `ssh` command for an SSH client of your own (OpenSSH needs the key in OpenSSH format, PuTTY the `.ppk`) |

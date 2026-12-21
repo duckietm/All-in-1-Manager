@@ -138,8 +138,11 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 set -o pipefail
-db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
-db=${db:-habbo}
+db='habbo'
+if ! mariadb -N -B -e 'SHOW DATABASES' 2>/dev/null | grep -qxF 'habbo'; then
+  db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+  db=${db:-'habbo'}
+fi
 staging=plus_import
 f='/var/backups/all-in-1/plus-import-1.sql.gz'
 sql=$(mktemp)

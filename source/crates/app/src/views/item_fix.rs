@@ -601,13 +601,22 @@ pub(super) async fn choose_database(server: &dyn Server, ui: &StepUi) -> anyhow:
     Ok((chosen, found))
 }
 
-/// `database` for every tool until the installer closes, and saved as Settings > Server layout > Hotel database.
+/// `database` for every tool until other paths come in use, and saved as Settings > Server layout > Hotel database
+/// of the profile in use (not the Default one when this server has a profile of its own).
 pub(super) fn use_database(database: &str) {
     aio_core::ServerLayout::choose_database(database);
     let mut settings = aio_core::InstallerSettings::load();
-    let mut layout = settings.layout.clone().unwrap_or_default();
-    layout.database = database.to_string();
-    settings.layout = Some(layout);
+    match aio_core::ServerLayout::current_profile() {
+        Some(name) => match settings.layout_profiles.iter_mut().find(|p| p.name == name) {
+            Some(profile) => profile.layout.database = database.to_string(),
+            None => return,
+        },
+        None => {
+            let mut layout = settings.layout.clone().unwrap_or_default();
+            layout.database = database.to_string();
+            settings.layout = Some(layout);
+        }
+    }
     let _ = settings.save();
 }
 

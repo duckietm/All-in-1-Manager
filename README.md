@@ -1614,8 +1614,9 @@ port; **Log in to MariaDB** asks again.
 
 ### Catalogue
 
-**HOTEL → Catalogue** edits the hotel catalogue in the database the emulator uses (`db.database` in its `config.ini`),
-through the same SSH tunnel and MariaDB login as the SQL Editor.
+**HOTEL → Catalogue** edits the hotel catalogue in the **Hotel database** of the server's profile (Settings → Server
+layout); when MariaDB has no database of that name, the one the emulator uses (`db.database` in its `config.ini`). It
+goes through the same SSH tunnel and MariaDB login as the SQL Editor.
 
 The pages and their offers are edited in the **Catalogue explorer** (below; **Pages and offers →** goes there). This
 page has the rest:
@@ -2255,7 +2256,7 @@ afterwards so the row shows the new version.
   | Gamedata (served on `/gamedata`) | `/var/www/gamedata` |
   | AtomCMS, and **AtomCMS installed**: Detect / Installed / Not installed | `/var/www/atomcms`, Detect |
   | Database backups | `/var/backups/all-in-1` |
-  | Hotel database (for new MariaDB passwords files) | `habbo` |
+  | Hotel database (the tools' database when MariaDB has it, and for new MariaDB passwords files) | `habbo` |
 
   Under **Web and other services**, for a server that keeps these elsewhere (a part already installed is not moved):
 
@@ -2305,7 +2306,9 @@ afterwards so the row shows the new version.
   uses Default. **Logging in to a server switches every path to its profile**: the status line says so
   (*Server paths: profile Test server.*) and the card shows *In use now*. Saving the profile in use, or giving the
   server you are logged in to another profile, applies at once: the next step or tool uses the new paths, no restart
-  needed. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
+  needed, and the open database pages (Catalogue, Catalogue explorer, SQL Editor, Players ...) connect again, to the
+  profile's **Hotel database**. A hotel database a tool asked you to pick is saved in the profile in use and holds
+  only until another profile comes in use. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
   `LayoutProfiles` (name and paths) and `ServerLayouts` (server → profile); the settings backup includes them.
 - **Repository branches**: the branch for Polaris, Octane, Octane-Renderer and Octane CMS: **main** or **dev**. This is the
   one choice the whole program follows: the clone steps of Install New Server, **Tools → Update emulator** and

@@ -138,8 +138,11 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 set -o pipefail
-db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
-db=${db:-habbo}
+db='habbo'
+if ! mariadb -N -B -e 'SHOW DATABASES' 2>/dev/null | grep -qxF 'habbo'; then
+  db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+  db=${db:-'habbo'}
+fi
 f='/var/backups/all-in-1/import-20261031-120000.sql.gz'
 [ -s "$f" ] || fail "The uploaded file $f is missing or empty."
 # The upload is only needed for this import, whatever happens.

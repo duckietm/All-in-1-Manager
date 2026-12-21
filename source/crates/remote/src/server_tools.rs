@@ -14,18 +14,20 @@ pub fn backup_directory() -> String {
 
 pub const KEPT_BACKUPS: usize = 10;
 
-/// Sets $db: the hotel database from the emulator's config.ini, or the layout's database. (DatabaseName)
-/// `|| true`: without config.ini (an emulator elsewhere) grep exits with 2, which stopped scripts that run with
-/// pipefail (the backup) before they said anything.
+/// Sets $db: the Hotel database of the server's profile when MariaDB has it, else the emulator's config.ini, else
+/// the profile's name all the same (a server MariaDB is not on yet). (DatabaseName)
+/// The profile comes first: a server with a profile of its own (a development server) names its database there, and
+/// the tools must use that one even where config.ini says another. `|| true`: without config.ini (an emulator
+/// elsewhere) grep exits with 2, which stopped scripts that run with pipefail (the backup) before they said anything.
 pub fn database_name() -> String {
     // Chosen during this run (the configured one was not there): exactly that one.
     if let Some(chosen) = ServerLayout::chosen_database() {
         return format!("db={chosen}");
     }
+    let database = shell_quote(&ServerLayout::current().database);
     format!(
-        "db=$(grep -sE '^db.database=' {}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true\ndb=${{db:-{}}}",
+        "db={database}\nif ! mariadb -N -B -e 'SHOW DATABASES' 2>/dev/null | grep -qxF {database}; then\n  db=$(grep -sE '^db.database=' {}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true\n  db=${{db:-{database}}}\nfi",
         crate::emulator::directory(),
-        ServerLayout::current().database
     )
 }
 

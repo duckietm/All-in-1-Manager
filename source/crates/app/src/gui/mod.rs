@@ -265,7 +265,7 @@ pub struct App {
     /// The connection was lost: the login opens again as soon as nothing runs any more.
     login_pending: bool,
     last_watch: f64,
-    known_session: Option<usize>,
+    known_session: (Option<usize>, u64),
     update_checked: bool,
     screenshot: screenshot::Screenshot,
 }
@@ -320,7 +320,7 @@ impl App {
             shared,
             login_pending: false,
             last_watch: 0.0,
-            known_session: None,
+            known_session: (None, 0),
             update_checked: false,
             screenshot: screenshot::Screenshot::from_env(),
         };
@@ -1122,8 +1122,11 @@ impl eframe::App for App {
         if let Some(server) = self.login.take_connected() {
             self.set_session(server);
         }
-        let id = session_id(&self.shared.session());
-        if id != self.known_session {
+        // A new login, or other server paths (Settings switched this server's profile or changed its Hotel database):
+        // the pages connect again, to the database those paths name.
+        // Other paths wait until nothing runs, so a running step keeps its connection.
+        let id = (session_id(&self.shared.session()), aio_core::ServerLayout::generation());
+        if id.0 != self.known_session.0 || (id.1 != self.known_session.1 && !self.any_busy()) {
             self.known_session = id;
             self.session_changed();
         }

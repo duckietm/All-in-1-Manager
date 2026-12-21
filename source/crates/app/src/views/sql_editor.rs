@@ -315,19 +315,24 @@ impl Ctl {
             return;
         }
         drop(session);
-        self.load_databases(saved.map(|s| s.database).filter(|d| !d.is_empty())).await;
+        // The Hotel database of this server's profile (or the one a tool picked) when MariaDB has it, else the one saved
+        // with the login.
+        let layout = aio_core::ServerLayout::current();
+        let hotel = aio_core::ServerLayout::chosen_database().unwrap_or_else(|| layout.database.clone());
+        self.load_databases([Some(hotel), saved.map(|s| s.database)].into_iter().flatten().filter(|d| !d.is_empty()).collect()).await;
     }
 
     // ---- Database tree ------------------------------------------------------------------------------------------
 
-    async fn load_databases(&self, select: Option<String>) {
+    /// Reads the databases; the one open stays open, else the first of `select` MariaDB has opens.
+    async fn load_databases(&self, select: Vec<String>) {
         let Some((generation, session)) = self.session() else { return };
         match session.databases().await {
             Ok(databases) => {
                 let expand = self.with(generation, |s| {
                     s.nodes = databases.iter().map(|d| DatabaseNode { name: d.clone(), expanded: false, loaded: false, tables: None }).collect();
                     let current = s.database.clone();
-                    s.database = current.filter(|c| databases.contains(c)).or_else(|| select.filter(|c| databases.contains(c)));
+                    s.database = current.filter(|c| databases.contains(c)).or_else(|| select.into_iter().find(|c| databases.contains(c)));
                     s.database_names = databases;
                     s.database.clone()
                 });
@@ -594,7 +599,7 @@ impl Ctl {
                         reload
                     });
                     if let Some(Some(now)) = reload {
-                        self.load_databases(Some(now.clone())).await;
+                        self.load_databases(vec![now.clone()]).await;
                         self.with(generation, |s| s.database = Some(now));
                     }
                 }
@@ -791,7 +796,7 @@ impl View for SqlEditorView {
         for action in actions {
             match action {
                 Action::Login => ctl.spawn(|c| c.open_session(true)),
-                Action::Refresh => ctl.spawn(|c| async move { c.load_databases(None).await }),
+                Action::Refresh => ctl.spawn(|c| async move { c.load_databases(Vec::new()).await }),
                 Action::Expand(database) => ctl.spawn(|c| async move { c.expand(&database).await }),
                 Action::OpenTable(database, table) => ctl.spawn(|c| c.open_table(database, table)),
                 Action::LoadData => ctl.spawn(|c| async move { c.load_data().await }),

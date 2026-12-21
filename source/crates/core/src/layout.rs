@@ -267,6 +267,9 @@ static CURRENT: std::sync::RwLock<Option<(&'static ServerLayout, Option<String>)
 /// another): wins over the emulator's config.ini and the layout until the installer closes.
 static CHOSEN_DATABASE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
 
+/// See [`ServerLayout::generation`].
+static LAYOUT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn path_pattern() -> &'static Regex {
     static P: OnceLock<Regex> = OnceLock::new();
     P.get_or_init(|| Regex::new("^/[A-Za-z0-9._/-]+$").unwrap())
@@ -313,6 +316,14 @@ impl ServerLayout {
             return;
         }
         *current = Some((Box::leak(Box::new(layout)), profile));
+        // A database picked on the other paths (another server, another profile) is not this one's.
+        *CHOSEN_DATABASE.write().unwrap() = None;
+        LAYOUT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Goes up each time other paths come in use: pages that hold a connection to the hotel database open it again.
+    pub fn generation() -> u64 {
+        LAYOUT_GENERATION.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Uses `name` as the hotel database for the rest of this run. False (and nothing changes) for a name that is
@@ -438,6 +449,27 @@ impl ServerLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another server or profile: a database a tool picked on the old paths is dropped, and the pages are told to
+    /// connect again; the same paths again change nothing. (The only test here that touches the paths in use.)
+    #[test]
+    fn other_paths_drop_the_picked_database() {
+        let develop = ServerLayout { database: "develop".into(), ..Default::default() };
+        ServerLayout::use_layout(develop.clone(), Some("Develop".into()));
+        assert!(ServerLayout::choose_database("habbo"));
+        let before = ServerLayout::generation();
+        ServerLayout::use_layout(develop.clone(), Some("Develop".into()));
+        assert_eq!(ServerLayout::chosen_database().as_deref(), Some("habbo"));
+        assert_eq!(ServerLayout::generation(), before);
+        ServerLayout::use_layout(ServerLayout::default(), None);
+        assert_eq!(ServerLayout::chosen_database(), None);
+        assert_eq!(ServerLayout::generation(), before + 1);
+        assert_eq!(ServerLayout::current().database, "habbo");
+        ServerLayout::use_layout(develop, Some("Develop".into()));
+        assert_eq!(ServerLayout::current().database, "develop");
+        assert_eq!(ServerLayout::current_profile().as_deref(), Some("Develop"));
+        ServerLayout::use_layout(ServerLayout::default(), None);
+    }
 
     #[test]
     fn defaults_are_valid() {

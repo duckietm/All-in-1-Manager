@@ -1,4 +1,5 @@
-//! Group B: emulator, emulator_assets, ui_texts, asset_sync, gamedata_files (tools/parity/Scenarios_B.cs).
+//! Group B: emulator, emulator_assets, ui_texts, asset_sync, gamedata_files (tools/parity/Scenarios_B.cs),
+//! and catalog_health's listing of the furniture and icon folders, which the C# installer never had.
 
 mod common;
 
@@ -8,7 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use aio_core::DatabaseCredentials;
 use aio_remote::recorder::Recorder;
-use aio_remote::{asset_sync, emulator, emulator_assets, gamedata_files, ui_texts, CommandResult};
+use aio_remote::{asset_sync, catalog_health, emulator, emulator_assets, gamedata_files, ui_texts, CommandResult};
 use common::{answer, check, compare, log};
 
 type Respond = Option<Box<dyn Fn(&str, &str, Option<&str>) -> CommandResult + Send + Sync>>;
@@ -231,6 +232,16 @@ async fn gamedata_files_scripts() {
     let single = vec![local.join("single.gif")];
     check("gamedata_upload_skip", by_kind("", "", "ERROR: the target is not a folder", 3), |s| async move {
         gamedata_files::upload(&*s, &single, "", true, &|_| {}).await
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn catalog_health_scripts() {
+    check("catalog_health_list_assets", None, |s| async move { catalog_health::list_assets(&*s).await }).await;
+    // A layout may keep either folder somewhere else: the script must list that path, not a built-in one.
+    check("catalog_health_list_assets_elsewhere", None, |s| async move {
+        catalog_health::list_assets_in(&*s, "/srv/furniture", "/srv/icons").await
     })
     .await;
 }

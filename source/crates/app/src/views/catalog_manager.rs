@@ -21,8 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
-use super::sql_editor::login::{remember_sql_login, Login, Prompt};
-use super::sql_editor::text;
+use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
 use crate::gui::theme::Palette;
 use crate::gui::{widgets, Page as AppPage, Request, Shared, View};
@@ -116,6 +115,9 @@ struct State {
     all_offers: Option<Vec<Offer>>,
     /// The health check of both catalogues (None until it is run).
     health: Option<Vec<catalog_health::Problem>>,
+    /// False when a furniture or icon folder could not be read: then the files were not checked, which is not the same
+    /// as a hotel whose furni are all there.
+    assets_read: bool,
     duplicates_ticked: std::collections::HashSet<i64>,
     /// The Backups tab: the backups on the server (None until it is opened) and the label for a new one.
     backups: Option<Vec<CatalogBackup>>,
@@ -228,48 +230,28 @@ impl Ctl {
             }
         };
         let host = server.login().host.clone();
-        let saved = aio_core::config_dir::load_sql_login(&host);
-        let mut login = Login {
-            user: saved.as_ref().map(|s| s.root_user.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()),
-            password: saved.as_ref().map(|s| s.root_password.clone()).unwrap_or_default(),
-            port: saved.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(3306),
-            remember: false,
-        };
-        let mut problem = saved.is_none().then(|| t("No saved MariaDB password for this server on this computer: enter an account.").to_string());
-        let mut ask = ask_first || saved.is_none();
-        let session = loop {
-            if ask {
-                let (prompt, answer) = Prompt::new(&host, &login, problem.take());
-                if self.with(generation, |s| s.prompt = Some(prompt)).is_none() {
-                    return;
-                }
-                match answer.await.ok().flatten() {
-                    Some(entered) => login = entered,
-                    None => {
-                        self.with(generation, |s| {
-                            s.login_visible = true;
-                            s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
-                        });
-                        return;
-                    }
-                }
+        let session = match login::log_in(
+            &*server,
+            &self.shared,
+            &host,
+            ask_first,
+            server.is_dry_run(),
+            |prompt| self.with(generation, |s| s.prompt = Some(prompt)).is_some(),
+            |subtitle| {
+                self.with(generation, |s| s.subtitle = subtitle);
+            },
+        )
+        .await
+        {
+            Outcome::Open(session) => session,
+            Outcome::Cancelled => {
+                self.with(generation, |s| {
+                    s.login_visible = true;
+                    s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
+                });
+                return;
             }
-            self.with(generation, |s| s.subtitle = tf("Connecting to MariaDB as {user} ...", &[("user", &login.user)]));
-            match SqlSession::open(&*server, &login.user, &login.password, login.port).await {
-                Ok(session) => {
-                    remember_sql_login(&self.shared, &host, &login);
-                    break session;
-                }
-                Err(error) => {
-                    let message = error.to_string();
-                    problem = Some(if text::is_access_denied(&message) {
-                        tf("MariaDB refused {user}: {message}", &[("user", &login.user), ("message", &message)])
-                    } else {
-                        tf("Could not reach MariaDB on 127.0.0.1:{port} of the server: {message}", &[("port", &login.port.to_string()), ("message", &message)])
-                    });
-                    ask = true;
-                }
-            }
+            Outcome::Gone => return,
         };
         let session = Arc::new(session);
         let subtitle = tf("The catalogue of {database} on {host}, through the SSH tunnel.", &[("database", &database), ("host", &host)]);
@@ -609,10 +591,25 @@ impl Ctl {
         let offers = catalog_admin::load_all_offers(&session, &database, Catalogue::Normal).await;
         let pages = catalog_admin::load_pages(&session, &database, Catalogue::Normal).await;
         let health = catalog_health::check(&session, &database).await;
+        // The files of the furni on sale: the check above reads the database only, so it cannot see them. A folder it
+        // cannot read leaves assets_read false, and the view says the files were not checked.
+        let mut assets_read = false;
+        let mut asset_problems = Vec::new();
+        if let (Ok(offers), Some(server)) = (&offers, self.shared.session()) {
+            if let (Ok(files), Ok(names)) = (catalog_health::list_assets(&*server).await, catalog_health::load_item_names(&session, &database).await) {
+                assets_read = files.furniture_found && files.icons_found;
+                let catalog = catalog_health::Catalog { offers: offers.clone(), ..Default::default() };
+                asset_problems = catalog_health::asset_problems(Catalogue::Normal, &catalog, &names, &files);
+            }
+        }
         self.with(generation, |s| {
             s.busy = false;
+            s.assets_read = assets_read;
             match health {
-                Ok(found) => s.health = Some(found),
+                Ok(mut found) => {
+                    found.extend(asset_problems);
+                    s.health = Some(found);
+                }
                 Err(error) => s.status = Status::error(error.to_string()),
             }
             match (offers, pages) {
@@ -1538,7 +1535,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     let page_name = |id: i64| s.pages.iter().find(|p| p.id == id).map(|p| format!("{} #{}", p.caption, p.id)).unwrap_or_else(|| format!("#{id}"));
 
     ui.add_space(6.0);
-    health(ui, palette, s.health.as_deref().unwrap_or(&[]), s.health.is_some());
+    health(ui, palette, s.health.as_deref().unwrap_or(&[]), s.health.is_some(), s.assets_read);
     ui.add_space(12.0);
     let page_groups = catalog_admin::duplicate_page_groups(&s.pages);
     ui.label(RichText::new(tf("Pages with the same internal name ({count})", &[("count", &page_groups.len().to_string())])).size(14.0).strong());
@@ -1799,6 +1796,8 @@ fn kind_title(kind: Kind) -> &'static str {
         Kind::PageIncludeInvalid => t("Pages with wrong includes"),
         Kind::PageIncludeMissing => t("Pages that include a page that does not exist"),
         Kind::PageUnreachable => t("Visible pages players never reach"),
+        Kind::OfferBundleMissing => t("Offers whose furni has no bundle on the server"),
+        Kind::OfferIconMissing => t("Offers whose furni has no icon on the server"),
     }
 }
 
@@ -1824,11 +1823,13 @@ fn problem_text(problem: &catalog_health::Problem) -> String {
         Kind::PageIncludeInvalid => tf("\"{token}\" in includes is not a page id.", &[("token", v)]),
         Kind::PageIncludeMissing => tf("It includes page {page}, which does not exist.", &[("page", v)]),
         Kind::PageUnreachable => tf("Page {page} above it is hidden.", &[("page", v)]),
+        Kind::OfferBundleMissing => tf("The furniture folder has no {file}: the furni stays invisible in the client.", &[("file", v)]),
+        Kind::OfferIconMissing => tf("The icons folder has no {file}: the offer shows an empty square.", &[("file", v)]),
     }
 }
 
 /// The health check: the problems the emulator's own catalogue check finds, in both catalogues.
-fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Problem], ran: bool) {
+fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Problem], ran: bool, assets_read: bool) {
     ui.label(RichText::new(tf("Health check ({count})", &[("count", &problems.len().to_string())])).size(14.0).strong());
     widgets::muted(
         ui,
@@ -1839,6 +1840,9 @@ fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Prob
     if !ran {
         widgets::muted(ui, palette, t("Loading ..."), 12.0);
         return;
+    }
+    if ran && !assets_read {
+        widgets::muted(ui, palette, t("The furniture or icon folder of this server could not be read, so the files of the furni on sale were not checked."), 12.0);
     }
     if problems.is_empty() {
         ui.label(RichText::new(t("No problems found.")).size(12.5).color(palette.success_text));
@@ -2018,3 +2022,19 @@ fn transfer(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
         s.transfer = None;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_manager_problem_reads_as_words() {
+        for kind in [Kind::OfferBundleMissing, Kind::OfferIconMissing] {
+            let problem = catalog_health::Problem { kind, cat: Catalogue::Normal, id: 1, name: "offer".into(), value: "chair.hab".into() };
+            let text = problem_text(&problem);
+            assert!(text.contains("chair.hab"), "{kind:?}: {text}");
+            assert!(!kind_title(kind).is_empty(), "{kind:?} has no title");
+        }
+    }
+}
+

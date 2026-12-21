@@ -194,10 +194,7 @@ pub fn read_bundle(path: &Path) -> Option<Bundle> {
 
 /// The bundle `name` in `dir`: <name>.hab, or the name in lower case; without a .hab, <name>.nitro the same way.
 pub fn read_bundle_in(dir: &Path, name: &str) -> Option<Bundle> {
-    let lower = name.to_lowercase();
-    ["hab", "nitro"].iter().find_map(|extension| {
-        read_bundle(&dir.join(format!("{name}.{extension}"))).or_else(|| read_bundle(&dir.join(format!("{lower}.{extension}"))))
-    })
+    bundle_file_names(name).iter().find_map(|file| read_bundle(&dir.join(file)))
 }
 
 /// 'recolorable' for Habbo's recolourable furni (*_recolorable), else 'default'. (SQLGenerator.InteractionTypeFor)
@@ -218,6 +215,28 @@ pub fn interaction_for(classname: &str, bundle: &Bundle) -> &'static str {
 /// The bundle a classname draws from: the part before '*'. (HabFurniScan.BundleName)
 pub fn bundle_name(classname: &str) -> &str {
     classname.split('*').next().unwrap_or("").trim()
+}
+
+/// The file names a furni's bundle can have, in the order [`read_bundle_in`] tries them: <bundle>.hab, the name in
+/// lower case, then the same two with .nitro. One bundle serves every colour variant, so "rare_dragonlamp*4" asks for
+/// rare_dragonlamp.hab. The one place this rule lives; a check that looks for the file reads it from here.
+pub fn bundle_file_names(item_name: &str) -> Vec<String> {
+    let name = bundle_name(item_name);
+    let lower = name.to_lowercase();
+    let mut names = Vec::with_capacity(4);
+    for extension in ["hab", "nitro"] {
+        names.push(format!("{name}.{extension}"));
+        if lower != name {
+            names.push(format!("{lower}.{extension}"));
+        }
+    }
+    names
+}
+
+/// The icon file of this exact furni: one per colour variant, '*' written as '_' ("rare_dragonlamp*4" ->
+/// rare_dragonlamp_4_icon.png). The one place this rule lives.
+pub fn icon_file_name(item_name: &str) -> String {
+    format!("{}_icon.png", item_name.trim().replace('*', "_"))
 }
 
 /// One furni to add to items_base (and the catalogue).
@@ -870,7 +889,7 @@ pub fn client_files(furni: &[NewFurni], gamedata: &Path, cache: &Path) -> Vec<Cl
                 push("furniture", local, format!("{stem}.hab"));
             }
         }
-        if let Some((local, name)) = find("icons", format!("{}_icon.png", f.classname.trim().replace('*', "_"))) {
+        if let Some((local, name)) = find("icons", icon_file_name(&f.classname)) {
             push("icons", local, name);
         }
     }
@@ -941,6 +960,18 @@ mod tests {
 
     fn bundle(width: f64, length: f64, height: f64, modes: i64) -> Option<Bundle> {
         Some(Bundle { width, length, height, modes, multiheight: None, interaction: None })
+    }
+
+    #[test]
+    fn bundle_file_names_are_the_order_read_bundle_in_tries() {
+        assert_eq!(bundle_file_names("rare_dragonlamp*4"), ["rare_dragonlamp.hab", "rare_dragonlamp.nitro"]);
+        assert_eq!(bundle_file_names(" Chair "), ["Chair.hab", "chair.hab", "Chair.nitro", "chair.nitro"]);
+    }
+
+    #[test]
+    fn icon_file_names_are_one_per_colour() {
+        assert_eq!(icon_file_name("rare_dragonlamp*4"), "rare_dragonlamp_4_icon.png");
+        assert_eq!(icon_file_name(" chair "), "chair_icon.png");
     }
 
     /// bc_block_1_recolorable.hab: logicType furniture_recolorable, 5 states whose images step down.

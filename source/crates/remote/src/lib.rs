@@ -3,6 +3,7 @@
 //! order; `tests/golden` holds what the C# code sends, and the parity tests compare with it.
 
 pub mod recorder;
+pub mod schema_contract;
 pub mod script;
 pub mod server;
 pub mod known_hosts;
@@ -31,6 +32,7 @@ pub mod develop;
 pub mod doctor;
 pub mod emulator;
 pub mod emulator_assets;
+pub mod emulator_settings;
 pub mod emulator_monitor;
 pub mod exceptions;
 pub mod external_texts;

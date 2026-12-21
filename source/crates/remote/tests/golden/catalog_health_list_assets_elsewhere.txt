@@ -1,0 +1,6 @@
+=== root
+echo '== furniture'
+[ -d '/srv/furniture' ] && { echo '+'; find '/srv/furniture' -maxdepth 1 -type f -printf '%f\n' 2>/dev/null; }
+echo '== icons'
+[ -d '/srv/icons' ] && { echo '+'; find '/srv/icons' -maxdepth 1 -type f -printf '%f\n' 2>/dev/null; }
+true

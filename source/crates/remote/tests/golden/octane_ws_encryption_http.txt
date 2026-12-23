@@ -334,10 +334,10 @@ fi
 
 echo "> emulator_settings: crypto.ws.enabled, crypto.ws.signing.enabled"
 mariadb "$db" <<'SQL'
-DELETE FROM emulator_settings WHERE `key` = 'crypto.ws.enabled';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('crypto.ws.enabled', '0');
-DELETE FROM emulator_settings WHERE `key` = 'crypto.ws.signing.enabled';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('crypto.ws.signing.enabled', '0');
+UPDATE emulator_settings SET `value` = '0' WHERE `key` = 'crypto.ws.enabled';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'crypto.ws.enabled', '0' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'crypto.ws.enabled');
+UPDATE emulator_settings SET `value` = '0' WHERE `key` = 'crypto.ws.signing.enabled';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'crypto.ws.signing.enabled', '0' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'crypto.ws.signing.enabled');
 
 SQL
 mariadb -N "$db" -e "SELECT \`key\`, \`value\` FROM emulator_settings WHERE \`key\` IN ('crypto.ws.enabled', 'crypto.ws.signing.enabled') ORDER BY \`key\`" | sed 's/^/    /; s/\t/ = /'

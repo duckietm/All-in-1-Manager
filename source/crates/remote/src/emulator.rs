@@ -111,12 +111,13 @@ pub async fn set_settings(server: &dyn Server, settings: &[(String, String)], wh
     let keys = settings.iter().map(|(k, _)| sql_literal(k)).collect::<Vec<_>>().join(", ");
     let sql: String = settings
         .iter()
+        // The row's value changes in place, so its comment (what the emulator's own seed says the key is for) stays;
+        // a key the hotel does not have yet is added.
         .map(|(k, v)| {
+            let (k, v) = (sql_literal(k), sql_literal(v));
             format!(
-                "DELETE FROM emulator_settings WHERE `key` = {};\nINSERT INTO emulator_settings (`key`, `value`) VALUES ({}, {});\n",
-                sql_literal(k),
-                sql_literal(k),
-                sql_literal(v)
+                "UPDATE emulator_settings SET `value` = {v} WHERE `key` = {k};\n\
+                 INSERT INTO emulator_settings (`key`, `value`) SELECT {k}, {v} FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = {k});\n"
             )
         })
         .collect();
@@ -156,6 +157,68 @@ pub async fn read_setting(server: &dyn Server, key: &str) -> Result<Option<Strin
     let command = fill(READ_SETTING, &[("Directory", &directory()), ("key", &sql_literal(key))]);
     let value = server.run_as_root(&command).await?.output.trim().to_string();
     Ok(if value.is_empty() { None } else { Some(value) })
+}
+
+/// Where the emulator finds the client's FigureData.json: a set with sellable off there is free to wear, also when a
+/// clothing furni unlocks it. Empty, the emulator looks beside the furnidata.
+pub const FIGUREDATA_SETTING: &str = "items.figuredata.path";
+
+const WRITE_SETTING: &str = r#"db=$(grep -sE '^db.database=' {{Directory}}/config.ini | cut -d= -f2)
+if [ -z "$db" ] || ! mariadb -N "$db" -e "SELECT 1 FROM emulator_settings LIMIT 1" >/dev/null 2>&1; then
+  echo "  The emulator is not set up yet (no emulator_settings): {{key}} is set by the Octane step later."
+  echo "CHANGED=no"
+  exit 0
+fi
+if [ "$(mariadb -N "$db" -e "SELECT COUNT(*) FROM emulator_settings WHERE \`key\` = '{{key}}' AND \`value\` = {{value}}")" != 0 ]; then
+  echo "  {{key}} is already {{shown}}"
+  echo "CHANGED=no"
+  exit 0
+fi
+mariadb "$db" <<'SQL'
+{{sql}}
+SQL
+echo "> emulator_settings: {{key}} = {{shown}} (read at the emulator's next start)"
+echo "CHANGED=yes""#;
+
+/// Points [`FIGUREDATA_SETTING`] at the FigureData.json of the gamedata layout (Settings > Server layout > Gamedata
+/// layout, `figuredata`), so it follows a hotel whose config lives elsewhere; an http(s) URL the hotel set itself
+/// stays. Written while the emulator runs (it never writes this key back itself): it reads it at its next start, so
+/// the caller restarts it. True when the value changed.
+pub async fn write_figuredata_path(server: &dyn Server, log: Log<'_>) -> Result<bool> {
+    let Some((key, value)) = figuredata_setting(server, log).await? else { return Ok(false) };
+    let (k, v) = (sql_literal(&key), sql_literal(&value));
+    let sql = format!(
+        "UPDATE emulator_settings SET `value` = {v} WHERE `key` = {k};\n\
+         INSERT INTO emulator_settings (`key`, `value`) SELECT {k}, {v} FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = {k});"
+    );
+    let body = fill(WRITE_SETTING, &[("Directory", &directory()), ("key", &key), ("value", &shell_sql(&v)), ("shown", &value), ("sql", &sql)]);
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Setting the FigureData.json path failed", &["CHANGED"], None).await?;
+    Ok(values.yes("CHANGED"))
+}
+
+/// An SQL literal inside the double-quoted `mariadb -e "..."` of a script: `"`, `$`, `\` and `` ` `` escaped for the shell.
+fn shell_sql(literal: &str) -> String {
+    literal.chars().fold(String::new(), |mut out, c| {
+        if matches!(c, '"' | '$' | '\\' | '`') {
+            out.push('\\');
+        }
+        out.push(c);
+        out
+    })
+}
+
+/// The [`FIGUREDATA_SETTING`] row to write, or None when the hotel set its own URL (said in the log).
+async fn figuredata_setting(server: &dyn Server, log: Log<'_>) -> Result<Option<(String, String)>> {
+    if let Some(url) = read_setting(server, FIGUREDATA_SETTING).await?.filter(|v| is_url(v)) {
+        log(&format!("  {FIGUREDATA_SETTING} stays {url} (the hotel's own address)"));
+        return Ok(None);
+    }
+    Ok(Some((FIGUREDATA_SETTING.into(), crate::octane::gamedata_path("figuredata"))))
+}
+
+fn is_url(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    value.starts_with("http://") || value.starts_with("https://")
 }
 
 /// "key=value,..." sorted by key, as the server's GROUP_CONCAT of the imager keys prints it. (ImagerSettingsLine)
@@ -653,10 +716,13 @@ pub fn imager_settings(site_url: &str) -> Vec<(String, String)> {
 const IMAGER_FOLDERS: &str = r#"install -d -m 2775 -o www-data -g www-data {{Camera}} {{Camera}}/thumb {{i}} {{b}} \
   {{i}}/groupbadge {{i}}/groupbadge/badge {{i}}/groupbadge/badgeparts"#;
 
-/// Writes [`imager_settings`] via [`set_settings`] and creates their folders.
+/// Writes [`imager_settings`] via [`set_settings`] and creates their folders; [`FIGUREDATA_SETTING`] goes with them
+/// (one restart for both), unless the hotel set its own URL there.
 pub async fn configure_imager(server: &dyn Server, site_url: &str, log: Log<'_>) -> Result<bool> {
     let folders = fill(IMAGER_FOLDERS, &[("Camera", &crate::hotel_site::camera()), ("i", &crate::octane::gamedata_path("images")), ("b", &crate::octane::gamedata_path("badges"))]);
-    set_settings(server, &imager_settings(site_url), "camera and badge imager", log, &folders).await
+    let mut settings = imager_settings(site_url);
+    settings.extend(figuredata_setting(server, log).await?);
+    set_settings(server, &settings, "camera, badge imager and clothing", log, &folders).await
 }
 
 const START: &str = r#"umask 077
@@ -747,5 +813,7 @@ mod tests {
         let line = settings_line(&[("b".into(), "2".into()), ("a.b".into(), "1".into()), ("a".into(), "0".into())]);
         assert_eq!(line, "a=0,a.b=1,b=2");
         assert!(imager_keys_sql().starts_with("'camera.url', 'imager.location.output.camera'"));
+        assert!(is_url(" HTTPS://cdn.example.com/FigureData.json") && is_url("http://a/b"));
+        assert!(!is_url("/var/www/gamedata/config/FigureData.json") && !is_url(""));
     }
 }

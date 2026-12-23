@@ -4487,6 +4487,7 @@
   "{user} (root through sudo)": "{user} (root sudon kautta)",
   "{user} (sudo) on {host}": "{user} (sudo) palvelimella {host}",
   "{user}@127.0.0.1 · {version} · through the SSH tunnel; nothing is opened to the internet.": "{user}@127.0.0.1 · {version} · SSH-tunnelin kautta; mitään ei avata internetiin.",
+  "{version} ({commit}) is the newest version. The emulator now reads the client's FigureData.json from {path} and was restarted to read it.": "{version} ({commit}) on uusin versio. Emulaattori lukee nyt clientin FigureData.jsonin polusta {path} ja käynnistettiin uudelleen sen lukemiseksi.",
   "{version} ({commit}) is the newest version; config.ini got {count} new setting(s) from config.ini.example ({keys}) and the emulator was restarted to read them.": "{version} ({commit}) on uusin versio; config.ini sai {count} uutta asetusta config.ini.example-tiedostosta ({keys}) ja emulaattori käynnistettiin uudelleen niiden lukemiseksi.",
   "{version} ({commit}) is the newest version; nothing was rebuilt or restarted.": "{version} ({commit}) on uusin versio; mitään ei käännetty tai käynnistetty uudelleen.",
   "{version} AVAILABLE": "{version} SAATAVILLA",

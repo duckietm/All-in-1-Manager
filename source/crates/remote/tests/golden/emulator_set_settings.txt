@@ -191,10 +191,10 @@ fi
 
 echo "> emulator_settings: ws.whitelist, a.key"
 mariadb "$db" <<'SQL'
-DELETE FROM emulator_settings WHERE `key` = 'ws.whitelist';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('ws.whitelist', '*.example.com');
-DELETE FROM emulator_settings WHERE `key` = 'a.key';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('a.key', 'it\'s');
+UPDATE emulator_settings SET `value` = '*.example.com' WHERE `key` = 'ws.whitelist';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.whitelist', '*.example.com' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.whitelist');
+UPDATE emulator_settings SET `value` = 'it\'s' WHERE `key` = 'a.key';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'a.key', 'it\'s' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'a.key');
 
 SQL
 mariadb -N "$db" -e "SELECT \`key\`, \`value\` FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'a.key') ORDER BY \`key\`" | sed 's/^/    /; s/\t/ = /'

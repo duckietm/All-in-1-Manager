@@ -20,7 +20,7 @@ use crate::gui::theme::{Fixed, Palette};
 use crate::gui::{widgets, Page, Request, Shared, View};
 use crate::i18n::{t, tf};
 use grid::{Grid, GridAction};
-use login::{remember_sql_login, Login, Prompt};
+use login::{Outcome, Prompt};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -248,54 +248,28 @@ impl Ctl {
 
     async fn open_inner(&self, server: Arc<dyn Server>, ask_first: bool, generation: u64) {
         let host = server.login().host.clone();
-        let saved = aio_core::config_dir::load_sql_login(&host);
-        let mut login = Login {
-            user: saved.as_ref().map(|s| s.root_user.clone()).filter(|u| !u.is_empty()).unwrap_or_else(|| "root".into()),
-            password: saved.as_ref().map(|s| s.root_password.clone()).unwrap_or_default(),
-            port: saved.as_ref().map(|s| s.port).filter(|p| *p > 0).unwrap_or(3306),
-            remember: false,
-        };
-        let mut problem = saved.is_none().then(|| t("No saved MariaDB password for this server on this computer: enter an account.").to_string());
-        let mut ask = ask_first || saved.is_none();
-        let session = loop {
-            if ask {
-                let (prompt, answer) = Prompt::new(&host, &login, problem.take());
-                if self.with(generation, |s| s.prompt = Some(prompt)).is_none() {
-                    return;
-                }
-                match answer.await.ok().flatten() {
-                    Some(entered) => login = entered,
-                    None => {
-                        self.with(generation, |s| {
-                            s.login_visible = true;
-                            s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
-                        });
-                        return;
-                    }
-                }
+        let session = match login::log_in(
+            &*server,
+            &self.shared,
+            &host,
+            ask_first,
+            server.is_dry_run(),
+            |prompt| self.with(generation, |s| s.prompt = Some(prompt)).is_some(),
+            |subtitle| {
+                self.with(generation, |s| s.subtitle = subtitle);
+            },
+        )
+        .await
+        {
+            Outcome::Open(session) => session,
+            Outcome::Cancelled => {
+                self.with(generation, |s| {
+                    s.login_visible = true;
+                    s.subtitle = t("Not logged in to MariaDB. Click Log in to MariaDB.").into();
+                });
+                return;
             }
-            self.with(generation, |s| s.subtitle = tf("Connecting to MariaDB as {user} ...", &[("user", &login.user)]));
-            let opened = if server.is_dry_run() {
-                // The recorder has no database behind its port forward.
-                Err(anyhow::anyhow!(t("Dry run: there is no MariaDB to connect to.").to_string()))
-            } else {
-                SqlSession::open(&*server, &login.user, &login.password, login.port).await
-            };
-            match opened {
-                Ok(session) => {
-                    remember_sql_login(&self.shared, &host, &login);
-                    break session;
-                }
-                Err(error) => {
-                    let message = error_text(&error);
-                    problem = Some(if text::is_access_denied(&message) {
-                        tf("MariaDB refused {user}: {message}", &[("user", &login.user), ("message", &message)])
-                    } else {
-                        tf("Could not reach MariaDB on 127.0.0.1:{port} of the server: {message}", &[("port", &login.port.to_string()), ("message", &message)])
-                    });
-                    ask = true;
-                }
-            }
+            Outcome::Gone => return,
         };
         let session = Arc::new(session);
         let subtitle = tf(
@@ -315,19 +289,26 @@ impl Ctl {
             return;
         }
         drop(session);
-        self.load_databases(saved.map(|s| s.database).filter(|d| !d.is_empty())).await;
+        // The Hotel database of this server's profile (or the one a tool picked) when MariaDB has it, else the one
+        // mariadb.txt remembers for this server. That file is read here rather than before the login because the login
+        // itself may have just written it, and writing it keeps the database line as it was.
+        let layout = aio_core::ServerLayout::current();
+        let hotel = aio_core::ServerLayout::chosen_database().unwrap_or_else(|| layout.database.clone());
+        let remembered = aio_core::config_dir::load_sql_login(&host).map(|s| s.database);
+        self.load_databases([Some(hotel), remembered].into_iter().flatten().filter(|d| !d.is_empty()).collect()).await;
     }
 
     // ---- Database tree ------------------------------------------------------------------------------------------
 
-    async fn load_databases(&self, select: Option<String>) {
+    /// Reads the databases; the one open stays open, else the first of `select` MariaDB has opens.
+    async fn load_databases(&self, select: Vec<String>) {
         let Some((generation, session)) = self.session() else { return };
         match session.databases().await {
             Ok(databases) => {
                 let expand = self.with(generation, |s| {
                     s.nodes = databases.iter().map(|d| DatabaseNode { name: d.clone(), expanded: false, loaded: false, tables: None }).collect();
                     let current = s.database.clone();
-                    s.database = current.filter(|c| databases.contains(c)).or_else(|| select.filter(|c| databases.contains(c)));
+                    s.database = current.filter(|c| databases.contains(c)).or_else(|| select.into_iter().find(|c| databases.contains(c)));
                     s.database_names = databases;
                     s.database.clone()
                 });
@@ -594,7 +575,7 @@ impl Ctl {
                         reload
                     });
                     if let Some(Some(now)) = reload {
-                        self.load_databases(Some(now.clone())).await;
+                        self.load_databases(vec![now.clone()]).await;
                         self.with(generation, |s| s.database = Some(now));
                     }
                 }
@@ -791,7 +772,7 @@ impl View for SqlEditorView {
         for action in actions {
             match action {
                 Action::Login => ctl.spawn(|c| c.open_session(true)),
-                Action::Refresh => ctl.spawn(|c| async move { c.load_databases(None).await }),
+                Action::Refresh => ctl.spawn(|c| async move { c.load_databases(Vec::new()).await }),
                 Action::Expand(database) => ctl.spawn(|c| async move { c.expand(&database).await }),
                 Action::OpenTable(database, table) => ctl.spawn(|c| c.open_table(database, table)),
                 Action::LoadData => ctl.spawn(|c| async move { c.load_data().await }),

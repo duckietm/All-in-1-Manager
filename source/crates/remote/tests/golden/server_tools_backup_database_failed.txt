@@ -138,8 +138,11 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 set -o pipefail
-db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
-db=${db:-habbo}
+db='habbo'
+if ! mariadb -N -B -e 'SHOW DATABASES' 2>/dev/null | grep -qxF 'habbo'; then
+  db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+  db=${db:-'habbo'}
+fi
 mariadb -N "$db" -e 'SELECT 1' >/dev/null 2>&1 || fail "Database $db does not exist or MariaDB does not run."
 install -d -m 700 /var/backups/all-in-1
 file=/var/backups/all-in-1/$db-$(date +%Y%m%d-%H%M%S).sql.gz

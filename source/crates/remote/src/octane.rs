@@ -236,13 +236,21 @@ rc=$(mktemp)
 code=$(cat "$rc"); rm -f "$rc"
 [ "$code" = 0 ] || fail "yarn install in {{directory}} stopped with exit code $code (see above).""#;
 
-const FRESH: &str = r#"echo "> rm -rf node_modules yarn.lock"
-rm -rf node_modules yarn.lock
-# CI mode makes Yarn refuse to write a lockfile, but here a new one is the point.
-export YARN_ENABLE_IMMUTABLE_INSTALLS=false"#;
+const FRESH: &str = r#"echo "> rm -rf node_modules"
+rm -rf node_modules
+# The repository's yarn.lock names the versions its CI tested: keep it, and let Yarn stop if package.json no longer
+# matches it. Resolving again from scratch installs untested versions, and npmMinimalAgeGate in .yarnrc.yml refuses
+# any just published, which stops the update for days. Only a clone without one in git gets a new one.
+if git -c safe.directory="$PWD" ls-files --error-unmatch yarn.lock >/dev/null 2>&1; then
+  echo "  yarn.lock: the repository's is kept, so the install takes the versions it names"
+  export YARN_ENABLE_IMMUTABLE_INSTALLS=true
+else
+  rm -f yarn.lock
+  export YARN_ENABLE_IMMUTABLE_INSTALLS=false
+fi"#;
 
-/// Uses Yarn 4 through Corepack, as package.json pins it. The update tool passes `fresh` to remove node_modules and
-/// yarn.lock first so every package is resolved again.
+/// Uses Yarn 4 through Corepack, as package.json pins it. The update tool passes `fresh` to remove node_modules first
+/// and install exactly what the repository's yarn.lock names.
 pub async fn yarn_install(server: &dyn Server, directory: &str, log: Log<'_>, fresh: bool) -> Result<()> {
     let body = fill(YARN_INSTALL, &[("Environment", ENVIRONMENT), ("directory", directory), ("fresh", if fresh { FRESH } else { "" })]);
     script::run(server, &script::with_prelude(&body), log, &format!("yarn install in {directory} failed"), None).await

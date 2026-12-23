@@ -14,6 +14,8 @@ use crate::emulator;
 
 /// Where the contract sits inside the jar.
 pub const CONTRACT_IN_JAR: &str = "db/runtime-schema-contract.json";
+/// The emulator's own migrations, in the same jar: what the hotel's schema was built from.
+pub const MIGRATIONS_IN_JAR: &str = "db/migration/*.sql";
 
 /// How many tables and columns a line names before it says "and N more".
 pub const NAMED_IN_A_LINE: usize = 6;
@@ -75,6 +77,8 @@ pub struct Found {
     pub contract: Option<Contract>,
     /// The database's own tables and columns, lowercase.
     pub hotel: BTreeMap<String, BTreeSet<String>>,
+    /// Every table this emulator's own migrations create, drop or rename, lowercase: what Polaris has ever owned.
+    pub migration_tables: BTreeSet<String>,
     /// Why there is nothing to compare, when the script could say.
     pub note: Option<String>,
 }
@@ -106,6 +110,57 @@ impl Found {
         gaps.sort_by(|a, b| b.table_missing.cmp(&a.table_missing).then_with(|| a.table.cmp(&b.table)));
         gaps
     }
+
+    /// Tables the database still has that this emulator's own migrations made and it no longer reads.
+    ///
+    /// A name gets here only when a CREATE, DROP or RENAME in Polaris' own migrations names it, so a CMS' tables in
+    /// the same hotel database - AtomCMS' website_* among them - are never named, however many of them the contract
+    /// leaves out. Two things put a table here: its removal is still waiting for the restart that runs the
+    /// migration, or a migration stopped halfway and left a table it builds in passing behind.
+    pub fn retired(&self) -> Vec<String> {
+        let Some(contract) = &self.contract else { return Vec::new() };
+        if self.hotel.is_empty() || self.migration_tables.is_empty() {
+            return Vec::new();
+        }
+        self.hotel.keys().filter(|t| self.migration_tables.contains(*t) && !contract.tables.contains_key(*t)).cloned().collect()
+    }
+}
+
+/// The statements whose table this emulator owns. ALTER is left out on purpose: it never introduces a table, and
+/// what this set is for is the tables the migrations themselves made or removed.
+const OWNING_VERBS: [&str; 3] = ["create", "drop", "rename"];
+
+/// The tables named by those statements, lowercase. The script sends one statement a line with its -- comment
+/// already cut off; a line whose first word is another verb names nothing here, so a sentence inside a /* */
+/// comment cannot invent a table. A CREATE or DROP gives its first name only, a RENAME every name it holds.
+pub fn tables_named(lines: &str) -> BTreeSet<String> {
+    let mut tables = BTreeSet::new();
+    for line in lines.lines() {
+        let mut words = line.split_whitespace();
+        let verb = words.next().unwrap_or_default().to_lowercase();
+        if !OWNING_VERBS.contains(&verb.as_str()) {
+            continue;
+        }
+        let only_first = verb != "rename";
+        for word in words {
+            let column_list_starts = word.contains('(');
+            let name = word.split('(').next().unwrap_or_default().trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_').to_lowercase();
+            if name.is_empty() {
+                if column_list_starts {
+                    break;
+                }
+                continue;
+            }
+            if ["table", "if", "not", "exists", "to", "temporary", "or", "replace", "like", "as", "select"].contains(&name.as_str()) {
+                continue;
+            }
+            tables.insert(name);
+            if only_first || column_list_starts {
+                break;
+            }
+        }
+    }
+    tables
 }
 
 /// The marker that ends a block of the script's output. It cannot appear in the JSON or in a column name.
@@ -122,12 +177,25 @@ elif command -v unzip >/dev/null 2>&1; then
   echo "contract"
   unzip -p "$jar" {{Contract}} 2>/dev/null
   echo "{{End}}"
+  echo "statements"
+  unzip -p "$jar" '{{Migrations}}' 2>/dev/null | sed -e 's/--.*$//' | grep -iE '^[[:space:]]*[a-z]+[[:space:]]+table[[:space:]]'
+  echo "{{End}}"
 elif command -v python3 >/dev/null 2>&1; then
   echo "contract"
   python3 -c 'import sys,zipfile
 z=zipfile.ZipFile(sys.argv[1])
 try: sys.stdout.write(z.read(sys.argv[2]).decode("utf-8"))
 except KeyError: pass' "$jar" {{Contract}} 2>/dev/null
+  echo "{{End}}"
+  echo "statements"
+  python3 -c 'import sys,zipfile,re
+z=zipfile.ZipFile(sys.argv[1])
+keep=re.compile(r"^[ \t]*[A-Za-z]+[ \t]+table[ \t]", re.I)
+for name in z.namelist():
+  if name.startswith("db/migration/") and name.endswith(".sql"):
+    for line in z.read(name).decode("utf-8","replace").splitlines():
+      line=re.sub(r"--.*$","",line)
+      if keep.match(line): sys.stdout.write(line.strip()+"\n")' "$jar" 2>/dev/null
   echo "{{End}}"
 else
   echo "note=no unzip"
@@ -146,6 +214,7 @@ pub fn script() -> String {
     SCRIPT
         .replace("{{Directory}}", &emulator::directory())
         .replace("{{Contract}}", CONTRACT_IN_JAR)
+        .replace("{{Migrations}}", MIGRATIONS_IN_JAR)
         .replace("{{End}}", END)
 }
 
@@ -177,6 +246,7 @@ pub fn parse(output: &str) -> Found {
                     found.hotel.entry(table.to_lowercase()).or_default().insert(column.to_lowercase());
                 }
             }
+            "statements" => found.migration_tables = tables_named(&body),
             _ => {}
         }
     }
@@ -198,6 +268,7 @@ fn read(output: &str) -> (Vec<(&str, String)>, Vec<&str>) {
             (Some((_, body)), _) => body.push(line),
             (None, "contract") => open = Some(("contract", Vec::new())),
             (None, "columns") => open = Some(("columns", Vec::new())),
+            (None, "statements") => open = Some(("statements", Vec::new())),
             (None, _) => outside.push(line),
         }
     }
@@ -332,10 +403,65 @@ mod tests {
     fn the_script_reads_and_changes_nothing() {
         let script = script();
         assert!(script.contains(CONTRACT_IN_JAR));
+        assert!(script.contains(MIGRATIONS_IN_JAR));
         assert!(script.contains("information_schema.COLUMNS"));
         assert!(script.contains("jar-with-dependencies.jar"));
-        for forbidden in ["DROP", "ALTER", "INSERT", "UPDATE ", "DELETE", "rm ", "mysqldump"] {
-            assert!(!script.contains(forbidden), "the script should only read, found {forbidden}");
+        // Lowercase too: a destructive statement in lowercase is just as destructive, and the check used to miss it.
+        // That is why the line picking the migrations' statements asks for "<any word> table" instead of naming the
+        // verbs: nothing in this script, in any case, is allowed to read as a statement that writes.
+        let lowercase = script.to_lowercase();
+        for forbidden in ["drop", "alter", "insert", "update ", "delete", "rm ", "mysqldump"] {
+            assert!(!lowercase.contains(forbidden), "the script should only read, found {forbidden}");
         }
+    }
+
+    #[test]
+    fn the_statements_give_up_the_tables_the_migrations_own() {
+        // Lines as the script sends them, from Polaris' own migrations.
+        let tables = tables_named(
+            "CREATE TABLE IF NOT EXISTS `pet_foods` (`id` INT NOT NULL AUTO_INCREMENT,\n             DROP TABLE IF EXISTS `room_trax_playlist`;\n             CREATE TABLE `catalog_versions`(`id` INT,\n             RENAME TABLE `groups_items` TO `guilds_elements`;",
+        );
+        assert_eq!(
+            tables.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["catalog_versions", "groups_items", "guilds_elements", "pet_foods", "room_trax_playlist"]
+        );
+    }
+
+    #[test]
+    fn a_table_only_altered_or_talked_about_is_not_owned() {
+        // ALTER names a table that lives on, and a sentence inside a /* */ comment names nothing at all: the real
+        // migrations hold both, and an earlier reading of them turned the word "is" into a table.
+        let tables = tables_named(
+            "ALTER TABLE `users_settings` ADD COLUMN `volume_wired` INT;\n             * the old DROP TABLE is kept here only as a note\n             -- DROP TABLE `pet_drinks`;",
+        );
+        assert!(tables.is_empty(), "{tables:?}");
+    }
+
+    #[test]
+    fn a_table_the_emulator_stopped_reading_is_named_and_a_cms_table_is_not() {
+        let found = Found {
+            contract: Some(Contract::parse(r#"{"schemaVersion":1,"tables":{"users":["id"]}}"#).unwrap()),
+            hotel: BTreeMap::from([
+                ("users".to_string(), BTreeSet::from(["id".to_string()])),
+                ("pet_foods".to_string(), BTreeSet::from(["id".to_string()])),
+                ("website_settings".to_string(), BTreeSet::from(["id".to_string()])),
+            ]),
+            migration_tables: BTreeSet::from(["users".to_string(), "pet_foods".to_string()]),
+            ..Found::default()
+        };
+        // website_settings is AtomCMS', in the same database and in no migration of Polaris': it stays out of this.
+        assert_eq!(found.retired(), vec!["pet_foods".to_string()]);
+    }
+
+    #[test]
+    fn without_the_migrations_nothing_is_called_retired() {
+        // An emulator whose jar could not be opened for its migrations says nothing rather than naming every table
+        // the contract happens to leave out.
+        let found = Found {
+            contract: Some(Contract::parse(r#"{"schemaVersion":1,"tables":{"users":["id"]}}"#).unwrap()),
+            hotel: BTreeMap::from([("pet_foods".to_string(), BTreeSet::from(["id".to_string()]))]),
+            ..Found::default()
+        };
+        assert!(found.retired().is_empty());
     }
 }

@@ -23,18 +23,26 @@ jobs:
         run: |
           set -uo pipefail
           # What changed in this push: before...after, or the head commit alone for a new branch or when the compare
-          # fails. Only status and line counts are kept (the patches would make the list far too big).
+          # fails. Only status and line counts are kept (the patches would make the list far too big). The compare
+          # also counts the commits, so it is read once and both answers come out of the same call.
           FILTER='[.files[]? | {status, additions, deletions}]'
           FILES=''
+          COMMITS=''
           if [[ ! "$BEFORE" =~ ^0+$ ]]; then
-            FILES=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq "$FILTER" 2>/dev/null) || FILES=''
+            COMPARE=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" 2>/dev/null) || COMPARE=''
+            if [ -n "$COMPARE" ]; then
+              FILES=$(printf '%s' "$COMPARE" | jq -c "$FILTER" 2>/dev/null) || FILES=''
+              COMMITS=$(printf '%s' "$COMPARE" | jq -r '.total_commits // empty' 2>/dev/null) || COMMITS=''
+            fi
           fi
           if [ -z "$FILES" ] || [ "$FILES" = "[]" ]; then
             FILES=$(gh api "repos/$REPO/commits/$AFTER" --jq "$FILTER" 2>/dev/null) || FILES='[]'
           fi
           [ -n "$FILES" ] || FILES='[]'
+          # A new branch, or a compare that failed: the head commit is the one this notice can vouch for.
+          [ -n "$COMMITS" ] || COMMITS=1
 
-          PAYLOAD=$(jq -c --argjson files "$FILES" '
+          PAYLOAD=$(jq -c --argjson files "$FILES" --arg commits "$COMMITS" '
             .head_commit as $c
             | (.repository.full_name) as $repo
             | (.ref | sub("refs/heads/"; "")) as $branch
@@ -67,6 +75,10 @@ jobs:
                       end)
                       + "**Room:** `" + $repo + "`  •  **Branch:** `" + $branch + "`\n"
                       + "**Commit:** [`" + ($c.id[0:7]) + "`](" + $c.url + ")"
+                      + (if ((.compare // "") | length) > 0
+                          then "  •  [compare](" + .compare + ")"
+                          else ""
+                        end)
                     ),
                     color: 16751616,
                     thumbnail: {
@@ -80,7 +92,7 @@ jobs:
                       { name: "📝 Lines",         value: ("`+" + ($plus | tostring) + " / -" + ($minus | tostring) + "`"), inline: true }
                     ],
                     footer: {
-                      text: ($repo + " • pushed to " + $branch),
+                      text: ($repo + " • " + $commits + " commit(s) pushed to " + $branch),
                       icon_url: "https://github.githubassets.com/favicons/favicon.png"
                     },
                     timestamp: $c.timestamp

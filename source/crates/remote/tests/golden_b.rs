@@ -82,6 +82,17 @@ async fn emulator_scripts() {
         Ok(())
     })
     .await;
+    // The emulator's FigureData.json: the layout's file (empty before), and a URL the hotel set stays.
+    check("emulator_write_figuredata_path", answer(&[("SELECT \\`value\\`", ""), ("CHANGED", "CHANGED=yes\n")]), |s| async move {
+        assert!(emulator::write_figuredata_path(&*s, &log).await?);
+        Ok(())
+    })
+    .await;
+    check("emulator_write_figuredata_path_url", answer(&[("SELECT \\`value\\`", "https://cdn.example.com/FigureData.json\n")]), |s| async move {
+        assert!(!emulator::write_figuredata_path(&*s, &log).await?);
+        Ok(())
+    })
+    .await;
     check("emulator_read_setting", output(0, "*.example.com\n"), |s| async move {
         assert_eq!(emulator::read_setting(&*s, "ws.whitelist").await?.as_deref(), Some("*.example.com"));
         Ok(())

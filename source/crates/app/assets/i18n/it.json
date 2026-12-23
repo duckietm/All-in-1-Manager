@@ -4487,6 +4487,7 @@
   "{user} (root through sudo)": "{user} (root tramite sudo)",
   "{user} (sudo) on {host}": "{user} (sudo) su {host}",
   "{user}@127.0.0.1 · {version} · through the SSH tunnel; nothing is opened to the internet.": "{user}@127.0.0.1 · {version} · tramite il tunnel SSH; niente viene aperto verso internet.",
+  "{version} ({commit}) is the newest version. The emulator now reads the client's FigureData.json from {path} and was restarted to read it.": "{version} ({commit}) è la versione più recente. L'emulatore ora legge il FigureData.json del client da {path} ed è stato riavviato per leggerlo.",
   "{version} ({commit}) is the newest version; config.ini got {count} new setting(s) from config.ini.example ({keys}) and the emulator was restarted to read them.": "{version} ({commit}) è la versione più recente; config.ini ha ricevuto {count} nuova/e impostazione/i da config.ini.example ({keys}) e l'emulatore è stato riavviato per leggerle.",
   "{version} ({commit}) is the newest version; nothing was rebuilt or restarted.": "{version} ({commit}) è la versione più recente; non è stato ricompilato né riavviato niente.",
   "{version} AVAILABLE": "{version} DISPONIBILE",

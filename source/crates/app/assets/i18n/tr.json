@@ -4487,6 +4487,7 @@
   "{user} (root through sudo)": "{user} (sudo üzerinden root)",
   "{user} (sudo) on {host}": "{host} üzerinde {user} (sudo)",
   "{user}@127.0.0.1 · {version} · through the SSH tunnel; nothing is opened to the internet.": "{user}@127.0.0.1 · {version} · SSH tüneli üzerinden; internete hiçbir şey açılmaz.",
+  "{version} ({commit}) is the newest version. The emulator now reads the client's FigureData.json from {path} and was restarted to read it.": "{version} ({commit}) en yeni sürüm. Emülatör artık istemcinin FigureData.json dosyasını {path} konumundan okuyor ve okumak için yeniden başlatıldı.",
   "{version} ({commit}) is the newest version; config.ini got {count} new setting(s) from config.ini.example ({keys}) and the emulator was restarted to read them.": "{version} ({commit}) en yeni sürüm; config.ini, config.ini.example dosyasından {count} yeni ayar aldı ({keys}) ve emülatör bunları okumak için yeniden başlatıldı.",
   "{version} ({commit}) is the newest version; nothing was rebuilt or restarted.": "{version} ({commit}) en yeni sürüm; hiçbir şey yeniden derlenmedi veya yeniden başlatılmadı.",
   "{version} AVAILABLE": "{version} MEVCUT",

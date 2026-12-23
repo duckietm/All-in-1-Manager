@@ -332,14 +332,14 @@ fi
 
 echo "> emulator_settings: ws.whitelist, websockets.whitelist, ws.ip.header, ws.ip.header.trusted"
 mariadb "$db" <<'SQL'
-DELETE FROM emulator_settings WHERE `key` = 'ws.whitelist';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('ws.whitelist', 'hotel.example.com');
-DELETE FROM emulator_settings WHERE `key` = 'websockets.whitelist';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('websockets.whitelist', 'hotel.example.com');
-DELETE FROM emulator_settings WHERE `key` = 'ws.ip.header';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('ws.ip.header', 'X-Forwarded-For');
-DELETE FROM emulator_settings WHERE `key` = 'ws.ip.header.trusted';
-INSERT INTO emulator_settings (`key`, `value`) VALUES ('ws.ip.header.trusted', '');
+UPDATE emulator_settings SET `value` = 'hotel.example.com' WHERE `key` = 'ws.whitelist';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.whitelist', 'hotel.example.com' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.whitelist');
+UPDATE emulator_settings SET `value` = 'hotel.example.com' WHERE `key` = 'websockets.whitelist';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'websockets.whitelist', 'hotel.example.com' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'websockets.whitelist');
+UPDATE emulator_settings SET `value` = 'X-Forwarded-For' WHERE `key` = 'ws.ip.header';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.ip.header', 'X-Forwarded-For' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.ip.header');
+UPDATE emulator_settings SET `value` = '' WHERE `key` = 'ws.ip.header.trusted';
+INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.ip.header.trusted', '' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.ip.header.trusted');
 
 SQL
 mariadb -N "$db" -e "SELECT \`key\`, \`value\` FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'websockets.whitelist', 'ws.ip.header', 'ws.ip.header.trusted') ORDER BY \`key\`" | sed 's/^/    /; s/\t/ = /'

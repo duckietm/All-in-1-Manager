@@ -1065,14 +1065,32 @@ async fn update_emulator(job: &Job) -> Result<()> {
     // Settings a newer config.ini.example brought, added to config.ini (the values there stay).
     let added = emulator::add_new_settings(server, &log).await?;
     run.done(&if added.is_empty() { t("none").to_string() } else { tf("{count} added", &[("count", &added.len().to_string())]) });
+    // Where the emulator finds the client's FigureData.json (a newer Polaris reads it): the layout's file. Written
+    // now, read at the restart below.
+    let figuredata = emulator::write_figuredata_path(server, &log).await?;
 
     let old_commit_text = old_commit.clone().unwrap_or_default();
     if new_commit == old_commit {
         if let Some(old_version) = &old_version {
             log(&format!("  No new commits: {old_version} stays."));
             run.done(t("not needed"));
+            if added.is_empty() && figuredata {
+                // The emulator reads its settings when it starts.
+                server_tools::restart_emulator(server, &log).await?;
+                run.done(t("loaded"));
+                run.result(
+                    ResultKind::Success,
+                    t("The emulator is up to date"),
+                    &tf(
+                        "{version} ({commit}) is the newest version. The emulator now reads the client's FigureData.json from {path} and was restarted to read it.",
+                        &[("version", old_version), ("commit", &old_commit_text), ("path", &octane::gamedata_path("figuredata"))],
+                    ),
+                );
+                job.check_quietly().await;
+                return Ok(());
+            }
             if !added.is_empty() {
-                // The emulator reads config.ini only when it starts.
+                // The emulator reads config.ini (and its settings) only when it starts.
                 server_tools::restart_emulator(server, &log).await?;
                 run.done(t("loaded"));
                 run.result(

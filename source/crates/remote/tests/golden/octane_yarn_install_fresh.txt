@@ -141,10 +141,18 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 set -o pipefail
 command -v node >/dev/null && command -v yarn >/dev/null || fail "Node.js and Yarn are missing in /usr/bin. Run the Node.js step first."
 cd /var/www/Octane
-echo "> rm -rf node_modules yarn.lock"
-rm -rf node_modules yarn.lock
-# CI mode makes Yarn refuse to write a lockfile, but here a new one is the point.
-export YARN_ENABLE_IMMUTABLE_INSTALLS=false
+echo "> rm -rf node_modules"
+rm -rf node_modules
+# The repository's yarn.lock names the versions its CI tested: keep it, and let Yarn stop if package.json no longer
+# matches it. Resolving again from scratch installs untested versions, and npmMinimalAgeGate in .yarnrc.yml refuses
+# any just published, which stops the update for days. Only a clone without one in git gets a new one.
+if git -c safe.directory="$PWD" ls-files --error-unmatch yarn.lock >/dev/null 2>&1; then
+  echo "  yarn.lock: the repository's is kept, so the install takes the versions it names"
+  export YARN_ENABLE_IMMUTABLE_INSTALLS=true
+else
+  rm -f yarn.lock
+  export YARN_ENABLE_IMMUTABLE_INSTALLS=false
+fi
 echo "> cd /var/www/Octane && yarn install   (node $(node -v), yarn $(yarn --version))"
 # Filter Yarn's step frames, but keep its exit code.
 rc=$(mktemp)

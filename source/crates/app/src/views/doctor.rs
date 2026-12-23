@@ -149,6 +149,32 @@ pub fn schema_line(found: &Found) -> Option<Line> {
     ))
 }
 
+/// Tables the hotel database still has that this emulator's own migrations made and it no longer reads. None when
+/// there are none, and none when the migrations could not be read at all: this never guesses from the contract
+/// alone, because the hotel database holds the CMS' tables too and those are nobody's leftovers.
+pub fn retired_line(found: &Found) -> Option<Line> {
+    if !found.compared() {
+        return None;
+    }
+    let retired = found.retired();
+    if retired.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = retired.iter().take(NAMED_IN_A_LINE).cloned().collect();
+    if retired.len() > NAMED_IN_A_LINE {
+        names.push(tf("and {count} more", &[("count", &(retired.len() - NAMED_IN_A_LINE).to_string())]));
+    }
+    Some(line(
+        Status::Warning,
+        t("Tables the emulator no longer reads"),
+        tf(
+            "{count} table(s) this emulator's own migrations made are still in the database and it reads none of them: {names}. A restart removes the ones whose removal is still waiting; one left behind by a migration that stopped halfway stays until someone looks. The CMS' own tables are not in this list.",
+            &[("count", &retired.len().to_string()), ("names", &names.join(", "))],
+        ),
+        Some(Fix::RestartEmulator),
+    ))
+}
+
 /// One line of the result.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
@@ -368,6 +394,7 @@ impl DoctorView {
                     // leaves the rest of the check exactly as it was.
                     if let Ok(found) = schema_contract::check(server.as_ref()).await {
                         lines.extend(schema_line(&found));
+                        lines.extend(retired_line(&found));
                         lines.sort_by_key(|l| l.status);
                     }
                     Ok(lines)
@@ -584,6 +611,36 @@ mod tests {
         assert_eq!(line.status, Status::Problem);
         assert!(line.detail.contains("hotel_view (the whole table)"), "{}", line.detail);
         assert!(line.detail.contains("1 table(s) and 0 column(s)"), "{}", line.detail);
+    }
+
+    /// The same output with the migrations' statements the script sends from the jar.
+    fn found_with_statements(columns: &str, statements: &str) -> Found {
+        let contract = r#"{"schemaVersion": 1, "tables": {"users": ["id", "online_time"], "hotel_view": ["id", "christmas_enabled"]}}"#;
+        schema_contract::parse(&format!(
+            "jar=/x.jar\ndatabase=hotel\ncontract\n{contract}\n=== end ===\ncolumns\n{columns}\n=== end ===\nstatements\n{statements}\n=== end ===\n"
+        ))
+    }
+
+    const EVERY_COLUMN: &str = "users.id\nusers.online_time\nhotel_view.id\nhotel_view.christmas_enabled";
+
+    #[test]
+    fn a_table_the_emulator_stopped_reading_is_a_warning_the_restart_may_clear() {
+        let columns = format!("{EVERY_COLUMN}\npet_foods.id\nwebsite_settings.id");
+        let statements = "CREATE TABLE `users` (`id` INT,\nCREATE TABLE IF NOT EXISTS `pet_foods` (`id` INT,";
+        let line = retired_line(&found_with_statements(&columns, statements)).unwrap();
+        assert_eq!((line.status, line.fix), (Status::Warning, Some(Fix::RestartEmulator)));
+        assert!(line.detail.contains("pet_foods"), "{}", line.detail);
+        // website_settings is AtomCMS', in the same database and in none of Polaris' migrations.
+        assert!(!line.detail.contains("website_settings"), "{}", line.detail);
+        assert!(line.detail.contains("1 table(s)"), "{}", line.detail);
+    }
+
+    #[test]
+    fn a_database_with_nothing_left_over_adds_no_line() {
+        let statements = "CREATE TABLE `users` (`id` INT,\nCREATE TABLE `hotel_view` (`id` INT,";
+        assert!(retired_line(&found_with_statements(EVERY_COLUMN, statements)).is_none());
+        // And a jar whose migrations could not be read says nothing rather than naming what the contract leaves out.
+        assert!(retired_line(&found(&format!("{EVERY_COLUMN}\npet_foods.id"))).is_none());
     }
 
     #[test]

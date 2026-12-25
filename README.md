@@ -1478,7 +1478,11 @@ whose id EffectMap.json does not have yet (such as `TestFX246`, `EnchantedBrooms
 libraries FigureMap.json does not list, and in FigureData.json the palettes, colours, set types and sets (by id) it does
 not have. They are added after the file's own entries, which stay as they are (the old file is kept as
 `<name>.bak-<time>`). Without that the new `.hab` files would reach `effect/` and `figure/` but the client, which only
-loads what these files list, would never know them. New furniture also
+loads what these files list, would never know them. In `FurnitureData.json` nothing is added, but Habbo's placeholder
+descriptions are blanked: a description that is only `<class name> desc` (`wf_act_move_furni_towards desc`; Habbo has
+thousands, most Wired boxes among them) becomes empty, so the game shows no description instead of that text. Real
+descriptions, your own texts and every other field stay; a file on one line stays on one line. The Habbo download
+blanks them too, for a new server or **Also replace config JSON files**. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
 retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
 `interaction_type` from the bundle's logic type (dice, trophy, clothing, ...). Guild furni and badge displays can

@@ -97,7 +97,13 @@ fn sources() -> Vec<asset_sync::Source> {
 fn additions_list(additions: &[asset_sync::ConfigAdditions]) -> String {
     additions
         .iter()
-        .map(|a| format!("{}: {} ({})", a.file.file_name(), a.names.len(), asset_sync::short_list(&a.names, 8)))
+        .map(|a| {
+            if a.file.blanks_placeholders() {
+                tf("{file}: {count} placeholder description(s) blanked", &[("file", a.file.file_name()), ("count", &a.names.len().to_string())])
+            } else {
+                format!("{}: {} ({})", a.file.file_name(), a.names.len(), asset_sync::short_list(&a.names, 8))
+            }
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -105,7 +111,7 @@ fn additions_list(additions: &[asset_sync::ConfigAdditions]) -> String {
 /// The summary's sentence for what was put into the server's config files.
 fn config_added(additions: &[asset_sync::ConfigAdditions]) -> String {
     tf(
-        "Added from Habbo, after the hotel's own entries (unchanged): {list}.",
+        "The server's config files brought up to date with Habbo (the hotel's own entries are unchanged): {list}.",
         &[("list", &additions_list(additions))],
     )
 }
@@ -243,10 +249,11 @@ impl InstallStep for AssetSyncStep {
         self.show_plans(&sources, &plans);
         let count: usize = plans.iter().map(|p| p.upload_count()).sum();
         // The server's config files are kept (config/ is only added): the effects and clothes a newer Habbo added are
-        // put into its EffectMap.json, FigureMap.json and FigureData.json.
+        // put into its EffectMap.json, FigureMap.json and FigureData.json, and Habbo's placeholder descriptions in its
+        // FurnitureData.json are blanked.
         let additions = if overwrite { Vec::new() } else { asset_sync::add_new_entries(server.as_ref(), &assets_folder(), false, &|_: &str| {}).await? };
         if count == 0 && !additions.is_empty() {
-            ui.detected(ResultKind::Info, t("New effects or clothes from Habbo to add to the server's config files"), &additions_list(&additions));
+            ui.detected(ResultKind::Info, t("Updates from Habbo for the server's config files (new effects and clothes, placeholder descriptions)"), &additions_list(&additions));
             return Ok(false);
         }
         if count == 0 {

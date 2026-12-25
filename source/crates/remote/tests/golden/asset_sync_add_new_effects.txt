@@ -146,25 +146,6 @@ chown --reference="$f" "$f.new" && chmod --reference="$f" "$f.new"
 mv -f "$f.new" "$f"
 echo "$(basename "$f"): the old one is kept as $(basename "$f").bak-<time>"
 --- stdin
-{
-  "effects": [
-    {
-      "id": "245",
-      "lib": "DuckGod",
-      "type": "fx",
-      "revision": 1
-    },
-    {
-      "id": "900",
-      "lib": "MyFx",
-      "type": "fx",
-      "revision": 1
-    },
-    {
-      "id": "246",
-      "lib": "TestFX246",
-      "type": "fx",
-      "revision": 75628
-    }
-  ]
-}
+{"effects":[{"id":"245","lib":"DuckGod","type":"fx","revision":1},{"id":"900","lib":"MyFx","type":"fx","revision":1},{"id":"246","lib":"TestFX246","type":"fx","revision":75628}]}
+=== root
+[ -f '/var/www/gamedata/config/FurnitureData.json' ] && cat '/var/www/gamedata/config/FurnitureData.json'

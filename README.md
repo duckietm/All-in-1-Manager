@@ -1756,8 +1756,12 @@ Every change is one statement with its values sent separately, in a transaction;
 **One window**): the root pages as tabs, the page tree with its icons on the left (hidden pages grey, switched-off
 ones marked *off*), and the page's furni as a grid with an info box for the one selected: a large icon, its name,
 class name and offer, and the price in credits, duckets or diamonds (*LTD* marks a limited series, *+* a bundle).
-The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles), the furni names from
-`items_base`.
+The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
+(furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
+`icons/` folder, only for the furni on screen. The furni names come from `items_base`; a furni whose `public_name`
+is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
+game does (read once when the window connects; `items_base` is not changed). A description such as
+`wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.
 
 A **front page** (layout `frontpage`, `frontpage4`, ...) holds promotions, not furni: it is locked here (no drops;
 its promotions are edited on the Catalogue page). The icons are drawn as the game does, each image pixel on whole

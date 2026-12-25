@@ -353,8 +353,8 @@ pub enum GrowingConfig {
     FigureMap,
     /// The wearable sets and their colours.
     FigureData,
-    /// The furni: nothing is added here (Import Assets does that), but Habbo's "<class> desc" placeholder
-    /// descriptions are blanked, so the game shows no description rather than the placeholder.
+    /// The furni: nothing is added here (Import Assets does that), but Habbo's "<class> name" and "<class> desc"
+    /// placeholders are blanked, so the game shows nothing rather than the placeholder.
     FurnitureData,
 }
 
@@ -397,7 +397,7 @@ impl GrowingConfig {
         let mut server: serde_json::Value = serde_json::from_str(on_server.trim_start_matches('\u{feff}')).ok()?;
         if self == GrowingConfig::FurnitureData {
             server.get("roomitemtypes").or_else(|| server.get("wallitemtypes"))?;
-            let blanked = blank_placeholder_descriptions(&mut server);
+            let blanked = blank_placeholders(&mut server);
             return Some((write_like(on_server, &server)?, blanked));
         }
         let downloaded: serde_json::Value = serde_json::from_str(downloaded.trim_start_matches('\u{feff}')).ok()?;
@@ -445,18 +445,27 @@ fn write_like(original: &str, value: &serde_json::Value) -> Option<String> {
     Some(text.ok()? + "\n")
 }
 
-/// Blanks the furni descriptions that are only Habbo's placeholder "<class name> desc" (most Wired boxes have no
-/// text of their own): the game shows no description instead of the placeholder. Returns the class names blanked.
-pub fn blank_placeholder_descriptions(furnidata: &mut serde_json::Value) -> Vec<String> {
+/// Blanks the furni names and descriptions that are only Habbo's placeholders "<class name> name" and "<class name>
+/// desc" (most Wired boxes have no description of their own, unreleased furni no name): the game shows nothing instead
+/// of the placeholder. Returns the class names of the furni changed (once each).
+pub fn blank_placeholders(furnidata: &mut serde_json::Value) -> Vec<String> {
     let mut blanked = Vec::new();
     for section in ["roomitemtypes", "wallitemtypes"] {
         let Some(list) = furnidata.get_mut(section).and_then(|s| s.get_mut("furnitype")).and_then(|f| f.as_array_mut()) else { continue };
         for furni in list {
             let Some(class) = furni.get("classname").and_then(|c| c.as_str()).map(|c| c.trim().to_string()) else { continue };
-            let Some(description) = furni.get_mut("description") else { continue };
-            let placeholder = description.as_str().is_some_and(|d| !class.is_empty() && d.trim().eq_ignore_ascii_case(&format!("{class} desc")));
-            if placeholder {
-                *description = serde_json::Value::String(String::new());
+            if class.is_empty() {
+                continue;
+            }
+            let mut changed = false;
+            for (field, suffix) in [("name", "name"), ("description", "desc")] {
+                let Some(text) = furni.get_mut(field) else { continue };
+                if text.as_str().is_some_and(|t| t.trim().eq_ignore_ascii_case(&format!("{class} {suffix}"))) {
+                    *text = serde_json::Value::String(String::new());
+                    changed = true;
+                }
+            }
+            if changed {
                 blanked.push(class);
             }
         }
@@ -549,7 +558,7 @@ pub async fn add_new_entries(server: &dyn Server, assets_folder: &Path, write: b
         }
         if write {
             if file.blanks_placeholders() {
-                log(&format!("> {path}: {} placeholder description(s) blanked: {}", names.len(), short_list(&names, 12)));
+                log(&format!("> {path}: placeholder names or descriptions of {} furni blanked: {}", names.len(), short_list(&names, 12)));
             } else {
                 log(&format!("> {path}: {} new from Habbo: {}", names.len(), short_list(&names, 12)));
             }
@@ -1042,9 +1051,9 @@ mod tests {
     /// hotel's own texts and every other field stay, a one-line file stays on one line, and a second run finds nothing.
     #[test]
     fn placeholder_descriptions_are_blanked() {
-        let on_server = r#"{"roomitemtypes":{"furnitype":[{"id":1,"classname":"wf_act_move_furni_towards","name":"WIRED Effect: Move Furni Towards","description":"wf_act_move_furni_towards desc","offerid":-1},{"id":2,"classname":"throne","name":"Throne","description":"Important for royals"},{"id":3,"classname":"my_desc","name":"Mine","description":"my_desc desc is mine"}]},"wallitemtypes":{"furnitype":[{"id":4,"classname":"poster*5","name":"Poster","description":"Poster*5 desc"}]}}"#;
+        let on_server = r#"{"roomitemtypes":{"furnitype":[{"id":1,"classname":"wf_act_move_furni_towards","name":"WIRED Effect: Move Furni Towards","description":"wf_act_move_furni_towards desc","offerid":-1},{"id":2,"classname":"throne","name":"Throne","description":"Important for royals"},{"id":5,"classname":"hygge_c27_lamp","name":"hygge_c27_lamp name","description":"A lamp"},{"id":3,"classname":"my_desc","name":"Mine","description":"my_desc desc is mine"}]},"wallitemtypes":{"furnitype":[{"id":4,"classname":"poster*5","name":"Poster","description":"Poster*5 desc"}]}}"#;
         let (text, blanked) = GrowingConfig::FurnitureData.merge(on_server, "").unwrap();
-        assert_eq!(blanked, ["wf_act_move_furni_towards", "poster*5"]);
+        assert_eq!(blanked, ["wf_act_move_furni_towards", "hygge_c27_lamp", "poster*5"]);
         assert_eq!(text.trim().lines().count(), 1, "stays on one line");
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         let room = &value["roomitemtypes"]["furnitype"];
@@ -1052,7 +1061,8 @@ mod tests {
         assert_eq!(room[0]["name"], "WIRED Effect: Move Furni Towards");
         assert_eq!(room[0]["offerid"], -1);
         assert_eq!(room[1]["description"], "Important for royals");
-        assert_eq!(room[2]["description"], "my_desc desc is mine");
+        assert_eq!((room[2]["name"].as_str(), room[2]["description"].as_str()), (Some(""), Some("A lamp")));
+        assert_eq!(room[3]["description"], "my_desc desc is mine");
         assert_eq!(value["wallitemtypes"]["furnitype"][0]["description"], "");
         assert!(GrowingConfig::FurnitureData.merge(&text, "").unwrap().1.is_empty());
         // An indented file stays indented; a file that is not furnidata is left alone.

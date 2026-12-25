@@ -493,10 +493,11 @@ enum Action {
 #[derive(Default)]
 struct Images {
     icon_folders: Vec<PathBuf>,
-    /// Furni icons fetched from the server, by file name (None: the server has none either).
-    server_icons: HashMap<String, Option<Arc<Vec<u8>>>>,
-    /// The furni icons drawn this frame that neither this computer nor the fetched ones have.
-    icons_wanted: Vec<String>,
+    /// Furni and page icons fetched from the server, by their key among the fetched files (`icons/<file>` for a furni
+    /// icon, the file name for one of c_images/catalogue). None: the server has none either.
+    server_files: HashMap<String, Option<Arc<Vec<u8>>>>,
+    /// The icons drawn this frame that neither this computer nor the fetched ones have, by that key.
+    wanted: Vec<String>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -517,7 +518,7 @@ impl Images {
     }
 
     /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png): from this computer,
-    /// else the server's copy (asked for in [`Images::icons_wanted`] until it is fetched).
+    /// else the server's copy (asked for in [`Images::wanted`] until it is fetched).
     fn furni(&mut self, _ctx: &egui::Context, item_name: &str) -> Option<egui::TextureHandle> {
         let file = aio_remote::furni_import::icon_file_name(item_name);
         let local = format!("furni:{file}");
@@ -531,17 +532,22 @@ impl Images {
             // Not on this computer: the server's copy.
             LoadState::Missing => {}
         }
-        match self.server_icons.get(&file) {
+        self.server_copy(format!("{ICON_KEY}{file}"))
+    }
+
+    /// A file fetched from the server by its key, or None while it is not (yet): then it is asked for.
+    fn server_copy(&mut self, key: String) -> Option<egui::TextureHandle> {
+        match self.server_files.get(&key) {
             None => {
-                if !self.icons_wanted.contains(&file) {
-                    self.icons_wanted.push(file);
+                if !self.wanted.contains(&key) {
+                    self.wanted.push(key);
                 }
                 None
             }
             Some(None) => None,
             Some(Some(bytes)) => {
                 let bytes = bytes.clone();
-                self.loader.get(&format!("server-furni:{file}"), || Source::Bytes(bytes))
+                self.loader.get(&format!("server:{key}"), || Source::Bytes(bytes))
             }
         }
     }
@@ -588,11 +594,21 @@ impl Images {
         }
     }
 
-    /// A page icon by its number (icon_image).
+    /// A page icon by its number (icon_image): from this computer, else the server's c_images/catalogue (a page icon
+    /// added on the server only).
     fn page(&mut self, _ctx: &egui::Context, number: i64) -> Option<egui::TextureHandle> {
         let file = format!("icon_{number}.png");
-        let folders = &self.catalogue_folders;
-        self.loader.get(&format!("page:{file}"), || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+        let local = format!("page:{file}");
+        match self.loader.state(&local) {
+            LoadState::Ready(texture) => Some(texture),
+            LoadState::Pending => None,
+            LoadState::Unknown => {
+                let folders = &self.catalogue_folders;
+                self.loader.get(&local, || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+            }
+            // Not on this computer: the server's copy.
+            LoadState::Missing => self.server_copy(file),
+        }
     }
 }
 
@@ -1509,12 +1525,10 @@ impl View for CatalogExplorerView {
             let s = &mut *guard;
             // The server images on screen this frame: the fetcher takes them from here.
             s.fetch_wanted.clear();
-            self.images.icons_wanted.clear();
+            self.images.wanted.clear();
             for (key, bytes) in &s.fetched {
-                if let Some(file) = key.strip_prefix(ICON_KEY) {
-                    if !self.images.server_icons.contains_key(file) {
-                        self.images.server_icons.insert(file.to_string(), bytes.clone());
-                    }
+                if !self.images.server_files.contains_key(key) {
+                    self.images.server_files.insert(key.clone(), bytes.clone());
                 }
             }
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
@@ -1581,11 +1595,10 @@ impl View for CatalogExplorerView {
                     actions.push(Action::FurniNames(missing));
                 }
             }
-            // The furni icons drawn this frame that this computer lacks come from the server, with the images of the
-            // picker: only what is on screen, a few at a time.
-            for file in self.images.icons_wanted.drain(..) {
-                let key = format!("{ICON_KEY}{file}");
-                if !s.fetched.contains_key(&key) {
+            // The furni and page icons drawn this frame that this computer lacks come from the server, with the images
+            // of the picker: only what is on screen, a few at a time.
+            for key in self.images.wanted.drain(..) {
+                if !s.fetched.contains_key(&key) && !s.fetch_wanted.contains(&key) {
                     s.fetch_wanted.push(key);
                 }
             }

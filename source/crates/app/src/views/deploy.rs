@@ -99,7 +99,7 @@ fn additions_list(additions: &[asset_sync::ConfigAdditions]) -> String {
         .iter()
         .map(|a| {
             if a.file.blanks_placeholders() {
-                tf("{file}: {count} placeholder description(s) blanked", &[("file", a.file.file_name()), ("count", &a.names.len().to_string())])
+                tf("{file}: placeholder names or descriptions of {count} furni blanked", &[("file", a.file.file_name()), ("count", &a.names.len().to_string())])
             } else {
                 format!("{}: {} ({})", a.file.file_name(), a.names.len(), asset_sync::short_list(&a.names, 8))
             }

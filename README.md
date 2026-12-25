@@ -1478,10 +1478,11 @@ whose id EffectMap.json does not have yet (such as `TestFX246`, `EnchantedBrooms
 libraries FigureMap.json does not list, and in FigureData.json the palettes, colours, set types and sets (by id) it does
 not have. They are added after the file's own entries, which stay as they are (the old file is kept as
 `<name>.bak-<time>`). Without that the new `.hab` files would reach `effect/` and `figure/` but the client, which only
-loads what these files list, would never know them. In `FurnitureData.json` nothing is added, but Habbo's placeholder
-descriptions are blanked: a description that is only `<class name> desc` (`wf_act_move_furni_towards desc`; Habbo has
-thousands, most Wired boxes among them) becomes empty, so the game shows no description instead of that text. Real
-descriptions, your own texts and every other field stay; a file on one line stays on one line. The Habbo download
+loads what these files list, would never know them. In `FurnitureData.json` nothing is added, but Habbo's
+placeholders are blanked: a name that is only `<class name> name` and a description that is only `<class name> desc`
+(`wf_act_move_furni_towards desc`; Habbo has about 500 such names and 8,500 such descriptions, most Wired boxes among
+them) become empty, so the game shows nothing instead of that text. Real names and descriptions, your own texts and
+every other field stay; a file on one line stays on one line. The Habbo download
 blanks them too, for a new server or **Also replace config JSON files**. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
 retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
@@ -1762,7 +1763,8 @@ ones marked *off*), and the page's furni as a grid with an info box for the one 
 class name and offer, and the price in credits, duckets or diamonds (*LTD* marks a limited series, *+* a bundle).
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
-`icons/` folder, only for the furni on screen. The furni names come from `items_base`; a furni whose `public_name`
+`icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
+`c_images/catalogue` the same way, for the page tree and the tabs. The furni names come from `items_base`; a furni whose `public_name`
 is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
 game does (read once when the window connects; `items_base` is not changed). A description such as
 `wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.

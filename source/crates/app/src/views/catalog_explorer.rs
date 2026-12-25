@@ -178,6 +178,9 @@ struct State {
     loading: HashSet<i64>,
     /// The furni of the offers (by items_base id), and the ids asked for already.
     furni: HashMap<i64, Furni>,
+    /// The names of the server's furnidata (FurnitureData.json), by lower-case class name: shown for a furni whose
+    /// items_base public_name is only its class name (furni imported without a name, such as new Wired boxes).
+    furnidata_names: Arc<HashMap<String, String>>,
     furni_asked: HashSet<i64>,
     panes: [Pane; 2],
     two: bool,
@@ -373,6 +376,41 @@ fn image_column(name: &str) -> Option<bool> {
 }
 
 /// The number of a page icon file (icon_12.png -> 12).
+/// A furni as the windows show it: an items_base public_name that is empty, the class name itself or Habbo's
+/// "<class> name" placeholder gives way to the furnidata's name. Only what is shown changes: items_base stays.
+fn named(mut furni: Furni, names: &HashMap<String, String>) -> Furni {
+    name_furni(&mut furni, names);
+    furni
+}
+
+fn name_furni(furni: &mut Furni, names: &HashMap<String, String>) {
+    let own = furni.public_name.trim();
+    let placeholder = own.is_empty() || own.eq_ignore_ascii_case(&furni.item_name) || own.eq_ignore_ascii_case(&format!("{} name", furni.item_name));
+    if placeholder {
+        if let Some(name) = names.get(&furni.item_name.to_lowercase()) {
+            furni.public_name = name.clone();
+        }
+    }
+}
+
+/// The furnidata's names by lower-case class name, without Habbo's "<class> name" placeholders.
+fn furnidata_names(text: &str) -> HashMap<String, String> {
+    let Ok(data) = aio_catalog_rip::furnidata::Furnidata::parse(text) else { return HashMap::new() };
+    data.entries
+        .values()
+        .filter_map(|entry| {
+            let class = entry.get("classname")?.as_str()?.trim();
+            let name = entry.get("name")?.as_str()?.trim();
+            // Exactly the class name: "Throne" for throne is a name.
+            let placeholder = name.is_empty() || name == class || name == format!("{class} name");
+            (!placeholder).then(|| (class.to_lowercase(), name.to_string()))
+        })
+        .collect()
+}
+
+/// The key of a furni icon among the server files fetched (the rest are files of c_images/catalogue).
+const ICON_KEY: &str = "icons/";
+
 fn icon_number(file: &str) -> Option<i64> {
     file.strip_prefix("icon_")?.strip_suffix(".png")?.parse().ok()
 }
@@ -450,10 +488,16 @@ enum Action {
 
 /// The icons on this computer: the furni icons (`icons/<class>_icon.png`) of Habbo's download and the retro profiles,
 /// and the catalogue's page icons (`c_images/catalogue/icon_<n>.png`). Read and decoded in the background
-/// ([`ImageLoader`]) when first shown; until then a placeholder.
+/// ([`ImageLoader`]) when first shown; until then a placeholder. A furni icon this computer does not have (a furni
+/// imported on the server only, a Wired box newer than the download) comes from the server's gamedata icons folder.
 #[derive(Default)]
 struct Images {
     icon_folders: Vec<PathBuf>,
+    /// Furni and page icons fetched from the server, by their key among the fetched files (`icons/<file>` for a furni
+    /// icon, the file name for one of c_images/catalogue). None: the server has none either.
+    server_files: HashMap<String, Option<Arc<Vec<u8>>>>,
+    /// The icons drawn this frame that neither this computer nor the fetched ones have, by that key.
+    wanted: Vec<String>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -473,11 +517,39 @@ impl Images {
         }
     }
 
-    /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png).
+    /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png): from this computer,
+    /// else the server's copy (asked for in [`Images::wanted`] until it is fetched).
     fn furni(&mut self, _ctx: &egui::Context, item_name: &str) -> Option<egui::TextureHandle> {
         let file = aio_remote::furni_import::icon_file_name(item_name);
-        let folders = &self.icon_folders;
-        self.loader.get(&format!("furni:{file}"), || Source::Files(folders.iter().flat_map(|f| [f.join(&file), f.join(file.to_lowercase())]).collect()))
+        let local = format!("furni:{file}");
+        match self.loader.state(&local) {
+            LoadState::Ready(texture) => return Some(texture),
+            LoadState::Pending => return None,
+            LoadState::Unknown => {
+                let folders = &self.icon_folders;
+                return self.loader.get(&local, || Source::Files(folders.iter().flat_map(|f| [f.join(&file), f.join(file.to_lowercase())]).collect()));
+            }
+            // Not on this computer: the server's copy.
+            LoadState::Missing => {}
+        }
+        self.server_copy(format!("{ICON_KEY}{file}"))
+    }
+
+    /// A file fetched from the server by its key, or None while it is not (yet): then it is asked for.
+    fn server_copy(&mut self, key: String) -> Option<egui::TextureHandle> {
+        match self.server_files.get(&key) {
+            None => {
+                if !self.wanted.contains(&key) {
+                    self.wanted.push(key);
+                }
+                None
+            }
+            Some(None) => None,
+            Some(Some(bytes)) => {
+                let bytes = bytes.clone();
+                self.loader.get(&format!("server:{key}"), || Source::Bytes(bytes))
+            }
+        }
     }
 
     /// The image files of the local c_images/catalogue folders.
@@ -522,11 +594,21 @@ impl Images {
         }
     }
 
-    /// A page icon by its number (icon_image).
+    /// A page icon by its number (icon_image): from this computer, else the server's c_images/catalogue (a page icon
+    /// added on the server only).
     fn page(&mut self, _ctx: &egui::Context, number: i64) -> Option<egui::TextureHandle> {
         let file = format!("icon_{number}.png");
-        let folders = &self.catalogue_folders;
-        self.loader.get(&format!("page:{file}"), || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+        let local = format!("page:{file}");
+        match self.loader.state(&local) {
+            LoadState::Ready(texture) => Some(texture),
+            LoadState::Pending => None,
+            LoadState::Unknown => {
+                let folders = &self.catalogue_folders;
+                self.loader.get(&local, || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+            }
+            // Not on this computer: the server's copy.
+            LoadState::Missing => self.server_copy(file),
+        }
     }
 }
 
@@ -647,6 +729,35 @@ impl Ctl {
         }
         drop(session);
         self.load_pages().await;
+        // The furnidata's names, in the background: the windows show the pages meanwhile.
+        let names = self.clone();
+        self.shared.spawn(async move { names.load_furnidata_names(server, generation).await });
+    }
+
+    /// Reads the server's furnidata once per login, for the names of furni whose public_name is only their class name.
+    async fn load_furnidata_names(self, server: Arc<dyn Server>, generation: u64) {
+        let path = aio_remote::octane::furnidata();
+        let bytes = match server.read_file(&path, 64 << 20).await {
+            Ok(Some(bytes)) => Some(bytes),
+            // A file only root (or www-data) may read: through sudo.
+            _ => server.run_as_root(&format!("cat {}", aio_remote::server::shell_quote(&path))).await.ok().filter(|r| r.succeeded()).map(|r| r.output.into_bytes()),
+        };
+        let Some(bytes) = bytes else { return };
+        let Ok(names) = tokio::task::spawn_blocking(move || furnidata_names(&String::from_utf8_lossy(&bytes))).await else { return };
+        if names.is_empty() {
+            return;
+        }
+        self.with(generation, |s| {
+            for furni in s.furni.values_mut().chain(s.furni_results.iter_mut()) {
+                name_furni(furni, &names);
+            }
+            if let Some(list) = s.unoffered.as_mut() {
+                for furni in Arc::make_mut(list).iter_mut() {
+                    name_furni(furni, &names);
+                }
+            }
+            s.furnidata_names = Arc::new(names);
+        });
     }
 
     async fn load_pages(&self) {
@@ -693,7 +804,7 @@ impl Ctl {
         if let Ok(found) = catalog_admin::furni_by_ids(&session, &database, &ids).await {
             self.with(generation, |s| {
                 for furni in found {
-                    s.furni.insert(furni.id, furni);
+                    s.furni.insert(furni.id, named(furni, &s.furnidata_names));
                 }
             });
         }
@@ -831,7 +942,7 @@ impl Ctl {
             s.unoffered_loading = false;
             match (furni, offers) {
                 (Ok(furni), Ok(offers)) => {
-                    let mut list = catalog_admin::unoffered_furni(&furni, &offers);
+                    let mut list: Vec<Furni> = catalog_admin::unoffered_furni(&furni, &offers).into_iter().map(|f| named(f, &s.furnidata_names)).collect();
                     list.sort_by_key(|a| a.item_name.to_lowercase());
                     s.unoffered = Some(Arc::new(list));
                 }
@@ -971,7 +1082,7 @@ impl Ctl {
                             *entry = furni.clone();
                         }
                     }
-                    s.furni.insert(furni.id, furni);
+                    s.furni.insert(furni.id, named(furni, &s.furnidata_names));
                 }
             });
             if table == "catalog_items" {
@@ -1019,6 +1130,12 @@ impl Ctl {
         };
         let generation = self.lock().generation;
         let folder = format!("{}/catalogue", aio_remote::octane::gamedata_path("images"));
+        let icons = aio_remote::octane::gamedata_path("icons");
+        // A furni icon's key starts with ICON_KEY; the others are files of c_images/catalogue.
+        let remote = |key: &str| match key.strip_prefix(ICON_KEY) {
+            Some(file) => format!("{icons}/{file}"),
+            None => format!("{folder}/{key}"),
+        };
         let temp = std::env::temp_dir().join(format!("all-in-1-catalogue-{}", std::process::id()));
         loop {
             let batch: Vec<String> = {
@@ -1038,7 +1155,7 @@ impl Ctl {
                 }
                 batch
             };
-            let pairs: Vec<(String, PathBuf)> = batch.iter().map(|f| (format!("{folder}/{f}"), temp.join(f))).collect();
+            let pairs: Vec<(String, PathBuf)> = batch.iter().map(|f| (remote(f), temp.join(f.replace('/', "_")))).collect();
             let together = server.download_files(&pairs, &|_| {}, tokio_util::sync::CancellationToken::new()).await.is_ok();
             let mut results = Vec::new();
             for (file, (remote, local)) in batch.iter().zip(&pairs) {
@@ -1323,6 +1440,7 @@ impl Ctl {
         match catalog_admin::search_furni(&session, &database, &text).await {
             Ok(found) => {
                 self.with(generation, |s| {
+                    let found: Vec<Furni> = found.into_iter().map(|f| named(f, &s.furnidata_names)).collect();
                     for furni in &found {
                         s.furni.insert(furni.id, furni.clone());
                     }
@@ -1407,12 +1525,14 @@ impl View for CatalogExplorerView {
             let s = &mut *guard;
             // The server images on screen this frame: the fetcher takes them from here.
             s.fetch_wanted.clear();
+            self.images.wanted.clear();
+            for (key, bytes) in &s.fetched {
+                if !self.images.server_files.contains_key(key) {
+                    self.images.server_files.insert(key.clone(), bytes.clone());
+                }
+            }
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
             picker_window(&ctx, palette, s, &mut self.images);
-            if !s.fetch_wanted.is_empty() && !s.fetch_running && !s.sample {
-                s.fetch_running = true;
-                actions.push(Action::FetchFiles);
-            }
             html_window(&ctx, palette, s);
             translator_window(&ctx, palette, s, &mut actions);
             builder_window(&ctx, palette, s, &mut actions);
@@ -1474,6 +1594,17 @@ impl View for CatalogExplorerView {
                     s.furni_asked.extend(missing.iter().copied());
                     actions.push(Action::FurniNames(missing));
                 }
+            }
+            // The furni and page icons drawn this frame that this computer lacks come from the server, with the images
+            // of the picker: only what is on screen, a few at a time.
+            for key in self.images.wanted.drain(..) {
+                if !s.fetched.contains_key(&key) && !s.fetch_wanted.contains(&key) {
+                    s.fetch_wanted.push(key);
+                }
+            }
+            if !s.fetch_wanted.is_empty() && !s.fetch_running && !s.sample {
+                s.fetch_running = true;
+                actions.push(Action::FetchFiles);
             }
         }
         let ctl = self.ctl(shared);
@@ -3236,6 +3367,28 @@ fn translator_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A furni whose public_name is only its class name (or empty, or Habbo's placeholder) shows the furnidata's name;
+    /// a hotel's own name stays, and the furnidata's own placeholders are not used.
+    #[test]
+    fn class_names_give_way_to_the_furnidata_name() {
+        let json = r#"{"roomitemtypes":{"furnitype":[
+            {"id":1,"classname":"wf_trg_cine_skip_camera","name":"WIRED Trigger: User Skips Camera Control","description":"wf_trg_cine_skip_camera desc"},
+            {"id":2,"classname":"throne","name":"Throne"},
+            {"id":3,"classname":"hygge_c27_lamp","name":"hygge_c27_lamp name"}]},
+            "wallitemtypes":{"furnitype":[{"id":4,"classname":"poster*5","name":"Poster"}]}}"#;
+        let names = furnidata_names(json);
+        assert_eq!(names.len(), 3, "the placeholder name is left out: {names:?}");
+        let furni = |item: &str, public: &str| Furni { id: 1, item_name: item.into(), public_name: public.into(), kind: "s".into(), sprite_id: 1 };
+        assert_eq!(named(furni("wf_trg_cine_skip_camera", "wf_trg_cine_skip_camera"), &names).public_name, "WIRED Trigger: User Skips Camera Control");
+        assert_eq!(named(furni("WF_TRG_CINE_SKIP_CAMERA", ""), &names).public_name, "WIRED Trigger: User Skips Camera Control");
+        assert_eq!(named(furni("throne", "throne name"), &names).public_name, "Throne");
+        assert_eq!(named(furni("Poster*5", "poster*5"), &names).public_name, "Poster");
+        // The hotel's own name, and a furni the furnidata does not name, stay as they are.
+        assert_eq!(named(furni("throne", "Golden Throne"), &names).public_name, "Golden Throne");
+        assert_eq!(named(furni("hygge_c27_lamp", "hygge_c27_lamp"), &names).public_name, "hygge_c27_lamp");
+        assert!(furnidata_names("not furnidata").is_empty());
+    }
 
     #[test]
     fn the_page_index_finds_what_a_search_finds() {

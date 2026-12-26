@@ -22,7 +22,7 @@ const DOWN_PARTS: usize = 8;
 /// Files downloaded at once.
 const DOWN_FILES: usize = 4;
 use crate::server::{
-    first_line, root_command_line, shell_quote, CommandResult, ConnectStage, Elevation, Log, OnLine, OsInfo, PortForward, Progress,
+    first_line, root_command_line, shell_quote, CommandResult, ConnectStage, Elevation, Log, NoSuchFile, OnLine, OsInfo, PortForward, Progress,
     Result, Server, ServerError, ServerLogin, ShellChannel, ShellInput,
 };
 
@@ -67,6 +67,15 @@ pub struct SshServer {
 
 fn ssh_error(error: impl std::fmt::Display) -> anyhow::Error {
     ServerError(error.to_string()).into()
+}
+
+/// An SFTP error about one file.
+fn file_error(error: russh_sftp::client::error::Error) -> anyhow::Error {
+    use russh_sftp::{client::error::Error, protocol::StatusCode};
+    let missing = matches!(&error, Error::Status(status) if status.status_code == StatusCode::NoSuchFile);
+    let text = error.to_string();
+    let error = ssh_error(&text);
+    if missing { error.context(NoSuchFile(text)) } else { error }
 }
 
 /// Reads a private key file the way the login does: OpenSSH, PEM (PKCS#1, PKCS#8) or PuTTY .ppk.
@@ -496,6 +505,18 @@ async fn download_with(sftp: &russh_sftp::client::SftpSession, files: &[(String,
     result
 }
 
+/// [`Server::read_file`] over an open SFTP session.
+async fn read_with(sftp: &russh_sftp::client::SftpSession, remote_path: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+    let size = sftp.metadata(remote_path).await.map_err(file_error)?.size.unwrap_or(0);
+    if size > max_bytes {
+        return Ok(None);
+    }
+    let mut file = sftp.open(remote_path).await.map_err(file_error)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).await?;
+    Ok(Some(bytes))
+}
+
 #[async_trait]
 impl Server for SshServer {
     fn login(&self) -> &ServerLogin {
@@ -672,15 +693,9 @@ impl Server for SshServer {
 
     async fn read_file(&self, remote_path: &str, max_bytes: u64) -> Result<Option<Vec<u8>>> {
         let sftp = self.sftp().await?;
-        let size = sftp.metadata(remote_path).await.map_err(ssh_error)?.size.unwrap_or(0);
-        if size > max_bytes {
-            return Ok(None);
-        }
-        let mut file = sftp.open(remote_path).await.map_err(ssh_error)?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).await?;
+        let result = read_with(&sftp, remote_path, max_bytes).await;
         let _ = sftp.close().await;
-        Ok(Some(bytes))
+        result
     }
 
     async fn upload(&self, local_path: &Path, remote_path: &str, progress: Progress<'_>) -> Result<()> {
@@ -902,6 +917,21 @@ mod tests {
         }
         assert_eq!(last.load(Ordering::Relaxed), total, "the progress reaches the total");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[tokio::test]
+    async fn reading_a_file_that_is_not_there_is_told_from_a_lost_connection() {
+        let (sftp, _) = session(HashMap::from([("/a".to_string(), vec![1, 2, 3])])).await;
+        assert_eq!(read_with(&sftp, "/a", 10).await.unwrap(), Some(vec![1, 2, 3]));
+        assert_eq!(read_with(&sftp, "/a", 2).await.unwrap(), None, "too large");
+        let gone = read_with(&sftp, "/gone", 10).await.unwrap_err();
+        assert!(gone.is::<crate::server::NoSuchFile>(), "{gone:?}");
+        assert!(gone.is::<ServerError>(), "still an error the user can read");
+        // A closed session answers nothing: not the usual ten seconds of waiting.
+        sftp.set_timeout(1);
+        sftp.close().await.unwrap();
+        let lost = read_with(&sftp, "/a", 10).await.unwrap_err();
+        assert!(!lost.is::<crate::server::NoSuchFile>(), "{lost:?}");
     }
 
     #[tokio::test]

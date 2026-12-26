@@ -12,6 +12,12 @@ use tokio_util::sync::CancellationToken;
 #[error("{0}")]
 pub struct ServerError(pub String);
 
+/// The file asked for is not on the server, as [`Server::read_file`] reports it: `error.is::<NoSuchFile>()` tells it
+/// from a connection that failed. The same error is a [`ServerError`] too.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{0}")]
+pub struct NoSuchFile(pub String);
+
 /// Returns early with a [`ServerError`], like the C# installer's `throw new ServerConnectionException(...)`.
 #[macro_export]
 macro_rules! fail {
@@ -233,7 +239,8 @@ pub trait Server: Send + Sync {
     /// bytes of all files copied so far.
     async fn download_files(&self, files: &[(String, std::path::PathBuf)], progress: Progress<'_>, cancel: CancellationToken) -> Result<()>;
 
-    /// Reads a small file into memory, or returns None when it is larger than `max_bytes`.
+    /// Reads a small file into memory, or returns None when it is larger than `max_bytes`. A file that is not there is
+    /// a [`NoSuchFile`] error.
     async fn read_file(&self, remote_path: &str, max_bytes: u64) -> Result<Option<Vec<u8>>>;
 
     /// Copies a file to the server over SFTP. Without a root login it goes to a staging folder first and root moves

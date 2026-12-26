@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use aio_remote::catalog_admin::{self, Catalogue, FieldKind, Furni, FurniColumn, Offer, Page, PageUndo, PlaceUndo};
 use aio_remote::sql_session::SqlSession;
@@ -29,6 +30,8 @@ mod game {
 
     thread_local! {
         /// Drawing the Builders Club warehouse: its colours (orange and dark teal) instead of the catalogue's blue.
+        // Clippy 1.99 asks for the `const` that is already there.
+        #[allow(clippy::missing_const_for_thread_local)]
         static WAREHOUSE: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -165,6 +168,8 @@ struct State {
     /// fetcher runs: it takes them from here, so what was scrolled past is never fetched.
     fetch_wanted: Vec<String>,
     fetch_running: bool,
+    /// The files that could not be fetched, and from when they may be asked for again.
+    fetch_failed: HashMap<String, Instant>,
     /// The columns of each table edited so far (items_base, catalog_items).
     columns: HashMap<&'static str, Vec<FurniColumn>>,
     login_visible: bool,
@@ -236,6 +241,24 @@ impl State {
             });
         }
         *self = State { generation: self.generation, two: true, new_price: NEW_PRICE, cat: self.cat, ..State::default() };
+    }
+
+    /// Whether a server image is to be asked for: not fetched yet, nor failed a moment ago.
+    fn may_fetch(&self, file: &str, now: Instant) -> bool {
+        !self.fetched.contains_key(file) && self.fetch_failed.get(file).is_none_or(|from| *from <= now)
+    }
+
+    /// Keeps what came of asking for a server image ([`fetch_outcome`]).
+    fn keep_fetched(&mut self, file: String, outcome: Option<Option<Arc<Vec<u8>>>>, now: Instant) {
+        match outcome {
+            Some(bytes) => {
+                self.fetch_failed.remove(&file);
+                self.fetched.insert(file, bytes);
+            }
+            None => {
+                self.fetch_failed.insert(file, now + FETCH_RETRY);
+            }
+        }
     }
 
     /// The pages, and the index of them: every row of the tree looks up its page and children each frame.
@@ -375,7 +398,6 @@ fn image_column(name: &str) -> Option<bool> {
     }
 }
 
-/// The number of a page icon file (icon_12.png -> 12).
 /// A furni as the windows show it: an items_base public_name that is empty, the class name itself or Habbo's
 /// "<class> name" placeholder gives way to the furnidata's name. Only what is shown changes: items_base stays.
 fn named(mut furni: Furni, names: &HashMap<String, String>) -> Furni {
@@ -411,6 +433,21 @@ fn furnidata_names(text: &str) -> HashMap<String, String> {
 /// The key of a furni icon among the server files fetched (the rest are files of c_images/catalogue).
 const ICON_KEY: &str = "icons/";
 
+/// How long a server image that could not be fetched (a lost connection, not a missing file) waits before it is asked
+/// for again.
+const FETCH_RETRY: Duration = Duration::from_secs(30);
+
+/// What came of asking the server for a file: its bytes, None within when the server has no (usable) file of that name,
+/// or None when it could not be asked, so it is worth asking again.
+fn fetch_outcome(result: anyhow::Result<Option<Vec<u8>>>) -> Option<Option<Arc<Vec<u8>>>> {
+    match result {
+        Ok(bytes) => Some(bytes.map(Arc::new)),
+        Err(error) if error.is::<aio_remote::server::NoSuchFile>() => Some(None),
+        Err(_) => None,
+    }
+}
+
+/// The number of a page icon file (icon_12.png -> 12).
 fn icon_number(file: &str) -> Option<i64> {
     file.strip_prefix("icon_")?.strip_suffix(".png")?.parse().ok()
 }
@@ -498,6 +535,9 @@ struct Images {
     server_files: HashMap<String, Option<Arc<Vec<u8>>>>,
     /// The icons drawn this frame that neither this computer nor the fetched ones have, by that key.
     wanted: Vec<String>,
+    /// The connection the server's images are of. It is in their keys in the loader, so an image of the server before
+    /// that was still being decoded is never taken for one of this server.
+    generation: u64,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -514,6 +554,21 @@ impl Images {
             icon_folders: gamedata.iter().map(|g| g.join("icons")).collect(),
             catalogue_folders: gamedata.iter().map(|g| g.join("c_images").join("catalogue")).collect(),
             ..Images::default()
+        }
+    }
+
+    /// Takes over the images fetched in this connection (its generation). Those of another connection are forgotten:
+    /// another server has its own icons under the same names.
+    fn take_fetched(&mut self, generation: u64, fetched: &HashMap<String, Option<Arc<Vec<u8>>>>) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.server_files.clear();
+            self.loader.forget("server:");
+        }
+        for (key, bytes) in fetched {
+            if !self.server_files.contains_key(key) {
+                self.server_files.insert(key.clone(), bytes.clone());
+            }
         }
     }
 
@@ -547,7 +602,7 @@ impl Images {
             Some(None) => None,
             Some(Some(bytes)) => {
                 let bytes = bytes.clone();
-                self.loader.get(&format!("server:{key}"), || Source::Bytes(bytes))
+                self.loader.get(&format!("server:{}:{key}", self.generation), || Source::Bytes(bytes))
             }
         }
     }
@@ -589,7 +644,7 @@ impl Images {
             Some(None) => (None, false),
             Some(Some(bytes)) => {
                 let bytes = bytes.clone();
-                (self.loader.get(&format!("server:{file}"), || Source::Bytes(bytes)), false)
+                (self.loader.get(&format!("server:{}:{file}", self.generation), || Source::Bytes(bytes)), false)
             }
         }
     }
@@ -1145,7 +1200,7 @@ impl Ctl {
                 }
                 let mut batch: Vec<String> = Vec::new();
                 for file in s.fetch_wanted.iter() {
-                    if !s.fetched.contains_key(file) && !batch.contains(file) && batch.len() < 12 {
+                    if s.may_fetch(file, Instant::now()) && !batch.contains(file) && batch.len() < 12 {
                         batch.push(file.clone());
                     }
                 }
@@ -1159,19 +1214,19 @@ impl Ctl {
             let together = server.download_files(&pairs, &|_| {}, tokio_util::sync::CancellationToken::new()).await.is_ok();
             let mut results = Vec::new();
             for (file, (remote, local)) in batch.iter().zip(&pairs) {
-                let bytes = if together {
-                    std::fs::read(local).ok()
+                let result = if together {
+                    std::fs::read(local).map(Some).map_err(anyhow::Error::from)
                 } else {
                     // One missing file stops a batch: then one by one.
-                    server.read_file(remote, 8 << 20).await.ok().flatten()
+                    server.read_file(remote, 8 << 20).await
                 };
                 let _ = std::fs::remove_file(local);
-                results.push((file.clone(), bytes.map(Arc::new)));
+                results.push((file.clone(), fetch_outcome(result)));
             }
             if self
                 .with(generation, |s| {
-                    for (file, bytes) in results {
-                        s.fetched.insert(file, bytes);
+                    for (file, outcome) in results {
+                        s.keep_fetched(file, outcome, Instant::now());
                     }
                 })
                 .is_none()
@@ -1526,11 +1581,7 @@ impl View for CatalogExplorerView {
             // The server images on screen this frame: the fetcher takes them from here.
             s.fetch_wanted.clear();
             self.images.wanted.clear();
-            for (key, bytes) in &s.fetched {
-                if !self.images.server_files.contains_key(key) {
-                    self.images.server_files.insert(key.clone(), bytes.clone());
-                }
-            }
+            self.images.take_fetched(s.generation, &s.fetched);
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
             picker_window(&ctx, palette, s, &mut self.images);
             html_window(&ctx, palette, s);
@@ -1602,6 +1653,14 @@ impl View for CatalogExplorerView {
                     s.fetch_wanted.push(key);
                 }
             }
+            // What failed a moment ago waits; the window draws again when its time has come.
+            let now = Instant::now();
+            if let Some(from) = s.fetch_wanted.iter().filter_map(|f| s.fetch_failed.get(f)).filter(|from| **from > now).min() {
+                ctx.request_repaint_after(*from - now);
+            }
+            let mut wanted = std::mem::take(&mut s.fetch_wanted);
+            wanted.retain(|f| s.may_fetch(f, now));
+            s.fetch_wanted = wanted;
             if !s.fetch_wanted.is_empty() && !s.fetch_running && !s.sample {
                 s.fetch_running = true;
                 actions.push(Action::FetchFiles);
@@ -3367,6 +3426,54 @@ fn translator_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws the page icon 12 until it is there, as frames do.
+    fn page_icon(images: &mut Images, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        (0..100).find_map(|_| {
+            images.loader.poll(ctx);
+            let texture = images.page(ctx, 12);
+            if texture.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            texture
+        })
+    }
+
+    #[test]
+    fn another_server_shows_its_own_icons() {
+        let icon = |width: u32| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(width, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            HashMap::from([("icon_12.png".to_string(), Some(Arc::new(png.into_inner())))])
+        };
+        let ctx = egui::Context::default();
+        let mut images = Images::default();
+        images.take_fetched(1, &icon(3));
+        assert_eq!(page_icon(&mut images, &ctx).unwrap().size(), [3, 1]);
+        // The next server: nothing of the first shows, and its own icon is asked for.
+        images.take_fetched(2, &HashMap::new());
+        images.wanted.clear();
+        assert!(images.page(&ctx, 12).is_none(), "the icon of the server before");
+        assert_eq!(images.wanted, ["icon_12.png"]);
+        images.take_fetched(2, &icon(5));
+        assert_eq!(page_icon(&mut images, &ctx).unwrap().size(), [5, 1]);
+        // In the picker and the editor too.
+        let (texture, _) = images.catalogue_file(&ctx, "icon_12.png", &icon(5));
+        assert_eq!(texture.unwrap().size(), [5, 1]);
+    }
+
+    #[test]
+    fn an_icon_that_could_not_be_fetched_is_asked_for_again() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.keep_fetched("lost.png".into(), fetch_outcome(Err(aio_remote::server::ServerError("connection lost".into()).into())), now);
+        assert!(!s.may_fetch("lost.png", now), "not at once");
+        assert!(s.may_fetch("lost.png", now + FETCH_RETRY), "but after a while");
+        // A file the server does not have, or a too large one, is not asked for again.
+        s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
+        s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
+        assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
 
     /// A furni whose public_name is only its class name (or empty, or Habbo's placeholder) shows the furnidata's name;
     /// a hotel's own name stays, and the furnidata's own placeholders are not used.

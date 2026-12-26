@@ -2591,7 +2591,7 @@ commit `50dd986`.
 
 ### On GitHub
 
-`.github/workflows/ci.yml` tests and builds the program on every push to `main` and on every pull request, on
+`.github/workflows/ci.yml` tests and builds the program on every push to `main` or `dev` and on every pull request, on
 `windows-latest`, `ubuntu-latest` and `macos-latest`, and keeps them as workflow artifacts. The Mac build
 (`source/tools/package-macos.sh`) makes one program for Apple silicon and Intel (`lipo`), puts it in
 `All-in-1 Manager.app` with its icon and `Info.plist`, signs it ad hoc and zips it.

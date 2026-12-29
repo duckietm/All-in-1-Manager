@@ -171,7 +171,7 @@ if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
   fi
 fi
 echo "> /var/www/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' RENDERER_DIR='/var/www/Octane-Renderer' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
@@ -385,15 +385,14 @@ const oneFile = (name, configs) => {
         const refreshed = [];
         config = refreshValues(parse(example, read(example)), config, exampleHistory(path.basename(example)), refreshed);
         for (const change of refreshed) changes.push(`${change} (an older default; Octane's new one)`);
-        // client-mode.json: a setting Octane dropped, at a value an older example gave it, that Octane's code no
-        // longer names (git grep in src/ and scripts/), goes. Where that cannot be checked it stays.
-        if (name === 'client-mode') {
+        // client-mode.json, and ui-config.json of the old layout: a setting Octane dropped, at a value an older example
+        // gave it, that the code no longer names (git grep in the source files of Octane, and for ui-config also of
+        // Octane-Renderer), goes. Where that cannot be checked (a clone missing) it stays.
+        const readers = { 'client-mode': [octaneDir], 'ui-config': [octaneDir, process.env.RENDERER_DIR] }[name];
+        if (readers) {
             const history = exampleHistory(path.basename(example));
             const theirs = parse(example, read(example));
-            const named = key => {
-                const found = spawnSync('git', ['-c', `safe.directory=${octaneDir}`, '-C', octaneDir, 'grep', '-q', '-F', '-e', key, '--', 'src', 'scripts'], { encoding: 'utf8' });
-                return found.status !== 1;
-            };
+            const named = key => readers.some(repo => !repo || spawnSync('git', ['-c', `safe.directory=${repo}`, '-C', repo, 'grep', '-q', '-F', '-e', key, '--', '*.ts', '*.tsx', '*.js', '*.mjs', '*.cjs'], { encoding: 'utf8' }).status !== 1);
             for (const key of Object.keys(config)) {
                 if (key in theirs || !history.get(key)?.has(JSON.stringify(config[key])) || named(key)) continue;
                 changes.push(`${key} taken out: Octane dropped it and you had not changed it`);

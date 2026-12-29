@@ -1970,6 +1970,11 @@ pub fn offers_by_ids_sql(database: &str, cat: Catalogue, count: usize) -> String
 /// Moves `ids` (or, with `copy`, copies of them) onto `page_id` before the offer `before` (None: at the end), and
 /// numbers the page's offers again, in one transaction. The page and the offers are read again first, so what
 /// others changed meanwhile counts. Returns what undoes it.
+/// A new offer like `offer` on `page_id`: a limited series starts again at 0 sold (its numbers are the original's).
+pub fn copy_of(offer: &Offer, page_id: i64) -> Offer {
+    Offer { id: 0, page_id, limited_sells: 0, ..offer.clone() }
+}
+
 pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, ids: &[i64], page_id: i64, before: Option<i64>, copy: bool) -> Result<PlaceUndo> {
     if ids.is_empty() {
         return Ok(PlaceUndo::default());
@@ -1985,7 +1990,7 @@ pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, 
     let mut inserted = Vec::new();
     let placed: Vec<i64> = if copy {
         for offer in &dragged {
-            let copy = Offer { id: 0, page_id, ..offer.clone() };
+            let copy = copy_of(offer, page_id);
             match save_offer_quietly(session, database, cat, &copy).await {
                 Ok(id) => inserted.push(id),
                 Err(error) => {
@@ -2402,6 +2407,15 @@ pub fn new_club_gift_page(pages: &[Page]) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_limited_offer_starts_at_none_sold() {
+        let ltd = Offer { id: 9, page_id: 3, catalog_name: "rare_dragonlamp".into(), limited_stack: 50, limited_sells: 12, ..Offer::default() };
+        let copy = copy_of(&ltd, 7);
+        assert_eq!((copy.id, copy.page_id, copy.limited_stack, copy.limited_sells), (0, 7, 50, 0));
+        // The INSERT does not write limited_sells either: the column's default (0) is what the copy gets.
+        assert!(!insert_offer_sql("hotel", Catalogue::Normal).contains("limited_sells"));
+    }
 
     #[test]
     fn a_selection_changes_only_the_chosen_columns() {

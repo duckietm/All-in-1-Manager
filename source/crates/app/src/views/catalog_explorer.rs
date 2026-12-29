@@ -4117,7 +4117,7 @@ fn sample_place(s: &mut State, ids: &[i64], page: i64, before: Option<i64>, copy
     for id in ids {
         if let Some(mut offer) = all.iter().find(|o| o.id == *id).cloned() {
             if copy {
-                offer.id = all.iter().map(|o| o.id).max().unwrap_or(0) + 1 + placed.len() as i64;
+                offer = Offer { id: all.iter().map(|o| o.id).max().unwrap_or(0) + 1 + placed.len() as i64, ..catalog_admin::copy_of(&offer, page) };
             } else {
                 for offers in s.offers.values_mut() {
                     offers.retain(|o| o.id != *id);

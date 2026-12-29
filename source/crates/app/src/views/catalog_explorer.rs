@@ -159,6 +159,8 @@ struct State {
     html: Option<HtmlEditor>,
     /// The page builder (a new page with an offer per furni of a furni line).
     builder: Option<Builder>,
+    /// The selection that goes to another page, while the page picker is open.
+    move_offers: Option<MoveOffers>,
     /// The selection whose prices, amount and HC change together, while that window is open.
     offer_change: Option<OfferChangeForm>,
     /// The page a new chat style offer goes on, and its price (credits, points, points type), while one is chosen.
@@ -646,6 +648,7 @@ enum Action {
     OpenBuilder(i64),
     OpenChatStylePicker(i64),
     OpenOfferChange { ids: Vec<i64>, page: i64 },
+    OpenMoveOffers { ids: Vec<i64>, page: i64 },
     ChangeOffers,
     NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
@@ -1852,6 +1855,7 @@ impl View for CatalogExplorerView {
             builder_window(&ctx, palette, s, &mut actions);
             chat_style_window(&ctx, palette, s, &mut self.images, &mut actions);
             offer_change_window(&ctx, palette, s, &mut self.images, &mut actions);
+            move_offers_window(&ctx, palette, s, &mut self.images, &mut actions);
             // The Delete key deletes the furni selected in a window (asks first).
             if s.editor.is_none() && s.builder.is_none() && !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 let count = if s.two { 2 } else { 1 };
@@ -1966,6 +1970,9 @@ impl View for CatalogExplorerView {
                     s.offer_change = Some(OfferChangeForm::of(ids, page, &first));
                 }
                 Action::ChangeOffers => ctl.spawn(|c| c.change_offers()),
+                Action::OpenMoveOffers { ids, page } => {
+                    self.state.lock().move_offers = Some(MoveOffers { ids, from: page, search: String::new(), copy: false });
+                }
                 Action::OpenChatStylePicker(page) => {
                     let mut s = self.state.lock();
                     s.chat_style_picker = Some((page, s.new_price));
@@ -2456,6 +2463,11 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             // The selection when this furni is in it, else this one.
                             let selected = &s.panes[index].selected;
                             let ids: Vec<i64> = if selected.contains(&offer.id) { offers.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect() } else { vec![offer.id] };
+                            let label = if ids.len() > 1 { tf("Move {count} offers to another page ...", &[("count", &ids.len().to_string())]) } else { t("Move to another page ...").to_string() };
+                            if ui.button(label).clicked() {
+                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id });
+                                ui.close_menu();
+                            }
                             if s.cat == Catalogue::Normal && !s.sample {
                                 let label = if ids.len() > 1 { tf("Change price, amount and HC of {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Change price, amount and HC ...").to_string() };
                                 if ui.button(label).clicked() {
@@ -3276,6 +3288,80 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
 }
 
+/// The page picker of a selection of offers: they go (or, with copy, a copy of them goes) to the end of the page clicked.
+#[derive(Debug, Clone, PartialEq)]
+struct MoveOffers {
+    ids: Vec<i64>,
+    from: i64,
+    search: String,
+    copy: bool,
+}
+
+/// The pages a selection can go to: every page but the one it is on and the front pages, matching the search (caption,
+/// internal name or id), as "parent › page".
+fn move_targets(pages: &[Page], from: i64, search: &str) -> Vec<(i64, String)> {
+    let search = search.trim().to_lowercase();
+    let caption = |id: i64| pages.iter().find(|p| p.id == id).map(|p| p.caption.clone());
+    let mut list: Vec<(i64, String)> = pages
+        .iter()
+        .filter(|p| p.id != from && !is_front_page(p))
+        .filter(|p| search.is_empty() || p.caption.to_lowercase().contains(&search) || p.caption_save.to_lowercase().contains(&search) || p.id.to_string() == search)
+        .map(|p| {
+            let name = match caption(p.parent_id) {
+                Some(parent) => format!("{parent} › {}", p.caption),
+                None => p.caption.clone(),
+            };
+            (p.id, name)
+        })
+        .collect();
+    list.sort_by_key(|a| a.1.to_lowercase());
+    list
+}
+
+fn move_offers_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let busy = s.busy;
+    let Some(form) = s.move_offers.as_mut() else { return };
+    let targets = move_targets(&s.pages, form.from, &form.search);
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-move-offers")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(480.0);
+        ui.label(RichText::new(tf("Move {count} offers", &[("count", &form.ids.len().to_string())])).size(17.0).strong());
+        ui.label(RichText::new(t("Click the page they go to: they are put at its end. Dragging them onto a page in the tree does the same.")).size(12.0).color(palette.muted));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut form.search).hint_text(RichText::new(t("Find a page by name or id")).italics()).desired_width(260.0));
+            ui.checkbox(&mut form.copy, t("Copy instead (the offers stay here too)"));
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+            if targets.is_empty() {
+                ui.label(RichText::new(t("No page matches.")).color(palette.muted));
+            }
+            for (id, name) in targets.iter().take(300) {
+                let icon = s.pages.iter().find(|p| p.id == *id).map(|p| p.icon_image).unwrap_or(0);
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                    if let Some(texture) = images.page(ctx, icon) {
+                        sharp_image(ui.painter(), &texture, rect.center(), rect.size(), 1);
+                    }
+                    let button = egui::Button::new(RichText::new(format!("{name}  #{id}")).size(12.5)).frame(false);
+                    if ui.add_enabled(!busy, button).clicked() {
+                        actions.push(Action::Place { ids: form.ids.clone(), page: *id, before: None, copy: form.copy });
+                        close = true;
+                    }
+                });
+            }
+        });
+        ui.add_space(10.0);
+        if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        s.move_offers = None;
+    }
+}
+
 /// The change window of a selection: per column whether it changes (ticked) and to what, filled in from the first
 /// offer.
 #[derive(Debug, Clone, PartialEq)]
@@ -4071,6 +4157,16 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn offers_move_to_any_page_but_their_own_and_the_front_page() {
+        let page = |id: i64, parent: i64, caption: &str, layout: &str| Page { id, parent_id: parent, caption: caption.into(), layout: layout.into(), ..Page::default() };
+        let pages = vec![page(1, -1, "Front page", "frontpage4"), page(2, -1, "Shop", "default_3x3"), page(3, 2, "Rares", "default_3x3"), page(4, 2, "Chat styles", "default_3x3")];
+        let names: Vec<String> = move_targets(&pages, 4, "").into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["Shop", "Shop › Rares"]);
+        assert_eq!(move_targets(&pages, 4, "rar").len(), 1);
+        assert_eq!(move_targets(&pages, 4, "3")[0].0, 3, "by id");
     }
 
     #[test]

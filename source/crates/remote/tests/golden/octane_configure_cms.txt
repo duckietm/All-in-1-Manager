@@ -171,7 +171,7 @@ if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
   fi
 fi
 echo "> /var/www/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' \
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
@@ -308,6 +308,60 @@ const followExample = (example, current, added, prefix = '') => {
     return out;
 };
 
+// refreshDefaults for a parsed file (a .json without comments): a value the hotel never chose (one an older example
+// had) takes the example's; inside objects field by field. `changed` gets "key: old -> new".
+const refreshValues = (example, current, history, changed, prefix = '') => {
+    if (!isObject(example) || !isObject(current)) return current;
+    const out = { ...current };
+    for (const [key, value] of Object.entries(example)) {
+        if (!Object.prototype.hasOwnProperty.call(current, key)) continue;
+        const own = current[key];
+        if (JSON.stringify(own) === JSON.stringify(value)) continue;
+        if (isObject(value) && isObject(own)) out[key] = refreshValues(value, own, history, changed, `${prefix}${key}.`);
+        else if (history.get(prefix + key)?.has(JSON.stringify(own))) {
+            out[key] = value;
+            changed.push(`${prefix}${key}: ${JSON.stringify(own)} -> ${JSON.stringify(value)}`);
+        }
+    }
+    return out;
+};
+
+// UITexts.jsonc (Deploy -> UITexts installs it from one language's example): the texts a newer Octane added come in,
+// and texts and comments the hotel never changed take Octane's new wording; texts the hotel wrote stay. The language
+// is the example that shares the most texts with it.
+const syncUiTexts = () => {
+    const target = process.env.UI_TEXTS;
+    if (!target || !fs.existsSync(target)) return;
+    const name = path.basename(target);
+    const found = new Set();
+    for (const folder of [examples, dir]) {
+        try { for (const f of fs.readdirSync(folder)) if (/^UITexts_[A-Za-z_-]+\.jsonc\.example$/.test(f)) found.add(f); } catch { }
+    }
+    if (!found.size) return;
+    let text = read(target), own;
+    try { own = parse(target, text); } catch (e) { console.log(`  ${name}: ${e.message}; not synced`); return; }
+    const score = f => {
+        try { const theirs = parse(f, read(exampleFile(f))); return Object.keys(own).filter(k => JSON.stringify(own[k]) === JSON.stringify(theirs[k])).length; } catch { return -1; }
+    };
+    const [language] = [...found].map(f => [f, score(f)]).sort((a, b) => b[1] - a[1])[0];
+    const example = read(exampleFile(language));
+    const history = exampleHistory(language);
+    const notes = [];
+    const list = keys => keys.length > 12 ? `${keys.slice(0, 12).join(', ')}, ... (${keys.length - 12} more)` : keys.join(', ');
+    const added = addMissingKeys(text, example);
+    if (added.added.length) notes.push(`${added.added.length} new text(s) added: ${list(added.added)}`);
+    const refreshed = refreshDefaults(added.text, example, history);
+    if (refreshed.changed.length) notes.push(`${refreshed.changed.length} text(s) Octane reworded, you had not changed them: ${list(refreshed.changed.map(c => c.split(':')[0]))}`);
+    const reworded = refreshComments(refreshed.text, example, history.comments);
+    if (reworded.changed.length) notes.push(`${reworded.changed.length} comment(s) Octane reworded: ${list(reworded.changed)}`);
+    if (!notes.length) { console.log(`  ${name} (${language}): already up to date`); return; }
+    parse(target, reworded.text);
+    fs.copyFileSync(target, `${target}.bak-${stamp()}`);
+    fs.writeFileSync(target, reworded.text);
+    console.log(`  ${name} (${language}): updated (old file kept as .bak-<time>)`);
+    for (const note of notes) console.log(`    ${note}`);
+};
+
 // The old layout: one .json per file, made from its example, with the URL keys set.
 const oneFile = (name, configs) => {
     const file = path.join(dir, `${name}.json`);
@@ -325,6 +379,10 @@ const oneFile = (name, configs) => {
         config = followExample(parse(example, read(example)), config, added);
         for (const key of added) changes.push(`${key} added from ${path.basename(example)}`);
         layout = added.length === 0 && JSON.stringify(config) !== before;
+        // Defaults Octane changed since: a value the hotel never chose follows the example.
+        const refreshed = [];
+        config = refreshValues(parse(example, read(example)), config, exampleHistory(path.basename(example)), refreshed);
+        for (const change of refreshed) changes.push(`${change} (an older default; Octane's new one)`);
     }
     for (const [key, value] of Object.entries({ ...(created ? defaults[name] : {}), ...urls[name] })) {
         if (config[key] !== value) { changes.push(`${key} = ${JSON.stringify(value)}`); config[key] = value; }
@@ -483,6 +541,19 @@ const renameOldKeys = (text, renames, taken, example, valueOf = () => undefined)
     }
 };
 
+// The entries of a text by key, scanned again only after the text changed (a UITexts file has thousands).
+const entriesOf = () => {
+    let seen = null, scanned = null;
+    return text => {
+        if (text !== seen) {
+            const { entries, close } = jsoncEntries(text);
+            scanned = { entries, close, byKey: new Map(entries.map(e => [e.key, e])) };
+            seen = text;
+        }
+        return scanned;
+    };
+};
+
 // Adds the keys of `example` that `text` lacks, each with its comment, after the key it follows in the example (else
 // before the first entry, else before the closing brace). Nothing of `text` changes otherwise. The same goes inside a
 // setting that is an object in both (catalog.links gets a new link), unless the hotel emptied it. Returns the new text
@@ -490,16 +561,17 @@ const renameOldKeys = (text, renames, taken, example, valueOf = () => undefined)
 const addMissingKeys = (text, example, prefix = '') => {
     const theirs = jsoncEntries(example).entries;
     const added = [];
+    const scan = entriesOf();
     // Settings stand apart by a blank line, the fields of an object do not.
     const gap = prefix ? '\n' : '\n\n';
     for (let n = 0; n < theirs.length; n++) {
         const entry = theirs[n];
-        const mine = jsoncEntries(text);
+        const mine = scan(text);
         if (mine.close < 0) break;
-        if (mine.entries.some(e => e.key === entry.key)) continue;
+        if (mine.byKey.has(entry.key)) continue;
         const block = entry.block.replace(/^\n+/, '');
         let previous = null;
-        for (let p = n - 1; p >= 0 && !previous; p--) previous = mine.entries.find(e => e.key === theirs[p].key) || null;
+        for (let p = n - 1; p >= 0 && !previous; p--) previous = mine.byKey.get(theirs[p].key) || null;
         if (previous) {
             if (previous.comma) {
                 const at = text.indexOf(',', previous.end) + 1;
@@ -521,7 +593,7 @@ const addMissingKeys = (text, example, prefix = '') => {
     for (const entry of theirs) {
         const value = example.slice(entry.valueStart, entry.end);
         if (!value.trimStart().startsWith('{')) continue;
-        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const mine = scan(text).byKey.get(entry.key);
         if (!mine) continue;
         const own = text.slice(mine.valueStart, mine.end);
         if (!own.trimStart().startsWith('{') || !jsoncEntries(own).entries.length) continue;
@@ -582,9 +654,10 @@ const commentAbove = (text, entry) => {
 // settings whose comment changed.
 const refreshComments = (text, example, comments, prefix = '') => {
     const changed = [];
+    const scan = entriesOf();
     for (const entry of jsoncEntries(example).entries) {
         const path = prefix + entry.key;
-        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const mine = scan(text).byKey.get(entry.key);
         if (!mine) continue;
         const theirs = commentAbove(example, entry), own = commentAbove(text, mine);
         if (own.normal !== theirs.normal && comments.get(path)?.has(own.normal)) {
@@ -595,7 +668,7 @@ const refreshComments = (text, example, comments, prefix = '') => {
             changed.push(path);
         }
         const value = example.slice(entry.valueStart, entry.end);
-        const current = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const current = scan(text).byKey.get(entry.key);
         const ownValue = text.slice(current.valueStart, current.end);
         if (!value.trimStart().startsWith('{') || !ownValue.trimStart().startsWith('{')) continue;
         const inner = refreshComments(ownValue, value, comments, `${path}.`);
@@ -612,9 +685,10 @@ const refreshComments = (text, example, comments, prefix = '') => {
 const refreshDefaults = (text, example, history, prefix = '') => {
     const changed = [];
     const valueOf = slice => { try { return parse('', `{"v":${slice}}`).v; } catch { return undefined; } };
+    const scan = entriesOf();
     for (const entry of jsoncEntries(example).entries) {
         const path = prefix + entry.key;
-        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const mine = scan(text).byKey.get(entry.key);
         if (!mine) continue;
         const theirText = example.slice(entry.valueStart, entry.end);
         const ownText = text.slice(mine.valueStart, mine.end);
@@ -840,6 +914,7 @@ const layered = async () => {
         for (const name of process.env.FILES.split(' ')) oneFile(name, configs);
         settings = { ...configs['renderer-config'], ...configs['ui-config'] };
     }
+    syncUiTexts();
     makeAssetFolders(settings);
 })().catch(e => { console.error(`ERROR: ${e.message}`); process.exit(1); });
 JS

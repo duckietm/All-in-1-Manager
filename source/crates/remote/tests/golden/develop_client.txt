@@ -1154,6 +1154,21 @@ const oneFile = (name, configs) => {
         const refreshed = [];
         config = refreshValues(parse(example, read(example)), config, exampleHistory(path.basename(example)), refreshed);
         for (const change of refreshed) changes.push(`${change} (an older default; Octane's new one)`);
+        // client-mode.json: a setting Octane dropped, at a value an older example gave it, that Octane's code no
+        // longer names (git grep in src/ and scripts/), goes. Where that cannot be checked it stays.
+        if (name === 'client-mode') {
+            const history = exampleHistory(path.basename(example));
+            const theirs = parse(example, read(example));
+            const named = key => {
+                const found = spawnSync('git', ['-c', `safe.directory=${octaneDir}`, '-C', octaneDir, 'grep', '-q', '-F', '-e', key, '--', 'src', 'scripts'], { encoding: 'utf8' });
+                return found.status !== 1;
+            };
+            for (const key of Object.keys(config)) {
+                if (key in theirs || !history.get(key)?.has(JSON.stringify(config[key])) || named(key)) continue;
+                changes.push(`${key} taken out: Octane dropped it and you had not changed it`);
+                delete config[key];
+            }
+        }
     }
     for (const [key, value] of Object.entries({ ...(created ? defaults[name] : {}), ...urls[name] })) {
         if (config[key] !== value) { changes.push(`${key} = ${JSON.stringify(value)}`); config[key] = value; }

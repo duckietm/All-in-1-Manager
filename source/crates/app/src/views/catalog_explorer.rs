@@ -2406,15 +2406,23 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
     let row_issue = if editor.original.is_some() { editor.row_problem(&columns, &s.pages) } else { None };
     egui::Modal::new(egui::Id::new("catalog-furni-editor")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
         ui.set_width(640.0);
+        // An offer that sells a chat style (by its id, or by the name and furni being typed) shows the bubble.
+        let value = |name: &str| columns.iter().position(|c| c.name == name).and_then(|i| editor.values.get(i).cloned());
+        let style = (editor.table == "catalog_items")
+            .then(|| Offer { id: editor.id, catalog_name: offer_name.clone().unwrap_or_default(), item_ids: value("item_ids").unwrap_or_default(), ..Offer::default() })
+            .and_then(|offer| chat_style(&offer, &images.chat_styles));
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), Sense::hover());
+            // A bubble is wide: twice its size needs a wider box.
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(if style.is_some() { 140.0 } else { 72.0 }, 72.0), Sense::hover());
             ui.painter().rect_filled(rect, CornerRadius::same(6), game::page_bar());
-            let value = |name: &str| columns.iter().position(|c| c.name == name).and_then(|i| editor.values.get(i).cloned());
             if editor.table == "catalog_pages" {
                 let icon = value("icon_image").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
                 if let Some(texture) = images.page(ctx, icon) {
                     sharp_image(ui.painter(), &texture, rect.center(), rect.size() - egui::vec2(8.0, 8.0), 2);
                 }
+            } else if let Some(style) = style {
+                let offer = Offer { catalog_name: format!("chat_style_{style}"), ..Offer::default() };
+                draw_furni(ui.painter(), ctx, images, None, &offer, rect.shrink(4.0), 2);
             } else {
                 let offer = Offer { catalog_name: furni.as_ref().map(|f| f.item_name.clone()).unwrap_or_default(), ..Offer::default() };
                 draw_furni(ui.painter(), ctx, images, furni.as_ref(), &offer, rect.shrink(4.0), 2);
@@ -2431,7 +2439,12 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                     }
                 } else if editor.table == "catalog_items" {
                     ui.label(RichText::new(offer_name.clone().filter(|n| !n.is_empty()).unwrap_or(furni_name)).size(17.0).strong());
-                    ui.label(RichText::new(format!("{} id {}", real_table(s.cat, "catalog_items"), editor.id)).size(12.0).color(palette.muted));
+                    let mut about = format!("{} id {}", real_table(s.cat, "catalog_items"), editor.id);
+                    if let Some(style) = style {
+                        let name = images.chat_styles.name(style).unwrap_or_else(|| format!("#{style}"));
+                        about = format!("{about} · {} · {}", tf("Chat bubble {name}", &[("name", &name)]), tf("chat style {number}", &[("number", &style.to_string())]));
+                    }
+                    ui.label(RichText::new(about).size(12.0).color(palette.muted));
                     let about = if s.cat == Catalogue::Builders {
                         t("Every column of the offer's catalog_items_bc row: name, furni, page, order and extra data (Builders Club offers have no price). Changed values are marked; Save writes only those.")
                     } else {

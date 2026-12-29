@@ -1761,6 +1761,9 @@ Every change is one statement with its values sent separately, in a transaction;
 **One window**): the root pages as tabs, the page tree with its icons on the left (hidden pages grey, switched-off
 ones marked *off*), and the page's furni as a grid with an info box for the one selected: a large icon, its name,
 class name and offer, and the price in credits, duckets or diamonds (*LTD* marks a limited series, *+* a bundle).
+As in the client, every tile shows its price underneath (credits, then *+* the points on a second line, each with its
+currency icon from the hotel's `images/wallet/<type>.png`, the installer's own while those load) and the HC marker on a
+`club_only` offer.
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's

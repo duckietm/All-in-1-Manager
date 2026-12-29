@@ -99,6 +99,9 @@ mod game {
 }
 
 const TILE: f32 = 58.0;
+
+/// The room under a catalogue tile for its price: two lines, for an offer with credits and points.
+const PRICE_HEIGHT: f32 = 30.0;
 /// The window's tab of the furni no offer sells (not a page id: those are positive).
 const UNOFFERED: i64 = i64::MIN;
 /// The most unoffered furni shown at once (the search narrows it).
@@ -439,6 +442,20 @@ fn furnidata_names(text: &str) -> HashMap<String, String> {
 /// The key of a furni icon among the server files fetched (the rest are files of c_images/catalogue).
 const ICON_KEY: &str = "icons/";
 
+/// The key of a currency icon among the server files fetched: the hotel's gamedata images/wallet/<type>.png, which
+/// the client shows next to a price (-1 credits, 0 duckets, 5 diamonds, ...).
+const WALLET_KEY: &str = "wallet/";
+
+/// The installer's own currency icons (Assets/images/wallet), for while the server's are not there.
+const WALLET_ICONS: &[(i64, &[u8])] = &[
+    (-1, include_bytes!("../../../../Assets/images/wallet/-1.png")),
+    (0, include_bytes!("../../../../Assets/images/wallet/0.png")),
+    (5, include_bytes!("../../../../Assets/images/wallet/5.png")),
+];
+
+/// The client's Habbo Club marker of a club_only offer (Octane's catalog/hc_small.png).
+const HC_ICON: &[u8] = include_bytes!("../../assets/catalog/icons/hc_small.png");
+
 /// The key of a chat bubble among the server files fetched: a bubble image of the Octane client
 /// (src/assets/images/chat/chatbubbles).
 const BUBBLE_KEY: &str = "bubbles/";
@@ -703,6 +720,22 @@ impl Images {
             LoadState::Missing => {}
         }
         self.server_copy(format!("{ICON_KEY}{file}"))
+    }
+
+    /// The icon of a currency (-1 credits, else a points type): the hotel's own from the server, else the installer's.
+    fn currency(&mut self, kind: i64) -> Option<egui::TextureHandle> {
+        let key = format!("{WALLET_KEY}{kind}.png");
+        if let Some(texture) = self.server_copy(key) {
+            return Some(texture);
+        }
+        // Until the server's has come (or when it has none): the installer's.
+        let bytes = WALLET_ICONS.iter().find(|(k, _)| *k == kind)?.1;
+        self.loader.get(&format!("embedded:wallet:{kind}"), || Source::Bytes(Arc::new(bytes.to_vec())))
+    }
+
+    /// The Habbo Club marker.
+    fn hc(&mut self) -> Option<egui::TextureHandle> {
+        self.loader.get("embedded:hc_small", || Source::Bytes(Arc::new(HC_ICON.to_vec())))
     }
 
     /// The picture of a chat style, from the Octane client on the server.
@@ -1349,6 +1382,7 @@ impl Ctl {
         let folder = format!("{}/catalogue", aio_remote::octane::gamedata_path("images"));
         let icons = aio_remote::octane::gamedata_path("icons");
         let bubbles = format!("{}/src/assets/images/chat/chatbubbles", aio_remote::octane::octane());
+        let wallet = format!("{}/images/wallet", aio_remote::octane::gamedata().trim_end_matches('/'));
         // A furni icon's key starts with ICON_KEY, a chat bubble's with BUBBLE_KEY; the others are files of
         // c_images/catalogue.
         let remote = |key: &str| {
@@ -1356,6 +1390,8 @@ impl Ctl {
                 format!("{icons}/{file}")
             } else if let Some(file) = key.strip_prefix(BUBBLE_KEY) {
                 format!("{bubbles}/{file}")
+            } else if let Some(file) = key.strip_prefix(WALLET_KEY) {
+                format!("{wallet}/{file}")
             } else {
                 format!("{folder}/{key}")
             }
@@ -2318,6 +2354,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
         let mut hovered_before: Option<(i64, egui::Rect)> = None;
         egui::ScrollArea::vertical().id_salt(("catalog-grid", index, page_id)).auto_shrink([false, false]).show(&mut grid, |ui| {
             let columns = ((width - 4.0) / (TILE + 6.0)).floor().max(1.0) as usize;
+            let price_height = if s.cat == Catalogue::Normal { PRICE_HEIGHT } else { 0.0 };
             if offers.is_empty() {
                 ui.label(RichText::new(t("No furni on this page: drop some here.")).color(game::MUTED));
             }
@@ -2325,19 +2362,34 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for offer in row {
-                        let (rect, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE), Sense::click_and_drag());
+                        // In the catalogue the price goes under the tile, as in the client (two lines for two prices).
+                        let (cell, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE + price_height), Sense::click_and_drag());
                         // Only the tiles on screen are drawn, and only their icons are loaded.
-                        if !ui.is_rect_visible(rect) {
+                        if !ui.is_rect_visible(cell) {
                             continue;
                         }
+                        let rect = egui::Rect::from_min_size(cell.min, egui::vec2(TILE, TILE));
                         let selected = s.panes[index].selected.contains(&offer.id);
                         let painter = ui.painter();
                         painter.rect_filled(rect, CornerRadius::same(6), if selected { game::tile_selected() } else { game::TILE });
                         painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { game::accent() } else { game::TILE_EDGE }), egui::StrokeKind::Inside);
                         let furni = first_furni(offer).and_then(|id| s.furni.get(&id)).cloned();
                         draw_furni(painter, ctx, images, furni.as_ref(), offer, rect.shrink(4.0), 1);
+                        let club = offer.club_only && s.cat == Catalogue::Normal;
                         if offer.limited_stack > 0 {
-                            painter.text(rect.right_top() + egui::vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, "LTD", egui::FontId::proportional(9.0), game::DROP);
+                            // Under the HC marker when there is one.
+                            let at = if club { rect.right_bottom() + egui::vec2(-4.0, -3.0) } else { rect.right_top() + egui::vec2(-4.0, 3.0) };
+                            let align = if club { egui::Align2::RIGHT_BOTTOM } else { egui::Align2::RIGHT_TOP };
+                            painter.text(at, align, "LTD", egui::FontId::proportional(9.0), game::DROP);
+                        }
+                        if club {
+                            if let Some(hc) = images.hc() {
+                                let hc_rect = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-19.0, 3.0), egui::vec2(15.0, 15.0));
+                                painter.image(hc.id(), hc_rect, uv(), Color32::WHITE);
+                            }
+                        }
+                        if price_height > 0.0 {
+                            draw_prices(painter, images, offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
                         }
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
                             painter.text(rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, "+", egui::FontId::proportional(11.0), game::accent());
@@ -3357,6 +3409,38 @@ fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> Stri
     }
 }
 
+/// The prices of an offer, as the client's catalogue shows them under a tile: the credits, then the points in their
+/// currency, each with its icon; a second price on its own line after a "+". Nothing for a free offer.
+fn offer_prices(offer: &Offer) -> Vec<(i64, i64)> {
+    let mut prices = Vec::new();
+    if offer.cost_credits > 0 {
+        prices.push((offer.cost_credits, -1));
+    }
+    if offer.cost_points > 0 {
+        prices.push((offer.cost_points, offer.points_type));
+    }
+    prices
+}
+
+fn draw_prices(painter: &egui::Painter, images: &mut Images, offer: &Offer, rect: egui::Rect) {
+    let font = egui::FontId::proportional(11.0);
+    for (line, (amount, kind)) in offer_prices(offer).into_iter().enumerate() {
+        let text = if line > 0 { format!("+ {amount}") } else { amount.to_string() };
+        let galley = painter.layout_no_wrap(text, font.clone(), game::TEXT);
+        let icon = images.currency(kind);
+        let icon_size = 13.0;
+        let width = galley.size().x + if icon.is_some() { icon_size + 3.0 } else { 0.0 };
+        let y = rect.top() + line as f32 * 14.0;
+        let x = rect.center().x - width / 2.0;
+        let text_height = galley.size().y;
+        painter.galley(egui::pos2(x, y + (icon_size - text_height) / 2.0), galley, game::TEXT);
+        if let Some(icon) = icon {
+            let at = egui::Rect::from_min_size(egui::pos2(x + width - icon_size, y), egui::vec2(icon_size, icon_size));
+            painter.image(icon.id(), at, uv(), Color32::WHITE);
+        }
+    }
+}
+
 /// The selected furni as the game's catalogue shows it: a large icon, the name and the price.
 fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Images, index: usize, offers: &[Offer], height: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::hover());
@@ -3392,12 +3476,20 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
     // The price: credits, then the points in their currency.
     let mut px = x;
     let y = rect.bottom() - 22.0;
-    let mut coin = |amount: i64, color: Color32, label: &str| {
+    let mut coin = |amount: i64, color: Color32, label: &str, kind: i64| {
         if amount <= 0 {
             return;
         }
-        painter.circle_filled(egui::pos2(px + 7.0, y), 7.0, color);
-        painter.circle_stroke(egui::pos2(px + 7.0, y), 7.0, Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
+        // The currency's icon, as in the grid; a coin of its colour while there is none.
+        match images.currency(kind) {
+            Some(icon) => {
+                painter.image(icon.id(), egui::Rect::from_center_size(egui::pos2(px + 7.0, y), egui::vec2(15.0, 15.0)), uv(), Color32::WHITE);
+            }
+            None => {
+                painter.circle_filled(egui::pos2(px + 7.0, y), 7.0, color);
+                painter.circle_stroke(egui::pos2(px + 7.0, y), 7.0, Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
+            }
+        }
         let text = format!("{amount} {label}");
         let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), game::TEXT);
         let w = galley.size().x;
@@ -3410,13 +3502,13 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
         painter.text(egui::pos2(px + 18.0, y), egui::Align2::LEFT_CENTER, t("Builders Club"), egui::FontId::proportional(13.0), game::TEXT);
         return;
     }
-    coin(offer.cost_credits, game::CREDITS, t("credits"));
+    coin(offer.cost_credits, game::CREDITS, t("credits"), -1);
     let (color, label) = match offer.points_type {
         0 => (game::DUCKETS, t("duckets")),
         5 => (game::DIAMONDS, t("diamonds")),
         _ => (game::DIAMONDS, t("points")),
     };
-    coin(offer.cost_points, color, label);
+    coin(offer.cost_points, color, label, offer.points_type);
     if offer.cost_credits <= 0 && offer.cost_points <= 0 {
         painter.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, t("Free"), egui::FontId::proportional(13.0), game::TEXT);
     }
@@ -3795,6 +3887,15 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn a_tile_shows_credits_then_points() {
+        let offer = |credits: i64, points: i64, kind: i64| Offer { cost_credits: credits, cost_points: points, points_type: kind, ..Offer::default() };
+        assert_eq!(offer_prices(&offer(5, 0, 0)), [(5, -1)]);
+        assert_eq!(offer_prices(&offer(5, 200, 101)), [(5, -1), (200, 101)]);
+        assert_eq!(offer_prices(&offer(0, 150, 5)), [(150, 5)]);
+        assert!(offer_prices(&offer(0, 0, 0)).is_empty(), "free");
     }
 
     #[test]

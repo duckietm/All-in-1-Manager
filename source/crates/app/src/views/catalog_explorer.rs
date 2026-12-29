@@ -648,7 +648,7 @@ enum Action {
     OpenBuilder(i64),
     OpenChatStylePicker(i64),
     OpenOfferChange { ids: Vec<i64>, page: i64 },
-    OpenMoveOffers { ids: Vec<i64>, page: i64 },
+    OpenMoveOffers { ids: Vec<i64>, page: i64, copy: bool },
     SortOffers { ids: Vec<i64>, page: i64, sort: OfferSort },
     ChangeOffers,
     NewChatStyleOffer { page: i64, style: u32 },
@@ -1998,8 +1998,8 @@ impl View for CatalogExplorerView {
                     s.offer_change = Some(OfferChangeForm::of(ids, page, &first));
                 }
                 Action::ChangeOffers => ctl.spawn(|c| c.change_offers()),
-                Action::OpenMoveOffers { ids, page } => {
-                    self.state.lock().move_offers = Some(MoveOffers { ids, from: page, search: String::new(), copy: false });
+                Action::OpenMoveOffers { ids, page, copy } => {
+                    self.state.lock().move_offers = Some(MoveOffers { ids, from: page, search: String::new(), copy });
                 }
                 Action::OpenChatStylePicker(page) => {
                     let mut s = self.state.lock();
@@ -2493,7 +2493,12 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             let ids: Vec<i64> = if selected.contains(&offer.id) { offers.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect() } else { vec![offer.id] };
                             let label = if ids.len() > 1 { tf("Move {count} offers to another page ...", &[("count", &ids.len().to_string())]) } else { t("Move to another page ...").to_string() };
                             if ui.button(label).clicked() {
-                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id });
+                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: false });
+                                ui.close_menu();
+                            }
+                            let label = if ids.len() > 1 { tf("Copy {count} offers to a page ...", &[("count", &ids.len().to_string())]) } else { t("Copy to a page ...").to_string() };
+                            if ui.button(label).clicked() {
+                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: true });
                                 ui.close_menu();
                             }
                             // Sorting: the selection among its own places, or the whole page for one offer.
@@ -3353,7 +3358,7 @@ struct MoveOffers {
     copy: bool,
 }
 
-/// The pages a selection can go to: every page but the one it is on and the front pages, matching the search (caption,
+/// The pages a selection can go to: every page but the one it is on (`from`, 0 for none) and the front pages, matching the search (caption,
 /// internal name or id), as "parent › page".
 fn move_targets(pages: &[Page], from: i64, search: &str) -> Vec<(i64, String)> {
     let search = search.trim().to_lowercase();
@@ -3377,11 +3382,13 @@ fn move_targets(pages: &[Page], from: i64, search: &str) -> Vec<(i64, String)> {
 fn move_offers_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
     let busy = s.busy;
     let Some(form) = s.move_offers.as_mut() else { return };
-    let targets = move_targets(&s.pages, form.from, &form.search);
+    // A copy may also go on the page it is on (a second offer of the same furni there).
+    let targets = move_targets(&s.pages, if form.copy { 0 } else { form.from }, &form.search);
     let mut close = false;
     egui::Modal::new(egui::Id::new("catalog-move-offers")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
         ui.set_width(480.0);
-        ui.label(RichText::new(tf("Move {count} offers", &[("count", &form.ids.len().to_string())])).size(17.0).strong());
+        let title = if form.copy { tf("Copy {count} offers", &[("count", &form.ids.len().to_string())]) } else { tf("Move {count} offers", &[("count", &form.ids.len().to_string())]) };
+        ui.label(RichText::new(title).size(17.0).strong());
         ui.label(RichText::new(t("Click the page they go to: they are put at its end. Dragging them onto a page in the tree does the same.")).size(12.0).color(palette.muted));
         ui.add_space(8.0);
         ui.horizontal(|ui| {

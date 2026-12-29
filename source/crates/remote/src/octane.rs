@@ -1217,11 +1217,11 @@ const refreshComments = (text, example, comments, prefix = '') => {
 // Takes out the entries the example no longer has whose value is one an older example had (the hotel never changed
 // them), with their comment; a section heading (// ----) above one stays when the entry after it stays. Entries the
 // hotel added or changed stay. Returns the new text and the keys taken out.
-const removeDroppedKeys = (text, example, history) => {
+const removeDroppedKeys = (text, example, history, keep = () => false) => {
     const theirs = new Set(jsoncEntries(example).entries.map(e => e.key));
     const valueOf = slice => { try { return JSON.stringify(parse('', `{"v":${slice}}`).v); } catch { return undefined; } };
     const scan = entriesOf();
-    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
+    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && !keep(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
     const gone = new Set(dropped);
     for (const key of dropped) {
         const { entries } = scan(text);
@@ -1419,6 +1419,14 @@ const layered = async () => {
             parse(file, reworded.text);
             texts.set(file, reworded.text);
             note(file, `${reworded.changed.length} comment(s) Octane reworded: ${reworded.changed.join(', ')}`);
+        }
+        // Settings Octane dropped: one no code reads any more (configuration-keys.json), not an older name the client
+        // still reads, at a value an older example gave it, goes. Without the registry nothing is taken out.
+        const pruned = removeDroppedKeys(texts.get(file), read(example), history, key => known(key) || renamedKeys.has(key) || key === 'config.files');
+        if (pruned.removed.length) {
+            parse(file, pruned.text);
+            texts.set(file, pruned.text);
+            note(file, `${pruned.removed.length} setting(s) Octane dropped, you had not changed them, taken out: ${pruned.removed.join(', ')}`);
         }
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
@@ -1735,7 +1743,9 @@ const now = '{{\n    // ----\n    // zoo\n    // ----\n    "zoo.a": "Z",\n    "z
 const said = new Map([['game.a', new Set(['"A"'])], ['game.b', new Set(['"B"'])], ['radio.a', new Set(['"R"'])], ['zoo.b', new Set(['"Old"'])]]);
 const pruned = removeDroppedKeys(texts, now, said);
 const grown = addMissingKeys(pruned.text, now);
-console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values, reworded: reworded.changed, text: reworded.text, plain, json, removed: pruned.removed, texts: grown.text }}));
+// A setting the client still reads (keep) stays though the example dropped it.
+const read = removeDroppedKeys(texts, now, said, key => key === 'radio.a').removed;
+console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values, reworded: reworded.changed, text: reworded.text, plain, json, removed: pruned.removed, texts: grown.text, read }}));
 "#,
                 script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
             ),
@@ -1761,6 +1771,7 @@ console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, va
         assert_eq!(answer["plain"], serde_json::json!({ "mode": "new", "links": { "a": "x2", "b": "mine" }, "extra": 1 }));
         assert_eq!(answer["json"].as_array().unwrap().len(), 2);
         assert_eq!(answer["removed"], serde_json::json!(["game.a", "radio.a", "zoo.b"]));
+        assert_eq!(answer["read"], serde_json::json!(["game.a", "zoo.b"]));
         assert_eq!(
             answer["texts"],
             "{\n    // ----\n    // game\n    // ----\n    \"game.b\": \"Mine\",\n\n    // ----\n    // zoo\n    // ----\n    \"zoo.a\": \"Z\",\n    \"zoo.new\": \"N\"\n}\n"

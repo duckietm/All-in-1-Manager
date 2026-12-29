@@ -1467,11 +1467,11 @@ const refreshComments = (text, example, comments, prefix = '') => {
 // Takes out the entries the example no longer has whose value is one an older example had (the hotel never changed
 // them), with their comment; a section heading (// ----) above one stays when the entry after it stays. Entries the
 // hotel added or changed stay. Returns the new text and the keys taken out.
-const removeDroppedKeys = (text, example, history) => {
+const removeDroppedKeys = (text, example, history, keep = () => false) => {
     const theirs = new Set(jsoncEntries(example).entries.map(e => e.key));
     const valueOf = slice => { try { return JSON.stringify(parse('', `{"v":${slice}}`).v); } catch { return undefined; } };
     const scan = entriesOf();
-    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
+    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && !keep(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
     const gone = new Set(dropped);
     for (const key of dropped) {
         const { entries } = scan(text);
@@ -1669,6 +1669,14 @@ const layered = async () => {
             parse(file, reworded.text);
             texts.set(file, reworded.text);
             note(file, `${reworded.changed.length} comment(s) Octane reworded: ${reworded.changed.join(', ')}`);
+        }
+        // Settings Octane dropped: one no code reads any more (configuration-keys.json), not an older name the client
+        // still reads, at a value an older example gave it, goes. Without the registry nothing is taken out.
+        const pruned = removeDroppedKeys(texts.get(file), read(example), history, key => known(key) || renamedKeys.has(key) || key === 'config.files');
+        if (pruned.removed.length) {
+            parse(file, pruned.text);
+            texts.set(file, pruned.text);
+            note(file, `${pruned.removed.length} setting(s) Octane dropped, you had not changed them, taken out: ${pruned.removed.join(', ')}`);
         }
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));

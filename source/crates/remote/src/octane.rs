@@ -1051,9 +1051,20 @@ const addMissingKeys = (text, example, prefix = '') => {
 };
 
 // The values a setting had in the example before (Octane's git history of it): path -> JSON texts, a field of an
-// object as "setting.field". Empty where there is no history.
+// object as "setting.field"; and in `history.comments`, the comments above it (path -> texts, as commentAbove gives
+// them). Empty where there is no history.
 const exampleHistory = relative => {
     const history = new Map();
+    history.comments = new Map();
+    const recordComments = (text, prefix) => {
+        for (const entry of jsoncEntries(text).entries) {
+            const at = prefix + entry.key;
+            if (!history.comments.has(at)) history.comments.set(at, new Set());
+            history.comments.get(at).add(commentAbove(text, entry).normal);
+            const value = text.slice(entry.valueStart, entry.end);
+            if (value.trimStart().startsWith('{')) recordComments(value, `${at}.`);
+        }
+    };
     const record = (value, prefix) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return;
         for (const [key, v] of Object.entries(value)) {
@@ -1069,9 +1080,47 @@ const exampleHistory = relative => {
     for (const commit of log.stdout.split('\n').filter(Boolean)) {
         const shown = git(['show', `${commit}:public/configuration/${relative}`]);
         if (shown.status !== 0) continue;
-        try { record(parse(relative, shown.stdout), ''); } catch { }
+        try { record(parse(relative, shown.stdout), ''); recordComments(shown.stdout, ''); } catch { }
     }
     return history;
+};
+
+// The comment lines right above a setting: where they start and end in `text`, the text, and its words without the
+// // marks and indents (to compare).
+const commentAbove = (text, entry) => {
+    const end = text.lastIndexOf('\n', entry.keyStart - 1) + 1;
+    const raw = text.slice(entry.start, end);
+    const normal = raw.split('\n').map(l => l.trim().replace(/^\/\/\s?/, '')).filter(Boolean).join(' ');
+    return { start: entry.start, end, raw, normal };
+};
+
+// A setting whose comment is still one an older example had (the hotel did not write it) gets the example's reworded
+// comment; inside an object setting field by field. Comments the hotel wrote stay. Returns the new text and the
+// settings whose comment changed.
+const refreshComments = (text, example, comments, prefix = '') => {
+    const changed = [];
+    for (const entry of jsoncEntries(example).entries) {
+        const path = prefix + entry.key;
+        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        if (!mine) continue;
+        const theirs = commentAbove(example, entry), own = commentAbove(text, mine);
+        if (own.normal !== theirs.normal && comments.get(path)?.has(own.normal)) {
+            // The example's comment at the hotel's indent for this setting.
+            const indent = text.slice(own.end, mine.keyStart);
+            const lines = theirs.raw.split('\n').filter(l => l.trim()).map(l => indent + l.trim());
+            text = text.slice(0, own.start) + lines.map(l => `${l}\n`).join('') + text.slice(own.end);
+            changed.push(path);
+        }
+        const value = example.slice(entry.valueStart, entry.end);
+        const current = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const ownValue = text.slice(current.valueStart, current.end);
+        if (!value.trimStart().startsWith('{') || !ownValue.trimStart().startsWith('{')) continue;
+        const inner = refreshComments(ownValue, value, comments, `${path}.`);
+        if (!inner.changed.length) continue;
+        text = text.slice(0, current.valueStart) + inner.text + text.slice(current.end);
+        changed.push(...inner.changed);
+    }
+    return { text, changed };
 };
 
 // A setting the hotel still has at a value an older example gave it (so the hotel never chose it) takes the newer
@@ -1224,11 +1273,19 @@ const layered = async () => {
             note(file, `${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`);
         }
         // Defaults Octane changed since: a value the hotel never chose follows the example.
-        const refreshed = refreshDefaults(texts.get(file), read(example), exampleHistory(file.replace(/^config\//, 'config.example/')));
+        const history = exampleHistory(file.replace(/^config\//, 'config.example/'));
+        const refreshed = refreshDefaults(texts.get(file), read(example), history);
         if (refreshed.changed.length) {
             parse(file, refreshed.text);
             texts.set(file, refreshed.text);
             note(file, `${refreshed.changed.length} setting(s) at an older default now have Octane's new one: ${refreshed.changed.join(', ')}`);
+        }
+        // Comments Octane reworded: one the hotel did not write follows the example.
+        const reworded = refreshComments(texts.get(file), read(example), history.comments);
+        if (reworded.changed.length) {
+            parse(file, reworded.text);
+            texts.set(file, reworded.text);
+            note(file, `${reworded.changed.length} comment(s) Octane reworded: ${reworded.changed.join(', ')}`);
         }
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
@@ -1526,13 +1583,16 @@ console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, 
             format!(
                 r#"const SCRIPT = {script};
 const take = name => {{ const at = SCRIPT.indexOf(`const ${{name}} = `); return SCRIPT.slice(at, SCRIPT.indexOf('\n}};', at) + 3); }};
-const {{ addMissingKeys, refreshDefaults }} = new Function(`const parse = (f, t) => JSON.parse(t.replace(/^\\s*\\/\\/.*$/gm, ''));\n${{take('jsoncEntries')}}\n${{take('addMissingKeys')}}\n${{take('refreshDefaults')}}\nreturn {{ addMissingKeys, refreshDefaults }};`)();
-const hotel = '{{\n    "catalog.links": {{\n        "hc.buy_hc": "habbo_club",\n        "pets.buy_food": "my_food"\n    }},\n\n    "motto.max.length": 50,\n\n    "room.zoom": false\n}}\n';
-const example = '{{\n    "catalog.links": {{\n        "hc.buy_hc": "hc_membership|habbo_club",\n        "avatar.costumes": "costumes",\n        "pets.buy_food": "pet_accessories"\n    }},\n\n    "motto.max.length": 38,\n\n    "room.zoom": true\n}}\n';
+const {{ addMissingKeys, refreshDefaults, refreshComments }} = new Function(`const parse = (f, t) => JSON.parse(t.replace(/^\\s*\\/\\/.*$/gm, ''));\n${{take('jsoncEntries')}}\n${{take('addMissingKeys')}}\n${{take('commentAbove')}}\n${{take('refreshComments')}}\n${{take('refreshDefaults')}}\nreturn {{ addMissingKeys, refreshDefaults, refreshComments }};`)();
+const hotel = '{{\n    // Old words.\n    "catalog.links": {{\n        "hc.buy_hc": "habbo_club",\n        "pets.buy_food": "my_food"\n    }},\n\n    // Mine.\n    "motto.max.length": 50,\n\n    "room.zoom": false\n}}\n';
+const example = '{{\n    // New words,\n    // on two lines.\n    "catalog.links": {{\n        "hc.buy_hc": "hc_membership|habbo_club",\n        "avatar.costumes": "costumes",\n        "pets.buy_food": "pet_accessories"\n    }},\n\n    // Motto.\n    "motto.max.length": 38,\n\n    // Zoom.\n    "room.zoom": true\n}}\n';
 const history = new Map([['catalog.links.hc.buy_hc', new Set(['"habbo_club"'])], ['catalog.links.pets.buy_food', new Set(['"pet_food"'])], ['motto.max.length', new Set(['38'])], ['room.zoom', new Set(['false'])]]);
 const added = addMissingKeys(hotel, example);
 const refreshed = refreshDefaults(added.text, example, history);
-console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values: JSON.parse(refreshed.text) }}));
+const comments = new Map([['catalog.links', new Set(['Old words.'])], ['motto.max.length', new Set(['Motto.'])], ['room.zoom', new Set([''])]]);
+const reworded = refreshComments(refreshed.text, example, comments);
+const values = JSON.parse(reworded.text.replace(/^\s*\/\/.*$/gm, ''));
+console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values, reworded: reworded.changed, text: reworded.text }}));
 "#,
                 script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
             ),
@@ -1550,6 +1610,11 @@ console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, va
         assert_eq!(values["motto.max.length"], 50);
         assert_eq!(values["room.zoom"], true);
         assert_eq!(answer["changed"].as_array().unwrap().len(), 2);
+        // A reworded comment and one the older example lacked follow the example; the hotel's own stays.
+        assert_eq!(answer["reworded"], serde_json::json!(["catalog.links", "room.zoom"]));
+        let text = answer["text"].as_str().unwrap();
+        assert!(text.contains("    // New words,\n    // on two lines.\n    \"catalog.links\"") && !text.contains("Old words"), "{text}");
+        assert!(text.contains("    // Mine.\n    \"motto.max.length\"") && text.contains("    // Zoom.\n    \"room.zoom\""), "{text}");
     }
 
     /// node, where the machine running the tests has it; the step itself needs node on the server, not here.

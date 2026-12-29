@@ -1303,9 +1303,20 @@ const addMissingKeys = (text, example, prefix = '') => {
 };
 
 // The values a setting had in the example before (Octane's git history of it): path -> JSON texts, a field of an
-// object as "setting.field". Empty where there is no history.
+// object as "setting.field"; and in `history.comments`, the comments above it (path -> texts, as commentAbove gives
+// them). Empty where there is no history.
 const exampleHistory = relative => {
     const history = new Map();
+    history.comments = new Map();
+    const recordComments = (text, prefix) => {
+        for (const entry of jsoncEntries(text).entries) {
+            const at = prefix + entry.key;
+            if (!history.comments.has(at)) history.comments.set(at, new Set());
+            history.comments.get(at).add(commentAbove(text, entry).normal);
+            const value = text.slice(entry.valueStart, entry.end);
+            if (value.trimStart().startsWith('{')) recordComments(value, `${at}.`);
+        }
+    };
     const record = (value, prefix) => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return;
         for (const [key, v] of Object.entries(value)) {
@@ -1321,9 +1332,47 @@ const exampleHistory = relative => {
     for (const commit of log.stdout.split('\n').filter(Boolean)) {
         const shown = git(['show', `${commit}:public/configuration/${relative}`]);
         if (shown.status !== 0) continue;
-        try { record(parse(relative, shown.stdout), ''); } catch { }
+        try { record(parse(relative, shown.stdout), ''); recordComments(shown.stdout, ''); } catch { }
     }
     return history;
+};
+
+// The comment lines right above a setting: where they start and end in `text`, the text, and its words without the
+// // marks and indents (to compare).
+const commentAbove = (text, entry) => {
+    const end = text.lastIndexOf('\n', entry.keyStart - 1) + 1;
+    const raw = text.slice(entry.start, end);
+    const normal = raw.split('\n').map(l => l.trim().replace(/^\/\/\s?/, '')).filter(Boolean).join(' ');
+    return { start: entry.start, end, raw, normal };
+};
+
+// A setting whose comment is still one an older example had (the hotel did not write it) gets the example's reworded
+// comment; inside an object setting field by field. Comments the hotel wrote stay. Returns the new text and the
+// settings whose comment changed.
+const refreshComments = (text, example, comments, prefix = '') => {
+    const changed = [];
+    for (const entry of jsoncEntries(example).entries) {
+        const path = prefix + entry.key;
+        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        if (!mine) continue;
+        const theirs = commentAbove(example, entry), own = commentAbove(text, mine);
+        if (own.normal !== theirs.normal && comments.get(path)?.has(own.normal)) {
+            // The example's comment at the hotel's indent for this setting.
+            const indent = text.slice(own.end, mine.keyStart);
+            const lines = theirs.raw.split('\n').filter(l => l.trim()).map(l => indent + l.trim());
+            text = text.slice(0, own.start) + lines.map(l => `${l}\n`).join('') + text.slice(own.end);
+            changed.push(path);
+        }
+        const value = example.slice(entry.valueStart, entry.end);
+        const current = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        const ownValue = text.slice(current.valueStart, current.end);
+        if (!value.trimStart().startsWith('{') || !ownValue.trimStart().startsWith('{')) continue;
+        const inner = refreshComments(ownValue, value, comments, `${path}.`);
+        if (!inner.changed.length) continue;
+        text = text.slice(0, current.valueStart) + inner.text + text.slice(current.end);
+        changed.push(...inner.changed);
+    }
+    return { text, changed };
 };
 
 // A setting the hotel still has at a value an older example gave it (so the hotel never chose it) takes the newer
@@ -1476,11 +1525,19 @@ const layered = async () => {
             note(file, `${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`);
         }
         // Defaults Octane changed since: a value the hotel never chose follows the example.
-        const refreshed = refreshDefaults(texts.get(file), read(example), exampleHistory(file.replace(/^config\//, 'config.example/')));
+        const history = exampleHistory(file.replace(/^config\//, 'config.example/'));
+        const refreshed = refreshDefaults(texts.get(file), read(example), history);
         if (refreshed.changed.length) {
             parse(file, refreshed.text);
             texts.set(file, refreshed.text);
             note(file, `${refreshed.changed.length} setting(s) at an older default now have Octane's new one: ${refreshed.changed.join(', ')}`);
+        }
+        // Comments Octane reworded: one the hotel did not write follows the example.
+        const reworded = refreshComments(texts.get(file), read(example), history.comments);
+        if (reworded.changed.length) {
+            parse(file, reworded.text);
+            texts.set(file, reworded.text);
+            note(file, `${reworded.changed.length} comment(s) Octane reworded: ${reworded.changed.join(', ')}`);
         }
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));

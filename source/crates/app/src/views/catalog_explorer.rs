@@ -1518,10 +1518,6 @@ impl Ctl {
         }
         self.with(generation, |s| s.busy = true);
         let deleted = catalog_admin::delete_page(&session, &database, self.cat(), id).await;
-        let unlinked = match &deleted {
-            Ok(_) => catalog_admin::unlink_chat_styles(&session, &database, &linked).await.err(),
-            Err(_) => None,
-        };
         self.with(generation, |s| {
             s.busy = false;
             match deleted {
@@ -1529,7 +1525,7 @@ impl Ctl {
                     s.unpublished = true;
                     s.undo = None;
                     s.status = Status { text: tf("Page {name} deleted. Publish to take it out of the hotel.", &[("name", &page.caption)]), error: false };
-                    unlink_status(s, &linked, unlinked);
+                    unlink_status(s, &linked);
                     // A window on the page goes to the page above it.
                     for pane in s.panes.iter_mut() {
                         if pane.page == Some(id) {
@@ -1581,10 +1577,6 @@ impl Ctl {
         self.with(generation, |s| s.busy = true);
         let ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
         let deleted = catalog_admin::delete_offers(&session, &database, self.cat(), &ids).await;
-        let unlinked = match &deleted {
-            Ok(_) => catalog_admin::unlink_chat_styles(&session, &database, &linked).await.err(),
-            Err(_) => None,
-        };
         self.with(generation, |s| {
             s.busy = false;
             match deleted {
@@ -1596,7 +1588,7 @@ impl Ctl {
                         pane.selected.retain(|id| !ids.contains(id));
                     }
                     s.status = Status { text: tf("{count} offers deleted. Publish to take them out of the hotel.", &[("count", &ids.len().to_string())]), error: false };
-                    unlink_status(s, &linked, unlinked);
+                    unlink_status(s, &linked);
                 }
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
             }
@@ -3168,15 +3160,11 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
 }
 
-/// Adds to the status what became of the chat_bubbles links of deleted offers.
-fn unlink_status(s: &mut State, linked: &[i64], error: Option<anyhow::Error>) {
-    if linked.is_empty() {
-        return;
+/// Adds to the status that the chat bubbles of deleted offers are no longer sold (the delete cleared their links).
+fn unlink_status(s: &mut State, linked: &[i64]) {
+    if !linked.is_empty() {
+        s.status.text = format!("{} {}", s.status.text, tf("{count} chat bubbles are no longer sold: type :update_chat_bubbles in the hotel.", &[("count", &linked.len().to_string())]));
     }
-    s.status = match error {
-        None => Status { text: format!("{} {}", s.status.text, tf("{count} chat bubbles are no longer sold: type :update_chat_bubbles in the hotel.", &[("count", &linked.len().to_string())])), error: false },
-        Some(error) => Status { text: format!("{} {}", s.status.text, tf("The chat_bubbles links stayed: {error}", &[("error", &error.to_string())])), error: true },
-    };
 }
 
 /// The chat styles a new offer on the page can sell, as bubbles: a click adds the offer. A style another offer sells

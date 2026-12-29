@@ -671,18 +671,25 @@ pub fn link_chat_style_sql(database: &str) -> String {
     )
 }
 
-/// No chat style is sold by these offers any more: their chat_bubbles.catalog_item_id goes back to 0.
-pub fn unlink_chat_styles_sql(database: &str) -> String {
-    format!("UPDATE {}.chat_bubbles SET catalog_item_id = 0 WHERE catalog_item_id = ?", quote(database))
+/// The chat styles chat_bubbles points at these offers: (offer, style), one per chat_bubbles row. None in the Builders
+/// Club warehouse, or when the hotel's chat_bubbles has no catalog_item_id.
+async fn chat_style_links(session: &SqlSession, database: &str, cat: Catalogue, offers: &[i64]) -> Vec<(i64, u32)> {
+    if cat != Catalogue::Normal {
+        return Vec::new();
+    }
+    let mut links = Vec::new();
+    for chunk in offers.chunks(500) {
+        let sql = format!("SELECT catalog_item_id, `type` FROM {}.chat_bubbles WHERE catalog_item_id IN ({})", quote(database), vec!["?"; chunk.len()].join(", "));
+        let Ok(rows) = session.select(&sql, chunk.iter().map(|id| SqlValue::Int(*id)).collect()).await else { return Vec::new() };
+        links.extend(rows.iter().filter_map(|row| Some((int(row.first()), u32::try_from(int(row.get(1))).ok()?))));
+    }
+    links
 }
 
-/// Clears the chat_bubbles link of deleted offers (one transaction). Returns the styles unlinked.
-pub async fn unlink_chat_styles(session: &SqlSession, database: &str, offers: &[i64]) -> Result<u64> {
-    let statements: Vec<_> = offers.iter().filter(|id| **id > 0).map(|id| (unlink_chat_styles_sql(database), vec![SqlValue::Int(*id)])).collect();
-    if statements.is_empty() {
-        return Ok(0);
-    }
-    Ok(session.execute(&statements).await?.0)
+/// The statements that clear the links of deleted offers: one per chat_bubbles row, so each changes one row.
+fn unlink_statements(database: &str, links: &[(i64, u32)]) -> Vec<(String, Vec<SqlValue>)> {
+    let sql = format!("UPDATE {}.chat_bubbles SET catalog_item_id = 0 WHERE `type` = ? AND catalog_item_id = ?", quote(database));
+    links.iter().map(|(offer, style)| (sql.clone(), vec![SqlValue::Int((*style).into()), SqlValue::Int(*offer)])).collect()
 }
 
 /// A new offer on the page that sells the chat style: `chat_style_<style>` without furni, at the end of the page,
@@ -758,12 +765,15 @@ async fn save_offer_quietly(session: &SqlSession, database: &str, cat: Catalogue
 /// Deletes the page with its offers, in one transaction. Check [`page_delete_problem`] first.
 pub async fn delete_page(session: &SqlSession, database: &str, cat: Catalogue, id: i64) -> Result<u64> {
     let offers: Vec<i64> = load_offers(session, database, cat, id).await.map(|o| o.iter().map(|o| o.id).collect()).unwrap_or_default();
-    let snapshot = snapshot_of(session, database, cat, &[id], &offers).await;
-    let statements = vec![
+    let links = chat_style_links(session, database, cat, &offers).await;
+    let mut snapshot = snapshot_of(session, database, cat, &[id], &offers).await;
+    journal::mark_chat_styles(&mut snapshot, &links);
+    let mut statements = vec![
         (format!("DELETE FROM {} WHERE page_id = ?", cat.items(database)), vec![SqlValue::Int(id)]),
         (format!("DELETE FROM {} WHERE id = ?", cat.pages(database)), vec![SqlValue::Int(id)]),
     ];
-    let changed = session.execute(&statements).await?.0;
+    statements.extend(unlink_statements(database, &links));
+    let changed = session.execute(&statements).await?.0.saturating_sub(links.len() as u64);
     record(session, database, &format!("Deleted page #{id} with {} offers", offers.len()), snapshot).await;
     Ok(changed)
 }
@@ -1477,9 +1487,12 @@ pub async fn set_offer_order(session: &SqlSession, database: &str, cat: Catalogu
 /// Deletes these offers in one transaction. Leave out offers with limited sales ([`offer_delete_problem`]).
 pub async fn delete_offers(session: &SqlSession, database: &str, cat: Catalogue, ids: &[i64]) -> Result<u64> {
     let sql = format!("DELETE FROM {} WHERE id = ?", cat.items(database));
-    let statements: Vec<_> = ids.iter().map(|id| (sql.clone(), vec![SqlValue::Int(*id)])).collect();
-    let snapshot = snapshot_of(session, database, cat, &[], ids).await;
-    let changed = session.execute(&statements).await?.0;
+    let links = chat_style_links(session, database, cat, ids).await;
+    let mut statements: Vec<_> = ids.iter().map(|id| (sql.clone(), vec![SqlValue::Int(*id)])).collect();
+    statements.extend(unlink_statements(database, &links));
+    let mut snapshot = snapshot_of(session, database, cat, &[], ids).await;
+    journal::mark_chat_styles(&mut snapshot, &links);
+    let changed = session.execute(&statements).await?.0.saturating_sub(links.len() as u64);
     record(session, database, &format!("Deleted {} offers", ids.len()), snapshot).await;
     Ok(changed)
 }

@@ -201,6 +201,8 @@ struct State {
     furnidata_names: Arc<HashMap<String, String>>,
     /// The hotel's chat styles (chat_bubbles), read once per login.
     chat_styles: Arc<ChatStyles>,
+    /// The habbicons the loaded offers sell: offer id -> habbicon_id.
+    habbicons: Arc<HashMap<i64, i64>>,
     furni_asked: HashSet<i64>,
     panes: [Pane; 2],
     two: bool,
@@ -467,6 +469,32 @@ const HC_ICON: &[u8] = include_bytes!("../../assets/catalog/icons/hc_small.png")
 /// The key of a chat bubble among the server files fetched: a bubble image of the Octane client
 /// (src/assets/images/chat/chatbubbles).
 const BUBBLE_KEY: &str = "bubbles/";
+/// Octane's habbicon spritesheet and its map (public/habbicons/default).
+const HABBICON_KEY: &str = "habbicons/";
+
+/// Where a habbicon is on Octane's spritesheet (habbicons.json): its id, name and rectangle in pixels.
+#[derive(Debug, Clone, PartialEq)]
+struct HabbiconSprite {
+    name: String,
+    rect: [f32; 4],
+}
+
+/// The habbicons of habbicons.json by id.
+fn habbicon_sprites(json: &[u8]) -> HashMap<i64, HabbiconSprite> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(json) else { return HashMap::new() };
+    let number = |v: &serde_json::Value, k: &str| v.get(k).and_then(|n| n.as_f64());
+    value
+        .get("habbicons")
+        .and_then(|h| h.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|h| {
+            let id = h.get("id")?.as_i64()?;
+            let rect = [number(h, "x")? as f32, number(h, "y")? as f32, number(h, "width")? as f32, number(h, "height")? as f32];
+            Some((id, HabbiconSprite { name: h.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(), rect }))
+        })
+        .collect()
+}
 
 /// The hotel's chat styles: the style each offer sells (chat_bubbles.catalog_item_id) and their names.
 #[derive(Default)]
@@ -682,6 +710,10 @@ struct Images {
     generation: u64,
     /// The chat styles sold by offer id (the window's [`State::chat_styles`], none in the Builders Club warehouse).
     chat_styles: Arc<ChatStyles>,
+    /// The habbicon each offer sells (offer id -> habbicon id), as [`State::habbicons`].
+    habbicons: Arc<HashMap<i64, i64>>,
+    /// habbicons.json once fetched.
+    habbicon_sprites: Option<HashMap<i64, HabbiconSprite>>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -707,6 +739,7 @@ impl Images {
         if self.generation != generation {
             self.generation = generation;
             self.server_files.clear();
+            self.habbicon_sprites = None;
             self.loader.forget("server:");
         }
         for (key, bytes) in fetched {
@@ -748,6 +781,25 @@ impl Images {
     /// The Habbo Club marker.
     fn hc(&mut self) -> Option<egui::TextureHandle> {
         self.loader.get("embedded:hc_small", || Source::Bytes(Arc::new(HC_ICON.to_vec())))
+    }
+
+    /// The spritesheet and where habbicon `id` is on it, from the Octane client on the server.
+    fn habbicon(&mut self, id: i64) -> Option<(egui::TextureHandle, HabbiconSprite)> {
+        if self.habbicon_sprites.is_none() {
+            let key = format!("{HABBICON_KEY}habbicons.json");
+            match self.server_files.get(&key) {
+                None => {
+                    if !self.wanted.contains(&key) {
+                        self.wanted.push(key);
+                    }
+                    return None;
+                }
+                Some(bytes) => self.habbicon_sprites = Some(bytes.as_deref().map(|b| habbicon_sprites(b)).unwrap_or_default()),
+            }
+        }
+        let sprite = self.habbicon_sprites.as_ref()?.get(&id)?.clone();
+        let sheet = self.server_copy(format!("{HABBICON_KEY}habbicons_spritesheet.png"))?;
+        Some((sheet, sprite))
     }
 
     /// The picture of a chat style, from the Octane client on the server.
@@ -1016,10 +1068,17 @@ impl Ctl {
     async fn load_offers(&self, page: i64) {
         let Some((generation, session, database)) = self.session() else { return };
         let loaded = catalog_admin::load_offers(&session, &database, self.cat(), page).await;
+        let habbicons = if self.cat() == Catalogue::Normal { catalog_admin::habbicon_ids(&session, &database, page).await } else { HashMap::new() };
         self.with(generation, |s| {
             s.loading.remove(&page);
             match loaded {
                 Ok(offers) => {
+                    let mut all = (*s.habbicons).clone();
+                    for offer in &offers {
+                        all.remove(&offer.id);
+                    }
+                    all.extend(habbicons);
+                    s.habbicons = Arc::new(all);
                     s.offers.insert(page, offers);
                 }
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
@@ -1423,6 +1482,7 @@ impl Ctl {
         let icons = aio_remote::octane::gamedata_path("icons");
         let bubbles = format!("{}/src/assets/images/chat/chatbubbles", aio_remote::octane::octane());
         let wallet = format!("{}/images/wallet", aio_remote::octane::gamedata().trim_end_matches('/'));
+        let habbicons = format!("{}/public/habbicons/default", aio_remote::octane::octane());
         // A furni icon's key starts with ICON_KEY, a chat bubble's with BUBBLE_KEY; the others are files of
         // c_images/catalogue.
         let remote = |key: &str| {
@@ -1432,6 +1492,8 @@ impl Ctl {
                 format!("{bubbles}/{file}")
             } else if let Some(file) = key.strip_prefix(WALLET_KEY) {
                 format!("{wallet}/{file}")
+            } else if let Some(file) = key.strip_prefix(HABBICON_KEY) {
+                format!("{habbicons}/{file}")
             } else {
                 format!("{folder}/{key}")
             }
@@ -1867,6 +1929,7 @@ impl View for CatalogExplorerView {
             self.images.wanted.clear();
             self.images.take_fetched(s.generation, &s.fetched);
             self.images.chat_styles = if s.cat == Catalogue::Normal { s.chat_styles.clone() } else { Arc::default() };
+            self.images.habbicons = if s.cat == Catalogue::Normal { s.habbicons.clone() } else { Arc::default() };
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
             picker_window(&ctx, palette, s, &mut self.images);
             html_window(&ctx, palette, s);
@@ -2227,14 +2290,22 @@ fn light_fields(ui: &mut egui::Ui) {
 /// on the screen's pixel grid, so the icons stay sharp at every display scale (125 %, 150 %, ...). An image larger
 /// than `room` is made smaller to fit.
 fn sharp_image(painter: &egui::Painter, texture: &egui::TextureHandle, center: egui::Pos2, room: egui::Vec2, zoom: u32) {
+    let [w, h] = texture.size().map(|v| v as f32);
+    sharp_part(painter, texture, [0.0, 0.0, w, h], center, room, zoom);
+}
+
+/// [`sharp_image`] of a part of a texture (x, y, width, height in its pixels), such as one sprite of a sheet.
+fn sharp_part(painter: &egui::Painter, texture: &egui::TextureHandle, part: [f32; 4], center: egui::Pos2, room: egui::Vec2, zoom: u32) {
     let ppp = painter.ctx().pixels_per_point();
-    let [w, h] = texture.size().map(|v| v.max(1) as f32);
+    let [tw, th] = texture.size().map(|v| v.max(1) as f32);
+    let (w, h) = (part[2].max(1.0), part[3].max(1.0));
     let fits = ((room.x * ppp) / w).min((room.y * ppp) / h);
     let factor = if fits >= 1.0 { fits.floor().clamp(1.0, zoom.max(1) as f32) } else { fits };
     let size = egui::vec2(w * factor / ppp, h * factor / ppp);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let min = egui::pos2(snap(center.x - size.x / 2.0), snap(center.y - size.y / 2.0));
-    painter.image(texture.id(), egui::Rect::from_min_size(min, size), uv(), Color32::WHITE);
+    let uv = egui::Rect::from_min_size(egui::pos2(part[0] / tw, part[1] / th), egui::vec2(w / tw, h / th));
+    painter.image(texture.id(), egui::Rect::from_min_size(min, size), uv, Color32::WHITE);
 }
 
 fn uv() -> egui::Rect {
@@ -3767,6 +3838,15 @@ fn select(pane: &mut Pane, offers: &[Offer], id: i64, ctx: &egui::Context) {
 /// The furni's icon centred in `rect` (at its own size, or smaller to fit), or its initials while there is none. A
 /// chat style offer shows its bubble, or its style number while there is none.
 fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images, furni: Option<&Furni>, offer: &Offer, rect: egui::Rect, zoom: u32) {
+    if let Some(id) = images.habbicons.get(&offer.id).copied() {
+        match images.habbicon(id) {
+            Some((sheet, sprite)) => sharp_part(painter, &sheet, sprite.rect, rect.center(), rect.size(), zoom),
+            None => {
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{id}"), egui::FontId::proportional(15.0), game::MUTED);
+            }
+        }
+        return;
+    }
     if let Some(style) = chat_style(offer, &images.chat_styles) {
         match images.bubble(style) {
             // Twice what a furni may grow to: a bubble is small; the room it has still limits it.
@@ -3901,7 +3981,13 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
     painter.rect_filled(preview, CornerRadius::same(6), game::page_bar());
     draw_furni(painter, ctx, images, furni, offer, preview.shrink(6.0), 2);
     let x = preview.right() + 12.0;
-    let name = offer_name(offer, furni, &images.chat_styles);
+    let name = match images.habbicons.get(&offer.id).copied() {
+        Some(id) => {
+            let sprite = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
+            tf("Habbicon {name} #{id}", &[("name", &sprite), ("id", &id.to_string())])
+        }
+        None => offer_name(offer, furni, &images.chat_styles),
+    };
     painter.text(egui::pos2(x, rect.top() + 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), game::TEXT);
     let mut facts = vec![offer.catalog_name.clone(), format!("{} {}", t("offer"), offer.id)];
     if let Some(style) = style {
@@ -4328,6 +4414,15 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn habbicons_json_maps_each_id_to_its_sprite() {
+        let json = br#"{"habbicons":[{"x":42,"y":84,"id":29,"name":"duck_happy","dir":-1,"width":42,"height":40},{"id":"bad"}],"collectionIcons":[]}"#;
+        let sprites = habbicon_sprites(json);
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[&29], HabbiconSprite { name: "duck_happy".into(), rect: [42.0, 84.0, 42.0, 40.0] });
+        assert!(habbicon_sprites(b"not json").is_empty());
     }
 
     #[test]

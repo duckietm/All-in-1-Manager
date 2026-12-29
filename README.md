@@ -1776,7 +1776,8 @@ page (the other offers stay); on one offer it sorts the whole page. Undo puts th
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
-`c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
+`c_images/catalogue` the same way, for the page tree and the tabs. A habbicon offer (`habbicon_id` above 0) shows its habbicon, cut from Octane's
+`public/habbicons/default/habbicons_spritesheet.png` where `habbicons.json` places it, and its name in the info box. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
 (`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
 (`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the
 chat bubbles a new offer can sell: the client's purchasable built-in styles and the hotel's own `chat_bubbles`, not the

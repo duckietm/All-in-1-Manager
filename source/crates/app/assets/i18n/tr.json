@@ -1316,6 +1316,7 @@
   "HTML the client does not show was taken out of {columns}.": "İstemcinin göstermediği HTML {columns} içinden çıkarıldı.",
   "HTTP/HTTPS only from Cloudflare": "HTTP/HTTPS yalnızca Cloudflare'den",
   "HTTP/HTTPS open": "HTTP/HTTPS açık",
+  "Habbicon {name} #{id}": "Habbicon {name} #{id}",
   "Habbo Club": "Habbo Club",
   "Habbo Club gifts": "Habbo Club hediyeleri",
   "Habbo Club only": "Yalnızca Habbo Club",

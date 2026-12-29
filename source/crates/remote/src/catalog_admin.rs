@@ -624,6 +624,13 @@ pub async fn load_offers(session: &SqlSession, database: &str, cat: Catalogue, p
     Ok(rows.iter().map(|row| offer_from_row(row)).collect())
 }
 
+/// The habbicons the offers of a page sell: offer id -> habbicon_id (above 0). Empty where catalog_items has no
+/// habbicon_id column (a database from before habbicons), as the emulator then sells none.
+pub async fn habbicon_ids(session: &SqlSession, database: &str, page_id: i64) -> std::collections::HashMap<i64, i64> {
+    let sql = format!("SELECT id, habbicon_id FROM {} WHERE page_id = ? AND habbicon_id > 0", Catalogue::Normal.items(database));
+    session.select(&sql, vec![SqlValue::Int(page_id)]).await.unwrap_or_default().iter().map(|row| (int(row.first()), int(row.get(1)))).collect()
+}
+
 /// A row of chat_bubbles: a chat style, its name and the offer (catalog_items id) that sells it, 0 when none.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChatBubble {

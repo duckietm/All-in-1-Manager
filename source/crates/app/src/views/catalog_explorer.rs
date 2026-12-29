@@ -3128,7 +3128,8 @@ fn select(pane: &mut Pane, offers: &[Offer], id: i64, ctx: &egui::Context) {
 fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images, furni: Option<&Furni>, offer: &Offer, rect: egui::Rect, zoom: u32) {
     if let Some(style) = chat_style(offer, &images.chat_styles) {
         match images.bubble(style) {
-            Some(texture) => sharp_image(painter, &texture, rect.center(), rect.size(), zoom),
+            // Twice what a furni may grow to: a bubble is small; the room it has still limits it.
+            Some(texture) => sharp_image(painter, &texture, rect.center(), rect.size(), zoom * 2),
             None => {
                 painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{style}"), egui::FontId::proportional(15.0), game::MUTED);
             }
@@ -3165,11 +3166,13 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
         return;
     };
     let furni = first_furni(offer).and_then(|id| s.furni.get(&id));
-    let preview = egui::Rect::from_min_size(rect.left_top() + egui::vec2(8.0, 8.0), egui::vec2(height - 16.0, height - 16.0));
+    let style = chat_style(offer, &images.chat_styles);
+    // A chat bubble is wide: its preview too, so the bubble shows at twice its size (63 pixels wide at most).
+    let width = if style.is_some() { 150.0 } else { height - 16.0 };
+    let preview = egui::Rect::from_min_size(rect.left_top() + egui::vec2(8.0, 8.0), egui::vec2(width, height - 16.0));
     painter.rect_filled(preview, CornerRadius::same(6), game::page_bar());
     draw_furni(painter, ctx, images, furni, offer, preview.shrink(6.0), 2);
     let x = preview.right() + 12.0;
-    let style = chat_style(offer, &images.chat_styles);
     let name = offer_name(offer, furni, &images.chat_styles);
     painter.text(egui::pos2(x, rect.top() + 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), game::TEXT);
     let mut facts = vec![offer.catalog_name.clone(), format!("{} {}", t("offer"), offer.id)];

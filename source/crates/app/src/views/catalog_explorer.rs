@@ -649,6 +649,7 @@ enum Action {
     OpenChatStylePicker(i64),
     OpenOfferChange { ids: Vec<i64>, page: i64 },
     OpenMoveOffers { ids: Vec<i64>, page: i64 },
+    SortByPrice { ids: Vec<i64>, page: i64, cheapest_first: bool },
     ChangeOffers,
     NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
@@ -1682,6 +1683,16 @@ impl Ctl {
         }
     }
 
+    /// Puts the page's offers in this order (Undo puts the old order back).
+    async fn sort_by_price(self, order: Vec<i64>, page: i64) {
+        if order.len() > 1 {
+            let ctl = self.clone();
+            self.place(order, page, None, false).await;
+            let generation = ctl.lock().generation;
+            ctl.with(generation, |s| s.status = Status { text: t("The offers are in the order of their price. Publish to show it in the hotel.").into(), error: false });
+        }
+    }
+
     async fn builder_find(&self) {
         let Some((generation, session, database)) = self.session() else { return };
         let Some((prefix, only_new)) = self.lock().builder.as_ref().map(|b| (b.prefix.trim().to_string(), b.only_new)) else { return };
@@ -1960,6 +1971,14 @@ impl View for CatalogExplorerView {
                 Action::DeletePage(id) => ctl.spawn(move |c| c.delete_page(id)),
                 Action::DeleteOffers { ids, page } => ctl.spawn(move |c| c.delete_offers(ids, page)),
                 Action::SortByName(page) => ctl.spawn(move |c| c.sort_by_name(page)),
+                Action::SortByPrice { ids, page, cheapest_first } => {
+                    let order = self.state.lock().offers.get(&page).map(|offers| sorted_by_price(offers, &ids, cheapest_first)).unwrap_or_default();
+                    if self.state.lock().sample {
+                        sample_place(&mut self.state.lock(), &order, page, None, false);
+                    } else {
+                        ctl.spawn(move |c| c.sort_by_price(order, page));
+                    }
+                }
                 Action::OpenBuilder(parent) => {
                     let mut s = self.state.lock();
                     s.builder = Some(Builder { parent, caption: String::new(), prefix: String::new(), only_new: true, price: s.new_price, found: None });
@@ -2467,6 +2486,21 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             if ui.button(label).clicked() {
                                 actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id });
                                 ui.close_menu();
+                            }
+                            if s.cat == Catalogue::Normal {
+                                // The selection among its own places, or the whole page for one offer.
+                                let sorted: Vec<i64> = if ids.len() > 1 { ids.clone() } else { offers.iter().map(|o| o.id).collect() };
+                                let (cheap, dear) = if ids.len() > 1 {
+                                    (tf("Sort {count} offers by price, cheapest first", &[("count", &ids.len().to_string())]), tf("Sort {count} offers by price, most expensive first", &[("count", &ids.len().to_string())]))
+                                } else {
+                                    (t("Sort the page by price, cheapest first").to_string(), t("Sort the page by price, most expensive first").to_string())
+                                };
+                                for (label, cheapest_first) in [(cheap, true), (dear, false)] {
+                                    if ui.button(label).clicked() {
+                                        actions.push(Action::SortByPrice { ids: sorted.clone(), page: page_id, cheapest_first });
+                                        ui.close_menu();
+                                    }
+                                }
                             }
                             if s.cat == Catalogue::Normal && !s.sample {
                                 let label = if ids.len() > 1 { tf("Change price, amount and HC of {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Change price, amount and HC ...").to_string() };
@@ -3652,6 +3686,19 @@ fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> Stri
     }
 }
 
+/// The page's offers in their new order: the ones of `ids` by price (credits, then points, then name and id) in the
+/// places they had, the others where they are.
+fn sorted_by_price(offers: &[Offer], ids: &[i64], cheapest_first: bool) -> Vec<i64> {
+    let mut chosen: Vec<&Offer> = offers.iter().filter(|o| ids.contains(&o.id)).collect();
+    chosen.sort_by(|a, b| {
+        let price = |o: &Offer| (o.cost_credits, o.cost_points);
+        let by_price = if cheapest_first { price(a).cmp(&price(b)) } else { price(b).cmp(&price(a)) };
+        by_price.then(a.catalog_name.to_lowercase().cmp(&b.catalog_name.to_lowercase())).then(a.id.cmp(&b.id))
+    });
+    let mut next = chosen.into_iter();
+    offers.iter().map(|o| if ids.contains(&o.id) { next.next().map(|c| c.id).unwrap_or(o.id) } else { o.id }).collect()
+}
+
 /// The prices of an offer, as the client's catalogue shows them under a tile: the credits, then the points in their
 /// currency, each with its icon; a second price on its own line after a "+". Nothing for a free offer.
 fn offer_prices(offer: &Offer) -> Vec<(i64, i64)> {
@@ -4157,6 +4204,16 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn the_selection_is_sorted_by_price_in_its_own_places() {
+        let offer = |id: i64, credits: i64, points: i64| Offer { id, catalog_name: format!("o{id}"), cost_credits: credits, cost_points: points, ..Offer::default() };
+        let page = [offer(1, 20, 0), offer(2, 99, 0), offer(3, 5, 0), offer(4, 5, 100), offer(5, 1, 0)];
+        // 2 and 5 stay; 1, 3 and 4 share their three places by price.
+        assert_eq!(sorted_by_price(&page, &[1, 3, 4], true), [3, 2, 4, 1, 5]);
+        assert_eq!(sorted_by_price(&page, &[1, 3, 4], false), [1, 2, 4, 3, 5]);
+        assert_eq!(sorted_by_price(&page, &[1, 2, 3, 4, 5], true), [5, 3, 4, 1, 2]);
     }
 
     #[test]

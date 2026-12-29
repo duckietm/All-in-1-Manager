@@ -1123,10 +1123,12 @@ const syncUiTexts = () => {
     if (refreshed.changed.length) notes.push(`${refreshed.changed.length} text(s) Octane reworded, you had not changed them: ${list(refreshed.changed.map(c => c.split(':')[0]))}`);
     const reworded = refreshComments(refreshed.text, example, history.comments);
     if (reworded.changed.length) notes.push(`${reworded.changed.length} comment(s) Octane reworded: ${list(reworded.changed)}`);
+    const pruned = removeDroppedKeys(reworded.text, example, history);
+    if (pruned.removed.length) notes.push(`${pruned.removed.length} text(s) Octane dropped, you had not changed them, taken out: ${list(pruned.removed)}`);
     if (!notes.length) { console.log(`  ${name} (${language}): already up to date`); return; }
-    parse(target, reworded.text);
+    parse(target, pruned.text);
     fs.copyFileSync(target, `${target}.bak-${stamp()}`);
-    fs.writeFileSync(target, reworded.text);
+    fs.writeFileSync(target, pruned.text);
     console.log(`  ${name} (${language}): updated (old file kept as .bak-<time>)`);
     for (const note of notes) console.log(`    ${note}`);
 };
@@ -1339,15 +1341,29 @@ const addMissingKeys = (text, example, prefix = '') => {
         if (mine.close < 0) break;
         if (mine.byKey.has(entry.key)) continue;
         const block = entry.block.replace(/^\n+/, '');
+        // The first entry of a section (its comment holds a // ---- heading) the text already has: it goes right
+        // under that heading, which stays where it is.
+        const comment = commentAbove(example, entry);
+        if (/\/\/\s*-{4,}/.test(comment.raw)) {
+            const holder = mine.entries.find(e => commentAbove(text, e).normal === comment.normal);
+            if (holder) {
+                const under = commentAbove(text, holder).end;
+                text = `${text.slice(0, under)}${example.slice(comment.end, entry.end)},\n${text.slice(under)}`;
+                added.push(prefix + entry.key);
+                continue;
+            }
+        }
+        // A blank line before it where the example has one (UITexts lists its texts without).
+        const sep = n > 0 ? (/\n[ \t]*\n/.test(example.slice(theirs[n - 1].end, entry.start)) ? '\n\n' : '\n') : gap;
         let previous = null;
         for (let p = n - 1; p >= 0 && !previous; p--) previous = mine.byKey.get(theirs[p].key) || null;
         if (previous) {
             if (previous.comma) {
                 const at = text.indexOf(',', previous.end) + 1;
                 // A comma after it: another entry follows, or the file ends its last entry with one too.
-                text = `${text.slice(0, at)}${gap}${block},${text.slice(at)}`;
+                text = `${text.slice(0, at)}${sep}${block},${text.slice(at)}`;
             } else {
-                text = `${text.slice(0, previous.end)},${gap}${block}${text.slice(previous.end)}`;
+                text = `${text.slice(0, previous.end)},${sep}${block}${text.slice(previous.end)}`;
             }
         } else if (mine.entries.length) {
             const first = mine.entries[0];
@@ -1446,6 +1462,47 @@ const refreshComments = (text, example, comments, prefix = '') => {
         changed.push(...inner.changed);
     }
     return { text, changed };
+};
+
+// Takes out the entries the example no longer has whose value is one an older example had (the hotel never changed
+// them), with their comment; a section heading (// ----) above one stays when the entry after it stays. Entries the
+// hotel added or changed stay. Returns the new text and the keys taken out.
+const removeDroppedKeys = (text, example, history) => {
+    const theirs = new Set(jsoncEntries(example).entries.map(e => e.key));
+    const valueOf = slice => { try { return JSON.stringify(parse('', `{"v":${slice}}`).v); } catch { return undefined; } };
+    const scan = entriesOf();
+    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
+    const gone = new Set(dropped);
+    for (const key of dropped) {
+        const { entries } = scan(text);
+        const at = entries.findIndex(e => e.key === key);
+        const entry = entries[at], next = entries[at + 1], previous = entries[at - 1];
+        let start, end;
+        if (entry.comma) {
+            const comment = commentAbove(text, entry);
+            // The heading stays while a later entry of its section (up to the next heading) stays.
+            const isHeading = e => /\/\/\s*-{4,}/.test(commentAbove(text, e).raw);
+            let keep = false;
+            for (let n = at + 1; n < entries.length && !isHeading(entries[n]); n++) if (!gone.has(entries[n].key)) { keep = true; break; }
+            const heading = isHeading(entry) && keep;
+            start = heading ? comment.end : entry.start;
+            const comma = text.indexOf(',', entry.end);
+            const newline = text.indexOf('\n', comma);
+            end = newline < 0 ? comma + 1 : newline + 1;
+        } else if (previous) {
+            // The last entry: the comma of the one before goes with it.
+            start = previous.end;
+            end = entry.end;
+        } else {
+            start = entry.start;
+            end = entry.end;
+        }
+        let after = text.slice(end);
+        // No two blank lines where a whole section went.
+        if (/\n[ \t]*\n$/.test(text.slice(0, start)) && /^[ \t]*\n/.test(after)) after = after.replace(/^[ \t]*\n/, '');
+        text = text.slice(0, start) + after;
+    }
+    return { text, removed: dropped };
 };
 
 // A setting the hotel still has at a value an older example gave it (so the hotel never chose it) takes the newer

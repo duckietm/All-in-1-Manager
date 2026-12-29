@@ -1648,7 +1648,7 @@ mod tests {
             format!(
                 r#"const SCRIPT = {script};
 const take = name => {{ const at = SCRIPT.indexOf(`const ${{name}} = `); return SCRIPT.slice(at, SCRIPT.indexOf('\n}};', at) + 3); }};
-const {{ renameOldKeys, addMissingKeys }} = new Function(`${{take('jsoncEntries')}}\n${{take('entriesOf')}}\n${{take('renameOldKeys')}}\n${{take('addMissingKeys')}}\nreturn {{ renameOldKeys, addMissingKeys }};`)();
+const {{ renameOldKeys, addMissingKeys }} = new Function(`${{take('jsoncEntries')}}\n${{take('entriesOf')}}\n${{take('renameOldKeys')}}\n${{take('commentAbove')}}\n${{take('addMissingKeys')}}\nreturn {{ renameOldKeys, addMissingKeys }};`)();
 const renames = new Map([
     ['hc.disabled', {{ key: 'hc.enabled', inverted: true }}],
     ['chat.styles.disabled', {{ key: 'chat.styles.excluded' }}],

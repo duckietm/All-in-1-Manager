@@ -873,10 +873,12 @@ const syncUiTexts = () => {
     if (refreshed.changed.length) notes.push(`${refreshed.changed.length} text(s) Octane reworded, you had not changed them: ${list(refreshed.changed.map(c => c.split(':')[0]))}`);
     const reworded = refreshComments(refreshed.text, example, history.comments);
     if (reworded.changed.length) notes.push(`${reworded.changed.length} comment(s) Octane reworded: ${list(reworded.changed)}`);
+    const pruned = removeDroppedKeys(reworded.text, example, history);
+    if (pruned.removed.length) notes.push(`${pruned.removed.length} text(s) Octane dropped, you had not changed them, taken out: ${list(pruned.removed)}`);
     if (!notes.length) { console.log(`  ${name} (${language}): already up to date`); return; }
-    parse(target, reworded.text);
+    parse(target, pruned.text);
     fs.copyFileSync(target, `${target}.bak-${stamp()}`);
-    fs.writeFileSync(target, reworded.text);
+    fs.writeFileSync(target, pruned.text);
     console.log(`  ${name} (${language}): updated (old file kept as .bak-<time>)`);
     for (const note of notes) console.log(`    ${note}`);
 };
@@ -1089,15 +1091,29 @@ const addMissingKeys = (text, example, prefix = '') => {
         if (mine.close < 0) break;
         if (mine.byKey.has(entry.key)) continue;
         const block = entry.block.replace(/^\n+/, '');
+        // The first entry of a section (its comment holds a // ---- heading) the text already has: it goes right
+        // under that heading, which stays where it is.
+        const comment = commentAbove(example, entry);
+        if (/\/\/\s*-{4,}/.test(comment.raw)) {
+            const holder = mine.entries.find(e => commentAbove(text, e).normal === comment.normal);
+            if (holder) {
+                const under = commentAbove(text, holder).end;
+                text = `${text.slice(0, under)}${example.slice(comment.end, entry.end)},\n${text.slice(under)}`;
+                added.push(prefix + entry.key);
+                continue;
+            }
+        }
+        // A blank line before it where the example has one (UITexts lists its texts without).
+        const sep = n > 0 ? (/\n[ \t]*\n/.test(example.slice(theirs[n - 1].end, entry.start)) ? '\n\n' : '\n') : gap;
         let previous = null;
         for (let p = n - 1; p >= 0 && !previous; p--) previous = mine.byKey.get(theirs[p].key) || null;
         if (previous) {
             if (previous.comma) {
                 const at = text.indexOf(',', previous.end) + 1;
                 // A comma after it: another entry follows, or the file ends its last entry with one too.
-                text = `${text.slice(0, at)}${gap}${block},${text.slice(at)}`;
+                text = `${text.slice(0, at)}${sep}${block},${text.slice(at)}`;
             } else {
-                text = `${text.slice(0, previous.end)},${gap}${block}${text.slice(previous.end)}`;
+                text = `${text.slice(0, previous.end)},${sep}${block}${text.slice(previous.end)}`;
             }
         } else if (mine.entries.length) {
             const first = mine.entries[0];
@@ -1196,6 +1212,47 @@ const refreshComments = (text, example, comments, prefix = '') => {
         changed.push(...inner.changed);
     }
     return { text, changed };
+};
+
+// Takes out the entries the example no longer has whose value is one an older example had (the hotel never changed
+// them), with their comment; a section heading (// ----) above one stays when the entry after it stays. Entries the
+// hotel added or changed stay. Returns the new text and the keys taken out.
+const removeDroppedKeys = (text, example, history) => {
+    const theirs = new Set(jsoncEntries(example).entries.map(e => e.key));
+    const valueOf = slice => { try { return JSON.stringify(parse('', `{"v":${slice}}`).v); } catch { return undefined; } };
+    const scan = entriesOf();
+    const dropped = scan(text).entries.filter(e => !theirs.has(e.key) && history.get(e.key)?.has(valueOf(text.slice(e.valueStart, e.end)))).map(e => e.key);
+    const gone = new Set(dropped);
+    for (const key of dropped) {
+        const { entries } = scan(text);
+        const at = entries.findIndex(e => e.key === key);
+        const entry = entries[at], next = entries[at + 1], previous = entries[at - 1];
+        let start, end;
+        if (entry.comma) {
+            const comment = commentAbove(text, entry);
+            // The heading stays while a later entry of its section (up to the next heading) stays.
+            const isHeading = e => /\/\/\s*-{4,}/.test(commentAbove(text, e).raw);
+            let keep = false;
+            for (let n = at + 1; n < entries.length && !isHeading(entries[n]); n++) if (!gone.has(entries[n].key)) { keep = true; break; }
+            const heading = isHeading(entry) && keep;
+            start = heading ? comment.end : entry.start;
+            const comma = text.indexOf(',', entry.end);
+            const newline = text.indexOf('\n', comma);
+            end = newline < 0 ? comma + 1 : newline + 1;
+        } else if (previous) {
+            // The last entry: the comma of the one before goes with it.
+            start = previous.end;
+            end = entry.end;
+        } else {
+            start = entry.start;
+            end = entry.end;
+        }
+        let after = text.slice(end);
+        // No two blank lines where a whole section went.
+        if (/\n[ \t]*\n$/.test(text.slice(0, start)) && /^[ \t]*\n/.test(after)) after = after.replace(/^[ \t]*\n/, '');
+        text = text.slice(0, start) + after;
+    }
+    return { text, removed: dropped };
 };
 
 // A setting the hotel still has at a value an older example gave it (so the hotel never chose it) takes the newer
@@ -1660,7 +1717,7 @@ console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, 
             format!(
                 r#"const SCRIPT = {script};
 const take = name => {{ const at = SCRIPT.indexOf(`const ${{name}} = `); return SCRIPT.slice(at, SCRIPT.indexOf('\n}};', at) + 3); }};
-const {{ addMissingKeys, refreshDefaults, refreshComments, refreshValues }} = new Function(`const parse = (f, t) => JSON.parse(t.replace(/^\\s*\\/\\/.*$/gm, ''));\n${{take('jsoncEntries')}}\n${{take('entriesOf')}}\n${{take('addMissingKeys')}}\n${{take('commentAbove')}}\n${{take('refreshComments')}}\n${{take('refreshDefaults')}}\nconst isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);\n${{take('refreshValues')}}\nreturn {{ addMissingKeys, refreshDefaults, refreshComments, refreshValues }};`)();
+const {{ addMissingKeys, refreshDefaults, refreshComments, refreshValues, removeDroppedKeys }} = new Function(`const parse = (f, t) => JSON.parse(t.replace(/^\\s*\\/\\/.*$/gm, ''));\n${{take('jsoncEntries')}}\n${{take('entriesOf')}}\n${{take('addMissingKeys')}}\n${{take('commentAbove')}}\n${{take('refreshComments')}}\n${{take('refreshDefaults')}}\nconst isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);\n${{take('refreshValues')}}\n${{take('removeDroppedKeys')}}\nreturn {{ addMissingKeys, refreshDefaults, refreshComments, refreshValues, removeDroppedKeys }};`)();
 const hotel = '{{\n    // Old words.\n    "catalog.links": {{\n        "hc.buy_hc": "habbo_club",\n        "pets.buy_food": "my_food"\n    }},\n\n    // Mine.\n    "motto.max.length": 50,\n\n    "room.zoom": false\n}}\n';
 const example = '{{\n    // New words,\n    // on two lines.\n    "catalog.links": {{\n        "hc.buy_hc": "hc_membership|habbo_club",\n        "avatar.costumes": "costumes",\n        "pets.buy_food": "pet_accessories"\n    }},\n\n    // Motto.\n    "motto.max.length": 38,\n\n    // Zoom.\n    "room.zoom": true\n}}\n';
 const history = new Map([['catalog.links.hc.buy_hc', new Set(['"habbo_club"'])], ['catalog.links.pets.buy_food', new Set(['"pet_food"'])], ['motto.max.length', new Set(['38'])], ['room.zoom', new Set(['false'])]]);
@@ -1672,7 +1729,13 @@ const values = JSON.parse(reworded.text.replace(/^\s*\/\/.*$/gm, ''));
 // The same for a .json file (client-mode.json): parsed values, no comments.
 const json = [];
 const plain = refreshValues({{ mode: 'new', links: {{ a: 'x2', b: 'y2' }} }}, {{ mode: 'old', links: {{ a: 'x1', b: 'mine' }}, extra: 1 }}, new Map([['mode', new Set(['"old"'])], ['links.a', new Set(['"x1"'])], ['links.b', new Set(['"y1"'])]]), json);
-console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values, reworded: reworded.changed, text: reworded.text, plain, json }}));
+// UITexts: texts Octane dropped go unless changed; a section heading stays while a text under it stays.
+const texts = '{{\n    // ----\n    // game\n    // ----\n    "game.a": "A",\n    "game.b": "Mine",\n\n    // ----\n    // radio\n    // ----\n    "radio.a": "R",\n\n    // ----\n    // zoo\n    // ----\n    "zoo.a": "Z",\n    "zoo.b": "Old"\n}}\n';
+const now = '{{\n    // ----\n    // zoo\n    // ----\n    "zoo.a": "Z",\n    "zoo.new": "N"\n}}\n';
+const said = new Map([['game.a', new Set(['"A"'])], ['game.b', new Set(['"B"'])], ['radio.a', new Set(['"R"'])], ['zoo.b', new Set(['"Old"'])]]);
+const pruned = removeDroppedKeys(texts, now, said);
+const grown = addMissingKeys(pruned.text, now);
+console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values, reworded: reworded.changed, text: reworded.text, plain, json, removed: pruned.removed, texts: grown.text }}));
 "#,
                 script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
             ),
@@ -1697,6 +1760,11 @@ console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, va
         assert!(text.contains("    // Mine.\n    \"motto.max.length\"") && text.contains("    // Zoom.\n    \"room.zoom\""), "{text}");
         assert_eq!(answer["plain"], serde_json::json!({ "mode": "new", "links": { "a": "x2", "b": "mine" }, "extra": 1 }));
         assert_eq!(answer["json"].as_array().unwrap().len(), 2);
+        assert_eq!(answer["removed"], serde_json::json!(["game.a", "radio.a", "zoo.b"]));
+        assert_eq!(
+            answer["texts"],
+            "{\n    // ----\n    // game\n    // ----\n    \"game.b\": \"Mine\",\n\n    // ----\n    // zoo\n    // ----\n    \"zoo.a\": \"Z\",\n    \"zoo.new\": \"N\"\n}\n"
+        );
     }
 
     /// node, where the machine running the tests has it; the step itself needs node on the server, not here.

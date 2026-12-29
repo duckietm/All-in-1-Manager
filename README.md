@@ -1768,7 +1768,9 @@ tick the columns that change (`cost_credits`, `cost_points`, `points_type`, `amo
 offer gets those values in one go, one operation in the catalogue history (so Undo there puts them back).
 **Move N offers to another page ...** opens a page picker (search by name or id): the selection goes to the end of
 the page clicked, as dragging it onto that page in the tree does; tick *Copy instead* to keep them here too. **Copy N offers to a page ...** opens it
-as a copy straight away; a copy may also go on the page it is on. **Sort** sorts the selection by name (A to Z or Z to A, by the name shown: the furni's or
+as a copy straight away; a copy may also go on the page it is on. **Copy** (or Ctrl+C) remembers the selection; **Paste N offers here**
+(right-click a page's background, or an offer to put them before it) or Ctrl+V (onto the page of the window under the
+pointer) puts a copy of them there, LTD offers at 0 sold, with Undo. **Sort** sorts the selection by name (A to Z or Z to A, by the name shown: the furni's or
 the chat bubble's) or by price (cheapest or most expensive first: credits, then points), in the places it has on the
 page (the other offers stay); on one offer it sorts the whole page. Undo puts the old order back.
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have

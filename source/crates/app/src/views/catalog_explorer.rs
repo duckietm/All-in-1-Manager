@@ -159,6 +159,10 @@ struct State {
     html: Option<HtmlEditor>,
     /// The page builder (a new page with an offer per furni of a furni line).
     builder: Option<Builder>,
+    /// The window the pointer was last over (0 or 1): Ctrl+V pastes onto its page.
+    pointer_pane: Option<usize>,
+    /// The offers copied (Copy, Ctrl+C), for this connection: Paste puts a copy of them on a page.
+    clipboard: Option<OfferClipboard>,
     /// The selection that goes to another page, while the page picker is open.
     move_offers: Option<MoveOffers>,
     /// The selection whose prices, amount and HC change together, while that window is open.
@@ -1871,6 +1875,32 @@ impl View for CatalogExplorerView {
             chat_style_window(&ctx, palette, s, &mut self.images, &mut actions);
             offer_change_window(&ctx, palette, s, &mut self.images, &mut actions);
             move_offers_window(&ctx, palette, s, &mut self.images, &mut actions);
+            // Ctrl+C copies the offers selected in a window, Ctrl+V pastes a copy of them at the end of the page of the
+            // window under the pointer. The system clipboard carries a line naming them, which is how the paste key
+            // reaches the app; the paste itself takes the offers this connection copied.
+            let modal = s.editor.is_some() || s.builder.is_some() || s.move_offers.is_some() || s.offer_change.is_some() || s.chat_style_picker.is_some() || s.prompt.is_some();
+            if !modal && !ctx.wants_keyboard_input() {
+                let (copied, pasted) = ctx.input(|i| (i.events.iter().any(|e| matches!(e, egui::Event::Copy)), i.events.iter().any(|e| matches!(e, egui::Event::Paste(text) if text.starts_with(CLIPBOARD_MARK)))));
+                let count = if s.two { 2 } else { 1 };
+                let order: Vec<usize> = s.pointer_pane.into_iter().chain(0..count).filter(|i| *i < count).collect();
+                if copied {
+                    let selection = order.iter().map(|i| &s.panes[*i]).find(|p| !p.selected.is_empty() && p.page.is_some()).map(|p| (p.page.unwrap_or_default(), p.selected.clone()));
+                    if let Some((page, selected)) = selection {
+                        let ids: Vec<i64> = s.offers.get(&page).map(|o| o.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect()).unwrap_or_default();
+                        if !ids.is_empty() {
+                            ctx.copy_text(clipboard_text(&ids));
+                            copy_offers(s, ids);
+                        }
+                    }
+                }
+                if pasted {
+                    if let (Some(page), Some(ids)) = (order.first().and_then(|i| s.panes[*i].page), paste_ids(s)) {
+                        if s.page(page).is_some_and(|p| !is_front_page(p)) {
+                            actions.push(Action::Place { ids, page, before: None, copy: true });
+                        }
+                    }
+                }
+            }
             // The Delete key deletes the furni selected in a window (asks first).
             if s.editor.is_none() && s.builder.is_none() && !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 let count = if s.two { 2 } else { 1 };
@@ -2496,6 +2526,18 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                                 actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: false });
                                 ui.close_menu();
                             }
+                            let label = if ids.len() > 1 { tf("Copy {count} offers (Ctrl+C)", &[("count", &ids.len().to_string())]) } else { t("Copy (Ctrl+C)").to_string() };
+                            if ui.button(label).clicked() {
+                                ui.ctx().copy_text(clipboard_text(&ids));
+                                copy_offers(s, ids.clone());
+                                ui.close_menu();
+                            }
+                            if let Some(paste) = paste_ids(s) {
+                                if ui.button(tf("Paste {count} offers here", &[("count", &paste.len().to_string())])).clicked() {
+                                    actions.push(Action::Place { ids: paste, page: page_id, before: Some(offer.id), copy: true });
+                                    ui.close_menu();
+                                }
+                            }
                             let label = if ids.len() > 1 { tf("Copy {count} offers to a page ...", &[("count", &ids.len().to_string())]) } else { t("Copy to a page ...").to_string() };
                             if ui.button(label).clicked() {
                                 actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: true });
@@ -2577,9 +2619,20 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
         } else if area_response.dnd_hover_payload::<DragOffers>().is_some() || area_response.dnd_hover_payload::<DragFurni>().is_some() {
             ui.painter().rect_stroke(area, CornerRadius::same(6), Stroke::new(2.0_f32, game::DROP), egui::StrokeKind::Inside);
         }
-        if s.cat == Catalogue::Normal && !s.sample {
+        if area_response.contains_pointer() {
+            s.pointer_pane = Some(index);
+        }
+        let paste = paste_ids(s).filter(|_| !is_front_page(&page));
+        let chat_style = s.cat == Catalogue::Normal && !s.sample;
+        if paste.is_some() || chat_style {
             area_response.context_menu(|ui| {
-                if ui.button(t("New chat style offer ...")).clicked() {
+                if let Some(ids) = &paste {
+                    if ui.button(tf("Paste {count} offers here", &[("count", &ids.len().to_string())])).clicked() {
+                        actions.push(Action::Place { ids: ids.clone(), page: page_id, before: None, copy: true });
+                        ui.close_menu();
+                    }
+                }
+                if chat_style && ui.button(t("New chat style offer ...")).clicked() {
                     actions.push(Action::OpenChatStylePicker(page_id));
                     ui.close_menu();
                 }
@@ -3347,6 +3400,33 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     }
     ui.separator();
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
+}
+
+/// The offers copied, with the catalogue and connection they are of.
+#[derive(Debug, Clone, PartialEq)]
+struct OfferClipboard {
+    cat: Catalogue,
+    generation: u64,
+    ids: Vec<i64>,
+}
+
+/// What Ctrl+C puts on the system clipboard: a line that names the offers (so Ctrl+V reaches the app as a paste).
+const CLIPBOARD_MARK: &str = "all-in-1 catalogue offers:";
+
+fn clipboard_text(ids: &[i64]) -> String {
+    format!("{CLIPBOARD_MARK} {}", ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","))
+}
+
+fn copy_offers(s: &mut State, ids: Vec<i64>) {
+    s.status = Status { text: tf("{count} offers copied: Paste (Ctrl+V or right-click) puts a copy of them on a page.", &[("count", &ids.len().to_string())]), error: false };
+    s.clipboard = Some(OfferClipboard { cat: s.cat, generation: s.generation, ids });
+}
+
+/// The offers to paste here: copied in this catalogue, on this connection, and still there.
+fn paste_ids(s: &State) -> Option<Vec<i64>> {
+    let clip = s.clipboard.as_ref().filter(|c| c.cat == s.cat && c.generation == s.generation)?;
+    let ids: Vec<i64> = clip.ids.iter().copied().filter(|id| s.offers.values().flatten().any(|o| o.id == *id)).collect();
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// The page picker of a selection of offers: they go (or, with copy, a copy of them goes) to the end of the page clicked.
@@ -4263,6 +4343,20 @@ mod tests {
         let shown = |o: &Offer| ["", "Zebra", "apple", "Mango", "banana", "cherry"][o.id as usize].to_string();
         assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameUp, shown), [2, 4, 3, 1, 5]);
         assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameDown, shown), [1, 3, 4, 2, 5]);
+    }
+
+    #[test]
+    fn copied_offers_paste_only_in_their_own_catalogue_and_connection() {
+        let mut s = State { generation: 4, ..State::default() };
+        s.offers.insert(2, vec![Offer { id: 7, page_id: 2, ..Offer::default() }, Offer { id: 8, page_id: 2, ..Offer::default() }]);
+        copy_offers(&mut s, vec![7, 8, 99]);
+        assert_eq!(paste_ids(&s), Some(vec![7, 8]), "an offer deleted since is left out");
+        s.cat = Catalogue::Builders;
+        assert_eq!(paste_ids(&s), None);
+        s.cat = Catalogue::Normal;
+        s.generation = 5;
+        assert_eq!(paste_ids(&s), None, "another connection");
+        assert_eq!(clipboard_text(&[7, 8]), "all-in-1 catalogue offers: 7,8");
     }
 
     #[test]

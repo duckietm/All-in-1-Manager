@@ -1767,9 +1767,9 @@ currency icon from the hotel's `images/wallet/<type>.png`, the installer's own w
 tick the columns that change (`cost_credits`, `cost_points`, `points_type`, `amount`, `club_only`) and every selected
 offer gets those values in one go, one operation in the catalogue history (so Undo there puts them back).
 **Move N offers to another page ...** opens a page picker (search by name or id): the selection goes to the end of
-the page clicked, as dragging it onto that page in the tree does; tick *Copy instead* to keep them here too. **Sort N offers by price** (cheapest or most expensive first) puts the selection in
-order of credits, then points, in the places it has on the page (the other offers stay); on one offer it sorts the
-whole page. Undo puts the old order back.
+the page clicked, as dragging it onto that page in the tree does; tick *Copy instead* to keep them here too. **Sort** sorts the selection by name (A to Z or Z to A, by the name shown: the furni's or
+the chat bubble's) or by price (cheapest or most expensive first: credits, then points), in the places it has on the
+page (the other offers stay); on one offer it sorts the whole page. Undo puts the old order back.
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's

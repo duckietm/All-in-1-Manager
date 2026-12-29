@@ -649,7 +649,7 @@ enum Action {
     OpenChatStylePicker(i64),
     OpenOfferChange { ids: Vec<i64>, page: i64 },
     OpenMoveOffers { ids: Vec<i64>, page: i64 },
-    SortByPrice { ids: Vec<i64>, page: i64, cheapest_first: bool },
+    SortOffers { ids: Vec<i64>, page: i64, sort: OfferSort },
     ChangeOffers,
     NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
@@ -1684,12 +1684,16 @@ impl Ctl {
     }
 
     /// Puts the page's offers in this order (Undo puts the old order back).
-    async fn sort_by_price(self, order: Vec<i64>, page: i64) {
+    async fn sort_offers(self, order: Vec<i64>, page: i64, sort: OfferSort) {
         if order.len() > 1 {
             let ctl = self.clone();
             self.place(order, page, None, false).await;
             let generation = ctl.lock().generation;
-            ctl.with(generation, |s| s.status = Status { text: t("The offers are in the order of their price. Publish to show it in the hotel.").into(), error: false });
+            let text = match sort {
+                OfferSort::NameUp | OfferSort::NameDown => t("The offers are in the order of their names. Publish to show it in the hotel."),
+                OfferSort::Cheapest | OfferSort::Dearest => t("The offers are in the order of their price. Publish to show it in the hotel."),
+            };
+            ctl.with(generation, |s| s.status = Status { text: text.into(), error: false });
         }
     }
 
@@ -1971,12 +1975,17 @@ impl View for CatalogExplorerView {
                 Action::DeletePage(id) => ctl.spawn(move |c| c.delete_page(id)),
                 Action::DeleteOffers { ids, page } => ctl.spawn(move |c| c.delete_offers(ids, page)),
                 Action::SortByName(page) => ctl.spawn(move |c| c.sort_by_name(page)),
-                Action::SortByPrice { ids, page, cheapest_first } => {
-                    let order = self.state.lock().offers.get(&page).map(|offers| sorted_by_price(offers, &ids, cheapest_first)).unwrap_or_default();
+                Action::SortOffers { ids, page, sort } => {
+                    let order = {
+                        let s = self.state.lock();
+                        // By the name the windows show (the furni's, the chat bubble's), as players read it.
+                        let named = |o: &Offer| offer_name(o, first_furni(o).and_then(|id| s.furni.get(&id)), &s.chat_styles);
+                        s.offers.get(&page).map(|offers| sorted_offers(offers, &ids, sort, named)).unwrap_or_default()
+                    };
                     if self.state.lock().sample {
                         sample_place(&mut self.state.lock(), &order, page, None, false);
                     } else {
-                        ctl.spawn(move |c| c.sort_by_price(order, page));
+                        ctl.spawn(move |c| c.sort_offers(order, page, sort));
                     }
                 }
                 Action::OpenBuilder(parent) => {
@@ -2487,21 +2496,34 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                                 actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id });
                                 ui.close_menu();
                             }
+                            // Sorting: the selection among its own places, or the whole page for one offer.
+                            let sorted: Vec<i64> = if ids.len() > 1 { ids.clone() } else { offers.iter().map(|o| o.id).collect() };
+                            let count = ids.len().to_string();
+                            let mut sorts = Vec::new();
+                            if ids.len() > 1 {
+                                sorts.push((tf("Sort {count} offers by name, A to Z", &[("count", &count)]), OfferSort::NameUp));
+                                sorts.push((tf("Sort {count} offers by name, Z to A", &[("count", &count)]), OfferSort::NameDown));
+                            } else {
+                                sorts.push((t("Sort the page by name, A to Z").to_string(), OfferSort::NameUp));
+                                sorts.push((t("Sort the page by name, Z to A").to_string(), OfferSort::NameDown));
+                            }
                             if s.cat == Catalogue::Normal {
-                                // The selection among its own places, or the whole page for one offer.
-                                let sorted: Vec<i64> = if ids.len() > 1 { ids.clone() } else { offers.iter().map(|o| o.id).collect() };
-                                let (cheap, dear) = if ids.len() > 1 {
-                                    (tf("Sort {count} offers by price, cheapest first", &[("count", &ids.len().to_string())]), tf("Sort {count} offers by price, most expensive first", &[("count", &ids.len().to_string())]))
+                                if ids.len() > 1 {
+                                    sorts.push((tf("Sort {count} offers by price, cheapest first", &[("count", &count)]), OfferSort::Cheapest));
+                                    sorts.push((tf("Sort {count} offers by price, most expensive first", &[("count", &count)]), OfferSort::Dearest));
                                 } else {
-                                    (t("Sort the page by price, cheapest first").to_string(), t("Sort the page by price, most expensive first").to_string())
-                                };
-                                for (label, cheapest_first) in [(cheap, true), (dear, false)] {
+                                    sorts.push((t("Sort the page by price, cheapest first").to_string(), OfferSort::Cheapest));
+                                    sorts.push((t("Sort the page by price, most expensive first").to_string(), OfferSort::Dearest));
+                                }
+                            }
+                            ui.menu_button(t("Sort"), |ui| {
+                                for (label, sort) in sorts {
                                     if ui.button(label).clicked() {
-                                        actions.push(Action::SortByPrice { ids: sorted.clone(), page: page_id, cheapest_first });
+                                        actions.push(Action::SortOffers { ids: sorted.clone(), page: page_id, sort });
                                         ui.close_menu();
                                     }
                                 }
-                            }
+                            });
                             if s.cat == Catalogue::Normal && !s.sample {
                                 let label = if ids.len() > 1 { tf("Change price, amount and HC of {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Change price, amount and HC ...").to_string() };
                                 if ui.button(label).clicked() {
@@ -3686,15 +3708,30 @@ fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> Stri
     }
 }
 
-/// The page's offers in their new order: the ones of `ids` by price (credits, then points, then name and id) in the
-/// places they had, the others where they are.
-fn sorted_by_price(offers: &[Offer], ids: &[i64], cheapest_first: bool) -> Vec<i64> {
-    let mut chosen: Vec<&Offer> = offers.iter().filter(|o| ids.contains(&o.id)).collect();
-    chosen.sort_by(|a, b| {
+/// How a selection of offers is sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfferSort {
+    NameUp,
+    NameDown,
+    Cheapest,
+    Dearest,
+}
+
+/// The page's offers in their new order: the ones of `ids` sorted in the places they had, the others where they are.
+/// By name (`name`: as the windows show it, case blind), or by price (credits, then points, then name); then by id.
+fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String) -> Vec<i64> {
+    let mut chosen: Vec<(&Offer, String)> = offers.iter().filter(|o| ids.contains(&o.id)).map(|o| (o, name(o).to_lowercase())).collect();
+    chosen.sort_by(|(a, a_name), (b, b_name)| {
         let price = |o: &Offer| (o.cost_credits, o.cost_points);
-        let by_price = if cheapest_first { price(a).cmp(&price(b)) } else { price(b).cmp(&price(a)) };
-        by_price.then(a.catalog_name.to_lowercase().cmp(&b.catalog_name.to_lowercase())).then(a.id.cmp(&b.id))
+        let first = match sort {
+            OfferSort::NameUp => a_name.cmp(b_name),
+            OfferSort::NameDown => b_name.cmp(a_name),
+            OfferSort::Cheapest => price(a).cmp(&price(b)).then(a_name.cmp(b_name)),
+            OfferSort::Dearest => price(b).cmp(&price(a)).then(a_name.cmp(b_name)),
+        };
+        first.then(a.id.cmp(&b.id))
     });
+    let chosen: Vec<&Offer> = chosen.into_iter().map(|(o, _)| o).collect();
     let mut next = chosen.into_iter();
     offers.iter().map(|o| if ids.contains(&o.id) { next.next().map(|c| c.id).unwrap_or(o.id) } else { o.id }).collect()
 }
@@ -4211,9 +4248,14 @@ mod tests {
         let offer = |id: i64, credits: i64, points: i64| Offer { id, catalog_name: format!("o{id}"), cost_credits: credits, cost_points: points, ..Offer::default() };
         let page = [offer(1, 20, 0), offer(2, 99, 0), offer(3, 5, 0), offer(4, 5, 100), offer(5, 1, 0)];
         // 2 and 5 stay; 1, 3 and 4 share their three places by price.
-        assert_eq!(sorted_by_price(&page, &[1, 3, 4], true), [3, 2, 4, 1, 5]);
-        assert_eq!(sorted_by_price(&page, &[1, 3, 4], false), [1, 2, 4, 3, 5]);
-        assert_eq!(sorted_by_price(&page, &[1, 2, 3, 4, 5], true), [5, 3, 4, 1, 2]);
+        let name = |o: &Offer| o.catalog_name.clone();
+        assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::Cheapest, name), [3, 2, 4, 1, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::Dearest, name), [1, 2, 4, 3, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4, 5], OfferSort::Cheapest, name), [5, 3, 4, 1, 2]);
+        // By the name shown, case blind.
+        let shown = |o: &Offer| ["", "Zebra", "apple", "Mango", "banana", "cherry"][o.id as usize].to_string();
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameUp, shown), [2, 4, 3, 1, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameDown, shown), [1, 3, 4, 2, 5]);
     }
 
     #[test]

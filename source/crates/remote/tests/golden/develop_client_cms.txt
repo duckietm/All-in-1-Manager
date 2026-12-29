@@ -630,7 +630,7 @@ if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
   fi
 fi
 echo "> /var/www/develop/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane' UI_TEXTS='' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');

@@ -416,7 +416,8 @@ fn configure_body_in(dirs: &ClientDirs, site: &WebAccessSettings, restore_login_
             ("base", &base),
             ("PermissionsScript", PERMISSIONS_SCRIPT),
             ("ExampleDir", examples),
-            ("UiTexts", &crate::ui_texts::target()),
+            // The live hotel's interface texts: not from a development client, which shares the gamedata.
+            ("UiTexts", &if *dirs == ClientDirs::production() { crate::ui_texts::target() } else { String::new() }),
         ],
     );
     fill(

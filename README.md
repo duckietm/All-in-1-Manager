@@ -1765,7 +1765,8 @@ The icons come from the downloaded assets (**Habbo assets** and the Nitro retro 
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
 `c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
-(`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. The furni names come from `items_base`; a furni whose `public_name`
+(`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
+(`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. The furni names come from `items_base`; a furni whose `public_name`
 is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
 game does (read once when the window connects; `items_base` is not changed). A description such as
 `wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.

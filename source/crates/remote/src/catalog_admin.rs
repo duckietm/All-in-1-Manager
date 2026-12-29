@@ -624,15 +624,29 @@ pub async fn load_offers(session: &SqlSession, database: &str, cat: Catalogue, p
     Ok(rows.iter().map(|row| offer_from_row(row)).collect())
 }
 
-/// The chat styles the catalogue sells, by the offer (catalog_items id) that sells them: chat_bubbles.catalog_item_id,
-/// which is what the emulator reads. Empty when the hotel has no such table or column.
-pub fn chat_style_offers_sql(database: &str) -> String {
-    format!("SELECT catalog_item_id, `type` FROM {}.chat_bubbles WHERE catalog_item_id > 0", quote(database))
+/// A row of chat_bubbles: a chat style, its name and the offer (catalog_items id) that sells it, 0 when none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatBubble {
+    pub style: u32,
+    pub name: String,
+    pub offer: i64,
 }
 
-pub async fn chat_style_offers(session: &SqlSession, database: &str) -> std::collections::HashMap<i64, u32> {
-    let Ok(rows) = session.select(&chat_style_offers_sql(database), Vec::new()).await else { return Default::default() };
-    rows.iter().filter_map(|row| Some((int(row.first()), u32::try_from(int(row.get(1))).ok()?))).collect()
+pub fn chat_bubbles_sql(database: &str, with_offer: bool) -> String {
+    let offer = if with_offer { "catalog_item_id" } else { "0" };
+    format!("SELECT `type`, name, {offer} FROM {}.chat_bubbles", quote(database))
+}
+
+/// The hotel's chat styles (chat_bubbles; catalog_item_id is what the emulator reads to sell one). Without that
+/// column, none is sold; without the table, there are none.
+pub async fn chat_bubbles(session: &SqlSession, database: &str) -> Vec<ChatBubble> {
+    let rows = match session.select(&chat_bubbles_sql(database, true), Vec::new()).await {
+        Ok(rows) => rows,
+        Err(_) => session.select(&chat_bubbles_sql(database, false), Vec::new()).await.unwrap_or_default(),
+    };
+    rows.iter()
+        .filter_map(|row| Some(ChatBubble { style: u32::try_from(int(row.first())).ok()?, name: text(row.get(1)), offer: int(row.get(2)) }))
+        .collect()
 }
 
 /// Saves the page; a new one (id 0) is added. Returns its id.

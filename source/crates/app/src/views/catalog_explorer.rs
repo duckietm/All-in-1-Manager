@@ -186,8 +186,8 @@ struct State {
     /// The names of the server's furnidata (FurnitureData.json), by lower-case class name: shown for a furni whose
     /// items_base public_name is only its class name (furni imported without a name, such as new Wired boxes).
     furnidata_names: Arc<HashMap<String, String>>,
-    /// The chat styles sold, by offer id (chat_bubbles.catalog_item_id), read once per login.
-    chat_styles: Arc<HashMap<i64, u32>>,
+    /// The hotel's chat styles (chat_bubbles), read once per login.
+    chat_styles: Arc<ChatStyles>,
     furni_asked: HashSet<i64>,
     panes: [Pane; 2],
     two: bool,
@@ -439,10 +439,52 @@ const ICON_KEY: &str = "icons/";
 /// (src/assets/images/chat/chatbubbles).
 const BUBBLE_KEY: &str = "bubbles/";
 
-/// The chat style an offer sells: the one chat_bubbles.catalog_item_id links to it (`linked`, by offer id), else for an
-/// offer without furni the catalog_name `chat_style_<style>`, as the hotel's chat_styles_catalog.sql names them.
-fn chat_style(offer: &Offer, linked: &HashMap<i64, u32>) -> Option<u32> {
-    if let Some(style) = linked.get(&offer.id).filter(|_| offer.id > 0) {
+/// The hotel's chat styles: the style each offer sells (chat_bubbles.catalog_item_id) and their names.
+#[derive(Default)]
+struct ChatStyles {
+    by_offer: HashMap<i64, u32>,
+    names: HashMap<u32, String>,
+}
+
+impl ChatStyles {
+    fn of(bubbles: Vec<catalog_admin::ChatBubble>) -> Self {
+        let mut styles = ChatStyles::default();
+        for bubble in bubbles {
+            if bubble.offer > 0 {
+                styles.by_offer.insert(bubble.offer, bubble.style);
+            }
+            if !bubble.name.trim().is_empty() {
+                styles.names.insert(bubble.style, bubble.name.trim().to_string());
+            }
+        }
+        styles
+    }
+
+    /// A style's name as the hotel's chat_bubbles has it, else the emulator's own, written as words ("DARK_YELLOW" ->
+    /// "Dark yellow"); None for a style without a name.
+    fn name(&self, style: u32) -> Option<String> {
+        let name = self.names.get(&style).map(String::as_str).or_else(|| BUILT_IN_CHAT_STYLES.iter().find(|(s, _)| *s == style).map(|(_, n)| *n))?;
+        let words = name.replace('_', " ").to_lowercase();
+        let mut chars = words.chars();
+        Some(chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default())
+    }
+}
+
+/// The emulator's built-in chat styles (RoomChatMessageBubbles), for a style the hotel's chat_bubbles does not name.
+const BUILT_IN_CHAT_STYLES: &[(u32, &str)] = &[
+    (0, "NORMAL"), (1, "ALERT"), (2, "BOT"), (3, "RED"), (4, "BLUE"), (5, "YELLOW"), (6, "GREEN"), (7, "BLACK"),
+    (8, "FORTUNE_TELLER"), (9, "ZOMBIE_ARM"), (10, "SKELETON"), (11, "LIGHT_BLUE"), (12, "PINK"), (13, "PURPLE"),
+    (14, "DARK_YELLOW"), (15, "DARK_BLUE"), (16, "HEARTS"), (17, "ROSES"), (18, "UNUSED"), (19, "PIG"), (20, "DOG"),
+    (21, "BLAZE_IT"), (22, "DRAGON"), (23, "STAFF"), (24, "BATS"), (25, "MESSENGER"), (26, "STEAMPUNK"), (27, "THUNDER"),
+    (28, "PARROT"), (29, "PIRATE"), (30, "BOT_GUIDE"), (31, "BOT_RENTABLE"), (32, "SCARY_THING"), (33, "FRANK"),
+    (34, "WIRED"), (35, "GOAT"), (36, "SANTA"), (37, "AMBASSADOR"), (38, "RADIO"), (130, "WIRED_TEAM_RED"),
+    (131, "WIRED_TEAM_BLUE"), (132, "WIRED_TEAM_YELLOW"), (133, "WIRED_TEAM_GREEN"),
+];
+
+/// The chat style an offer sells: the one chat_bubbles.catalog_item_id links to it (by offer id), else for an offer
+/// without furni the catalog_name `chat_style_<style>`, as the hotel's chat_styles_catalog.sql names them.
+fn chat_style(offer: &Offer, styles: &ChatStyles) -> Option<u32> {
+    if let Some(style) = styles.by_offer.get(&offer.id).filter(|_| offer.id > 0) {
         return Some(*style);
     }
     if first_furni(offer).is_some_and(|id| id > 0) {
@@ -567,7 +609,7 @@ struct Images {
     /// that was still being decoded is never taken for one of this server.
     generation: u64,
     /// The chat styles sold by offer id (the window's [`State::chat_styles`], none in the Builders Club warehouse).
-    chat_styles: Arc<HashMap<i64, u32>>,
+    chat_styles: Arc<ChatStyles>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -854,7 +896,7 @@ impl Ctl {
     /// The offers chat_bubbles links to a chat style, so a renamed one shows its bubble too.
     async fn load_chat_styles(&self) {
         let Some((generation, session, database)) = self.session() else { return };
-        let styles = catalog_admin::chat_style_offers(&session, &database).await;
+        let styles = ChatStyles::of(catalog_admin::chat_bubbles(&session, &database).await);
         self.with(generation, |s| s.chat_styles = Arc::new(styles));
     }
 
@@ -2191,7 +2233,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
                             painter.text(rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, "+", egui::FontId::proportional(11.0), game::accent());
                         }
-                        let response = response.on_hover_text(furni.as_ref().map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone()));
+                        let response = response.on_hover_text(offer_name(offer, furni.as_ref(), &images.chat_styles));
                         let bundle: Vec<i64> = catalog_admin::item_ids(&offer.item_ids).unwrap_or_default();
                         response.context_menu(|ui| {
                             if ui.button(t("Edit offer (catalog_items) ...")).clicked() {
@@ -3084,7 +3126,7 @@ fn select(pane: &mut Pane, offers: &[Offer], id: i64, ctx: &egui::Context) {
 /// The furni's icon centred in `rect` (at its own size, or smaller to fit), or its initials while there is none. A
 /// chat style offer shows its bubble, or its style number while there is none.
 fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images, furni: Option<&Furni>, offer: &Offer, rect: egui::Rect, zoom: u32) {
-    if let Some(style) = chat_style(offer, &images.chat_styles.clone()) {
+    if let Some(style) = chat_style(offer, &images.chat_styles) {
         match images.bubble(style) {
             Some(texture) => sharp_image(painter, &texture, rect.center(), rect.size(), zoom),
             None => {
@@ -3099,6 +3141,15 @@ fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images,
     } else {
         let initials: String = name.split(['_', '*', ' ']).filter(|p| !p.is_empty()).take(2).filter_map(|p| p.chars().next()).collect::<String>().to_uppercase();
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, initials, egui::FontId::proportional(15.0), game::MUTED);
+    }
+}
+
+/// An offer's name as the windows show it: the chat bubble it sells, else its furni's public_name, else its
+/// catalog_name.
+fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> String {
+    match chat_style(offer, styles) {
+        Some(style) => tf("Chat bubble {name}", &[("name", &styles.name(style).unwrap_or_else(|| format!("#{style}")))]),
+        None => furni.map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone()),
     }
 }
 
@@ -3118,9 +3169,13 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
     painter.rect_filled(preview, CornerRadius::same(6), game::page_bar());
     draw_furni(painter, ctx, images, furni, offer, preview.shrink(6.0), 2);
     let x = preview.right() + 12.0;
-    let name = furni.map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone());
+    let style = chat_style(offer, &images.chat_styles);
+    let name = offer_name(offer, furni, &images.chat_styles);
     painter.text(egui::pos2(x, rect.top() + 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), game::TEXT);
     let mut facts = vec![offer.catalog_name.clone(), format!("{} {}", t("offer"), offer.id)];
+    if let Some(style) = style {
+        facts.push(tf("chat style {number}", &[("number", &style.to_string())]));
+    }
     if let Some(furni) = furni {
         facts.push(format!("{} ({})", furni.item_name, furni.id));
     }
@@ -3539,15 +3594,20 @@ mod tests {
     #[test]
     fn chat_style_offers_show_their_bubble() {
         let offer = |name: &str, items: &str| Offer { catalog_name: name.into(), item_ids: items.into(), ..Offer::default() };
-        let none = HashMap::new();
+        let none = ChatStyles::default();
         assert_eq!(chat_style(&offer("chat_style_22", ""), &none), Some(22));
         assert_eq!(chat_style(&offer("Chat_Style_5", "0"), &none), Some(5));
         assert_eq!(chat_style(&offer("chat_style_22", "1234"), &none), None, "a furni");
         assert_eq!(chat_style(&offer("chat_bubble", ""), &none), None);
         // An offer chat_bubbles links to a style, whatever its name.
-        let linked = HashMap::from([(77, 24)]);
+        let linked = ChatStyles::of(vec![catalog_admin::ChatBubble { style: 24, name: String::new(), offer: 77 }, catalog_admin::ChatBubble { style: 200, name: "GOLD_SHINE".into(), offer: 0 }]);
         assert_eq!(chat_style(&Offer { id: 77, ..offer("Bats bubble", "") }, &linked), Some(24));
         assert_eq!(chat_style(&Offer { id: 78, ..offer("Bats bubble", "") }, &linked), None);
+        // Names: the hotel's, else the emulator's, as words.
+        assert_eq!(linked.name(200).as_deref(), Some("Gold shine"));
+        assert_eq!(linked.name(14).as_deref(), Some("Dark yellow"));
+        assert_eq!(linked.name(24).as_deref(), Some("Bats"));
+        assert_eq!(linked.name(999), None);
         assert_eq!((bubble_file(22).as_str(), bubble_file(31).as_str(), bubble_file(37).as_str()), ("bubble_22.png", "bubble_2.png", "bubble_35.png"));
     }
 

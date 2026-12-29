@@ -159,6 +159,8 @@ struct State {
     html: Option<HtmlEditor>,
     /// The page builder (a new page with an offer per furni of a furni line).
     builder: Option<Builder>,
+    /// The selection whose prices, amount and HC change together, while that window is open.
+    offer_change: Option<OfferChangeForm>,
     /// The page a new chat style offer goes on, and its price (credits, points, points type), while one is chosen.
     chat_style_picker: Option<(i64, (i64, i64, i64))>,
     /// The price a furni dragged from Without offer gets: credits, points, points type.
@@ -643,6 +645,8 @@ enum Action {
     SortByName(i64),
     OpenBuilder(i64),
     OpenChatStylePicker(i64),
+    OpenOfferChange { ids: Vec<i64>, page: i64 },
+    ChangeOffers,
     NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
     BuilderBuild,
@@ -1088,6 +1092,34 @@ impl Ctl {
             }
             Undo::Page(_) => self.load_pages().await,
         }
+    }
+
+    /// Writes the change window's columns to every offer of its selection, in one operation.
+    async fn change_offers(self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let Some(form) = self.lock().offer_change.clone() else { return };
+        let change = form.change();
+        if let Some(problem) = change.problem() {
+            self.with(generation, |s| s.status = Status { text: row_problem_text(&problem), error: true });
+            return;
+        }
+        self.with(generation, |s| {
+            s.busy = true;
+            s.offer_change = None;
+        });
+        let result = catalog_admin::change_offers(&session, &database, &form.ids, &change).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            s.status = match result {
+                Ok(_) => {
+                    s.unpublished = true;
+                    s.undo = None;
+                    Status { text: tf("{count} offers changed. Publish to show it in the hotel.", &[("count", &form.ids.len().to_string())]), error: false }
+                }
+                Err(error) => Status { text: error.to_string(), error: true },
+            };
+        });
+        self.load_offers(form.page).await;
     }
 
     /// A new offer at the end of the page that sells the chat style, pointed at in chat_bubbles.
@@ -1819,6 +1851,7 @@ impl View for CatalogExplorerView {
             translator_window(&ctx, palette, s, &mut actions);
             builder_window(&ctx, palette, s, &mut actions);
             chat_style_window(&ctx, palette, s, &mut self.images, &mut actions);
+            offer_change_window(&ctx, palette, s, &mut self.images, &mut actions);
             // The Delete key deletes the furni selected in a window (asks first).
             if s.editor.is_none() && s.builder.is_none() && !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 let count = if s.two { 2 } else { 1 };
@@ -1927,6 +1960,12 @@ impl View for CatalogExplorerView {
                     let mut s = self.state.lock();
                     s.builder = Some(Builder { parent, caption: String::new(), prefix: String::new(), only_new: true, price: s.new_price, found: None });
                 }
+                Action::OpenOfferChange { ids, page } => {
+                    let mut s = self.state.lock();
+                    let first = s.offers.get(&page).and_then(|o| o.iter().find(|o| ids.contains(&o.id))).cloned().unwrap_or_default();
+                    s.offer_change = Some(OfferChangeForm::of(ids, page, &first));
+                }
+                Action::ChangeOffers => ctl.spawn(|c| c.change_offers()),
                 Action::OpenChatStylePicker(page) => {
                     let mut s = self.state.lock();
                     s.chat_style_picker = Some((page, s.new_price));
@@ -2417,6 +2456,13 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             // The selection when this furni is in it, else this one.
                             let selected = &s.panes[index].selected;
                             let ids: Vec<i64> = if selected.contains(&offer.id) { offers.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect() } else { vec![offer.id] };
+                            if s.cat == Catalogue::Normal && !s.sample {
+                                let label = if ids.len() > 1 { tf("Change price, amount and HC of {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Change price, amount and HC ...").to_string() };
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::OpenOfferChange { ids: ids.clone(), page: page_id });
+                                    ui.close_menu();
+                                }
+                            }
                             let label = if ids.len() > 1 { tf("Delete {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Delete offer ...").to_string() };
                             if ui.button(label).clicked() {
                                 actions.push(Action::DeleteOffers { ids, page: page_id });
@@ -3230,6 +3276,99 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
 }
 
+/// The change window of a selection: per column whether it changes (ticked) and to what, filled in from the first
+/// offer.
+#[derive(Debug, Clone, PartialEq)]
+struct OfferChangeForm {
+    ids: Vec<i64>,
+    page: i64,
+    credits: (bool, i64),
+    points: (bool, i64),
+    points_type: (bool, i64),
+    amount: (bool, i64),
+    club_only: (bool, bool),
+}
+
+impl OfferChangeForm {
+    fn of(ids: Vec<i64>, page: i64, first: &Offer) -> Self {
+        OfferChangeForm {
+            ids,
+            page,
+            credits: (false, first.cost_credits),
+            points: (false, first.cost_points),
+            points_type: (false, first.points_type),
+            amount: (false, first.amount.max(1)),
+            club_only: (false, first.club_only),
+        }
+    }
+
+    fn change(&self) -> catalog_admin::OfferChange {
+        let pick = |(on, value): (bool, i64)| on.then_some(value);
+        catalog_admin::OfferChange {
+            cost_credits: pick(self.credits),
+            cost_points: pick(self.points),
+            points_type: pick(self.points_type),
+            amount: pick(self.amount),
+            club_only: self.club_only.0.then_some(self.club_only.1),
+        }
+    }
+}
+
+/// The change window: the ticked columns are written to every offer of the selection.
+fn offer_change_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let busy = s.busy;
+    let Some(form) = s.offer_change.as_mut() else { return };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-offer-change")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.label(RichText::new(tf("Change {count} offers", &[("count", &form.ids.len().to_string())])).size(17.0).strong());
+        ui.label(RichText::new(t("Tick what changes: every selected offer gets that value, the rest of each offer stays as it is.")).size(12.0).color(palette.muted));
+        ui.add_space(10.0);
+        egui::Grid::new("catalog-offer-change-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            for (label, field, max) in [
+                ("cost_credits", &mut form.credits, 1_000_000_000),
+                ("cost_points", &mut form.points, 1_000_000_000),
+                ("points_type", &mut form.points_type, 1000),
+                ("amount", &mut form.amount, 10_000),
+            ] {
+                ui.checkbox(&mut field.0, label);
+                ui.add_enabled(field.0, egui::DragValue::new(&mut field.1).range(if label == "amount" { 1 } else { 0 }..=max));
+                ui.end_row();
+            }
+            ui.checkbox(&mut form.club_only.0, "club_only");
+            ui.add_enabled(form.club_only.0, egui::Checkbox::new(&mut form.club_only.1, t("Habbo Club only")));
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        // The price the ticked columns give (an unticked one as the first offer has it).
+        let preview = Offer {
+            cost_credits: form.credits.1,
+            cost_points: form.points.1,
+            points_type: form.points_type.1,
+            ..Offer::default()
+        };
+        editor_prices(ui, images, &preview, form.club_only.1);
+        let change = form.change();
+        let problem = change.problem().map(|p| row_problem_text(&p));
+        if let Some(problem) = &problem {
+            ui.label(RichText::new(problem).size(12.0).color(palette.error_text));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let ready = !change.is_empty() && problem.is_none() && !busy;
+            if ui.add_enabled(ready, widgets::primary_button(&tf("Change {count} offers", &[("count", &form.ids.len().to_string())]))).clicked() {
+                actions.push(Action::ChangeOffers);
+            }
+            if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        s.offer_change = None;
+    }
+}
+
 /// Adds to the status that the chat bubbles of deleted offers are no longer sold (the delete cleared their links).
 fn unlink_status(s: &mut State, linked: &[i64]) {
     if !linked.is_empty() {
@@ -3932,6 +4071,17 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn the_change_window_writes_only_the_ticked_columns() {
+        let first = Offer { cost_credits: 5, cost_points: 200, points_type: 101, amount: 1, club_only: true, ..Offer::default() };
+        let mut form = OfferChangeForm::of(vec![1, 2], 9, &first);
+        assert!(form.change().is_empty(), "nothing ticked");
+        form.credits = (true, 8);
+        form.club_only.0 = true;
+        form.club_only.1 = false;
+        assert_eq!(form.change(), catalog_admin::OfferChange { cost_credits: Some(8), club_only: Some(false), ..Default::default() });
     }
 
     #[test]

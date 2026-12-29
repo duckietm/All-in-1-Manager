@@ -778,6 +778,70 @@ pub async fn delete_page(session: &SqlSession, database: &str, cat: Catalogue, i
     Ok(changed)
 }
 
+/// What changes in every offer of a selection at once: each Some column gets that value, the others stay.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OfferChange {
+    pub cost_credits: Option<i64>,
+    pub cost_points: Option<i64>,
+    pub points_type: Option<i64>,
+    pub amount: Option<i64>,
+    pub club_only: Option<bool>,
+}
+
+impl OfferChange {
+    pub fn is_empty(&self) -> bool {
+        *self == OfferChange::default()
+    }
+
+    /// Why it cannot be written, or None: the rules of the offer editor for these columns.
+    pub fn problem(&self) -> Option<RowProblem> {
+        if let Some(amount) = self.amount.filter(|a| !(1..=10_000).contains(a)) {
+            return Some(RowProblem::OfferAmount(amount));
+        }
+        if self.cost_credits.is_some_and(|v| v < 0) || self.cost_points.is_some_and(|v| v < 0) {
+            return Some(RowProblem::OfferNegativePrice);
+        }
+        None
+    }
+}
+
+/// The UPDATE of [`change_offers`] for `count` offers (catalog_items: the Builders Club's have no price), or None when
+/// nothing changes.
+pub fn change_offers_sql(database: &str, change: &OfferChange, ids: &[i64]) -> Option<(String, Vec<SqlValue>)> {
+    let mut sets: Vec<&str> = Vec::new();
+    let mut params = Vec::new();
+    for (column, value) in [("cost_credits", change.cost_credits), ("cost_points", change.cost_points), ("points_type", change.points_type), ("amount", change.amount)] {
+        if let Some(value) = value {
+            sets.push(column);
+            params.push(SqlValue::Int(value));
+        }
+    }
+    if let Some(club) = change.club_only {
+        sets.push("club_only");
+        params.push(flag_value(club));
+    }
+    if sets.is_empty() || ids.is_empty() {
+        return None;
+    }
+    params.extend(ids.iter().map(|id| SqlValue::Int(*id)));
+    let sets: Vec<String> = sets.iter().map(|c| format!("{c} = ?")).collect();
+    let marks = vec!["?"; ids.len()].join(", ");
+    Some((format!("UPDATE {} SET {} WHERE id IN ({marks})", Catalogue::Normal.items(database), sets.join(", ")), params))
+}
+
+/// Writes the change to every offer of `ids` in one statement, recorded in the history as one operation. Returns the
+/// offers changed.
+pub async fn change_offers(session: &SqlSession, database: &str, ids: &[i64], change: &OfferChange) -> Result<u64> {
+    if let Some(problem) = change.problem() {
+        return Err(ServerError(format!("{problem:?}")).into());
+    }
+    let Some(statement) = change_offers_sql(database, change, ids) else { return Ok(0) };
+    let snapshot = snapshot_of(session, database, Catalogue::Normal, &[], ids).await;
+    let changed = session.execute(&[statement]).await?.0;
+    record(session, database, &format!("Changed {} offers", ids.len()), snapshot).await;
+    Ok(changed)
+}
+
 /// Deletes the offer. Check [`offer_delete_problem`] first.
 pub async fn delete_offer(session: &SqlSession, database: &str, cat: Catalogue, id: i64) -> Result<u64> {
     delete_offers(session, database, cat, &[id]).await
@@ -2338,6 +2402,17 @@ pub fn new_club_gift_page(pages: &[Page]) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selection_changes_only_the_chosen_columns() {
+        let change = OfferChange { cost_credits: Some(5), club_only: Some(true), ..OfferChange::default() };
+        let (sql, params) = change_offers_sql("hotel", &change, &[7, 8]).unwrap();
+        assert_eq!(sql, "UPDATE `hotel`.catalog_items SET cost_credits = ?, club_only = ? WHERE id IN (?, ?)");
+        assert_eq!(params, vec![SqlValue::Int(5), flag_value(true), SqlValue::Int(7), SqlValue::Int(8)]);
+        assert!(change_offers_sql("hotel", &OfferChange::default(), &[7]).is_none());
+        assert_eq!(OfferChange { amount: Some(0), ..OfferChange::default() }.problem(), Some(RowProblem::OfferAmount(0)));
+        assert_eq!(OfferChange { cost_points: Some(-1), ..OfferChange::default() }.problem(), Some(RowProblem::OfferNegativePrice));
+    }
 
     #[test]
     fn club_gifts_follow_the_emulator() {

@@ -2176,6 +2176,9 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
                 ui.add(egui::DragValue::new(&mut price.2).range(0..=1000));
                 ui.end_row();
             });
+            // As the new offers' tiles will show it.
+            let (credits, points, points_type) = s.new_price;
+            editor_prices(ui, images, &Offer { cost_credits: credits, cost_points: points, points_type, ..Offer::default() }, false);
             return;
         }
         ui.add(egui::TextEdit::singleline(&mut s.panes[index].search).hint_text(RichText::new(t("Search pages")).italics()).desired_width(NAV_WIDTH - 12.0));
@@ -2505,21 +2508,29 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
         let width = ui.available_width();
         egui::ScrollArea::vertical().id_salt(("catalog-unoffered", index)).auto_shrink([false, false]).show(ui, |ui| {
             let columns = ((width - 4.0) / (TILE + 6.0)).floor().max(1.0) as usize;
+            // Under each furni the price its new offer gets (the window's Price of the new offers).
+            let price_height = if s.cat == Catalogue::Normal { PRICE_HEIGHT } else { 0.0 };
+            let (credits, points, points_type) = s.new_price;
+            let new_offer = Offer { cost_credits: credits, cost_points: points, points_type, ..Offer::default() };
             for row in shown.chunks(columns) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for furni in row {
-                        let (rect, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE), Sense::click_and_drag());
+                        let (cell, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE + price_height), Sense::click_and_drag());
                         // Only the tiles on screen are drawn, and only their icons are loaded.
-                        if !ui.is_rect_visible(rect) {
+                        if !ui.is_rect_visible(cell) {
                             continue;
                         }
+                        let rect = egui::Rect::from_min_size(cell.min, egui::vec2(TILE, TILE));
                         let selected = s.panes[index].furni_selected.contains(&furni.id);
                         let painter = ui.painter();
                         painter.rect_filled(rect, CornerRadius::same(6), if selected { game::tile_selected() } else { game::TILE });
                         painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { game::accent() } else { game::TILE_EDGE }), egui::StrokeKind::Inside);
                         let offer = Offer { catalog_name: furni.item_name.clone(), ..Offer::default() };
                         draw_furni(painter, ctx, images, Some(furni), &offer, rect.shrink(4.0), 1);
+                        if price_height > 0.0 {
+                            draw_prices(painter, images, &new_offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
+                        }
                         let name = if furni.public_name.is_empty() { furni.item_name.clone() } else { format!("{} ({})", furni.public_name, furni.item_name) };
                         let response = response.on_hover_text(name);
                         response.context_menu(|ui| {

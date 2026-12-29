@@ -875,7 +875,7 @@ const jsoncEntries = text => {
         return j + 1;
     };
     const finish = (end, comma) => {
-        if (pendingKey !== null && valueStart >= 0) entries.push({ key: pendingKey, keyStart, end, comma });
+        if (pendingKey !== null && valueStart >= 0) entries.push({ key: pendingKey, keyStart, valueStart, end, comma });
         pendingKey = null; valueStart = -1;
     };
     while (i < text.length) {
@@ -1001,11 +1001,14 @@ const renameOldKeys = (text, renames, taken, example, valueOf = () => undefined)
 };
 
 // Adds the keys of `example` that `text` lacks, each with its comment, after the key it follows in the example (else
-// before the first entry, else before the closing brace). Nothing of `text` changes otherwise. Returns the new text
-// and the keys added.
-const addMissingKeys = (text, example) => {
+// before the first entry, else before the closing brace). Nothing of `text` changes otherwise. The same goes inside a
+// setting that is an object in both (catalog.links gets a new link), unless the hotel emptied it. Returns the new text
+// and the keys added, a field as "setting.field".
+const addMissingKeys = (text, example, prefix = '') => {
     const theirs = jsoncEntries(example).entries;
     const added = [];
+    // Settings stand apart by a blank line, the fields of an object do not.
+    const gap = prefix ? '\n' : '\n\n';
     for (let n = 0; n < theirs.length; n++) {
         const entry = theirs[n];
         const mine = jsoncEntries(text);
@@ -1018,21 +1021,88 @@ const addMissingKeys = (text, example) => {
             if (previous.comma) {
                 const at = text.indexOf(',', previous.end) + 1;
                 // A comma after it: another entry follows, or the file ends its last entry with one too.
-                text = `${text.slice(0, at)}\n\n${block},${text.slice(at)}`;
+                text = `${text.slice(0, at)}${gap}${block},${text.slice(at)}`;
             } else {
-                text = `${text.slice(0, previous.end)},\n\n${block}${text.slice(previous.end)}`;
+                text = `${text.slice(0, previous.end)},${gap}${block}${text.slice(previous.end)}`;
             }
         } else if (mine.entries.length) {
             const first = mine.entries[0];
-            text = `${text.slice(0, first.start)}${block},\n\n${text.slice(first.start)}`;
+            text = `${text.slice(0, first.start)}${block},${gap}${text.slice(first.start)}`;
         } else {
             let at = mine.close;
             while (at > 0 && /\s/.test(text[at - 1])) at--;
             text = `${text.slice(0, at)}\n${block}\n${text.slice(at)}`;
         }
-        added.push(entry.key);
+        added.push(prefix + entry.key);
+    }
+    for (const entry of theirs) {
+        const value = example.slice(entry.valueStart, entry.end);
+        if (!value.trimStart().startsWith('{')) continue;
+        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        if (!mine) continue;
+        const own = text.slice(mine.valueStart, mine.end);
+        if (!own.trimStart().startsWith('{') || !jsoncEntries(own).entries.length) continue;
+        const inner = addMissingKeys(own, value, `${prefix}${entry.key}.`);
+        if (!inner.added.length) continue;
+        text = text.slice(0, mine.valueStart) + inner.text + text.slice(mine.end);
+        added.push(...inner.added);
     }
     return { text, added };
+};
+
+// The values a setting had in the example before (Octane's git history of it): path -> JSON texts, a field of an
+// object as "setting.field". Empty where there is no history.
+const exampleHistory = relative => {
+    const history = new Map();
+    const record = (value, prefix) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        for (const [key, v] of Object.entries(value)) {
+            const at = prefix + key;
+            if (!history.has(at)) history.set(at, new Set());
+            history.get(at).add(JSON.stringify(v));
+            record(v, `${at}.`);
+        }
+    };
+    const git = args => spawnSync('git', ['-c', `safe.directory=${octaneDir}`, '-C', octaneDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
+    const log = git(['log', '--all', '--format=%H', '-n', '200', '--', `public/configuration/${relative}`]);
+    if (log.status !== 0) return history;
+    for (const commit of log.stdout.split('\n').filter(Boolean)) {
+        const shown = git(['show', `${commit}:public/configuration/${relative}`]);
+        if (shown.status !== 0) continue;
+        try { record(parse(relative, shown.stdout), ''); } catch { }
+    }
+    return history;
+};
+
+// A setting the hotel still has at a value an older example gave it (so the hotel never chose it) takes the newer
+// example's value, with the example's text for it; inside an object setting field by field. Settings the hotel chose
+// stay as they are. Returns the new text and the settings changed.
+const refreshDefaults = (text, example, history, prefix = '') => {
+    const changed = [];
+    const valueOf = slice => { try { return parse('', `{"v":${slice}}`).v; } catch { return undefined; } };
+    for (const entry of jsoncEntries(example).entries) {
+        const path = prefix + entry.key;
+        const mine = jsoncEntries(text).entries.find(e => e.key === entry.key);
+        if (!mine) continue;
+        const theirText = example.slice(entry.valueStart, entry.end);
+        const ownText = text.slice(mine.valueStart, mine.end);
+        const theirs = valueOf(theirText), own = valueOf(ownText);
+        if (theirs === undefined || own === undefined || JSON.stringify(theirs) === JSON.stringify(own)) continue;
+        const isObject = v => v && typeof v === 'object' && !Array.isArray(v);
+        if (isObject(theirs) && isObject(own)) {
+            const inner = refreshDefaults(ownText, theirText, history, `${path}.`);
+            if (!inner.changed.length) continue;
+            text = text.slice(0, mine.valueStart) + inner.text + text.slice(mine.end);
+            changed.push(...inner.changed);
+        } else if (history.get(path)?.has(JSON.stringify(own))) {
+            // The example's value, without the comment that may follow it on its line.
+            const value = theirText.replace(/\s*\/\/[^\n]*$/, '').trimEnd();
+            const tail = ownText.length - ownText.replace(/\s*\/\/[^\n]*$/, '').trimEnd().length;
+            text = text.slice(0, mine.valueStart) + value + text.slice(mine.end - tail);
+            changed.push(`${path}: ${JSON.stringify(own)} -> ${JSON.stringify(theirs)}`);
+        }
+    }
+    return { text, changed };
 };
 
 // The files config.example.jsonc lists that config.jsonc lacks (a newer Octane added one): added to config.jsonc in the
@@ -1148,10 +1218,18 @@ const layered = async () => {
         const example = exampleFile(file.replace(/^config\//, 'config.example/'));
         if (example === path.join(dir, file) || !fs.existsSync(example)) continue;
         const { text, added } = addMissingKeys(texts.get(file), read(example));
-        if (!added.length) continue;
-        parse(file, text);
-        texts.set(file, text);
-        note(file, `${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`);
+        if (added.length) {
+            parse(file, text);
+            texts.set(file, text);
+            note(file, `${added.length} new setting(s) added from ${label(example)}: ${added.length > 12 ? `${added.slice(0, 12).join(', ')}, ...` : added.join(', ')}`);
+        }
+        // Defaults Octane changed since: a value the hotel never chose follows the example.
+        const refreshed = refreshDefaults(texts.get(file), read(example), exampleHistory(file.replace(/^config\//, 'config.example/')));
+        if (refreshed.changed.length) {
+            parse(file, refreshed.text);
+            texts.set(file, refreshed.text);
+            note(file, `${refreshed.changed.length} setting(s) at an older default now have Octane's new one: ${refreshed.changed.join(', ')}`);
+        }
     }
     const values = new Map(files.map(file => [file, parse(file, texts.get(file))]));
     // Polaris' websocket encryption: on or off as Polaris has it (the client waits for an encrypted hello the server
@@ -1432,6 +1510,46 @@ console.log(JSON.stringify({{ values, moved: renamed.moved, kept: renamed.kept, 
         assert!(!answer["text"].as_str().unwrap().contains("// Old."));
         // Only a genuinely new setting is added, never a new name whose value just moved.
         assert_eq!(answer["added"], serde_json::json!(["brand.new"]));
+    }
+
+    /// The configuration step's `addMissingKeys` and `refreshDefaults`, run by node: a new field of an object setting
+    /// comes in, a value still at an older default follows the example, a value the hotel chose stays. Skipped where
+    /// there is no node.
+    #[test]
+    fn object_fields_and_changed_defaults_come_in() {
+        let Some(node) = node_for_tests() else { return };
+        let dir = std::env::temp_dir().join(format!("aio-octane-defaults-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("defaults.mjs");
+        std::fs::write(
+            &script,
+            format!(
+                r#"const SCRIPT = {script};
+const take = name => {{ const at = SCRIPT.indexOf(`const ${{name}} = `); return SCRIPT.slice(at, SCRIPT.indexOf('\n}};', at) + 3); }};
+const {{ addMissingKeys, refreshDefaults }} = new Function(`const parse = (f, t) => JSON.parse(t.replace(/^\\s*\\/\\/.*$/gm, ''));\n${{take('jsoncEntries')}}\n${{take('addMissingKeys')}}\n${{take('refreshDefaults')}}\nreturn {{ addMissingKeys, refreshDefaults }};`)();
+const hotel = '{{\n    "catalog.links": {{\n        "hc.buy_hc": "habbo_club",\n        "pets.buy_food": "my_food"\n    }},\n\n    "motto.max.length": 50,\n\n    "room.zoom": false\n}}\n';
+const example = '{{\n    "catalog.links": {{\n        "hc.buy_hc": "hc_membership|habbo_club",\n        "avatar.costumes": "costumes",\n        "pets.buy_food": "pet_accessories"\n    }},\n\n    "motto.max.length": 38,\n\n    "room.zoom": true\n}}\n';
+const history = new Map([['catalog.links.hc.buy_hc', new Set(['"habbo_club"'])], ['catalog.links.pets.buy_food', new Set(['"pet_food"'])], ['motto.max.length', new Set(['38'])], ['room.zoom', new Set(['false'])]]);
+const added = addMissingKeys(hotel, example);
+const refreshed = refreshDefaults(added.text, example, history);
+console.log(JSON.stringify({{ added: added.added, changed: refreshed.changed, values: JSON.parse(refreshed.text) }}));
+"#,
+                script = serde_json::to_string(CONFIGURE_SCRIPT).unwrap()
+            ),
+        )
+        .unwrap();
+        let out = std::process::Command::new(&node).arg(&script).output().unwrap();
+        assert!(out.status.success(), "node: {}", String::from_utf8_lossy(&out.stderr));
+        let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(answer["added"], serde_json::json!(["catalog.links.avatar.costumes"]));
+        let values = &answer["values"];
+        assert_eq!(values["catalog.links"]["avatar.costumes"], "costumes");
+        assert_eq!(values["catalog.links"]["hc.buy_hc"], "hc_membership|habbo_club", "an older default follows the example");
+        assert_eq!(values["catalog.links"]["pets.buy_food"], "my_food", "the hotel's own choice stays");
+        assert_eq!(values["motto.max.length"], 50);
+        assert_eq!(values["room.zoom"], true);
+        assert_eq!(answer["changed"].as_array().unwrap().len(), 2);
     }
 
     /// node, where the machine running the tests has it; the step itself needs node on the server, not here.

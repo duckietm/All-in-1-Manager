@@ -730,6 +730,13 @@ pub enum RowProblem {
 /// (`catalog_items` or `catalog_pages`, also for the `_bc` tables); `id` is the row's own id; `pages` every page of
 /// its catalogue.
 pub fn row_problem(table: &str, id: i64, row: &[(String, Option<String>)], pages: &[Page]) -> Option<RowProblem> {
+    row_problem_of(table, id, row, pages, false)
+}
+
+/// [`row_problem`], for an offer that sells something other than furni when `sells_no_furni` (a chat style that
+/// chat_bubbles links to it). Such an offer, a `chat_style_<n>` offer and a habbicon (habbicon_id above 0) may have an
+/// empty item_ids, as the emulator sells them without furni.
+pub fn row_problem_of(table: &str, id: i64, row: &[(String, Option<String>)], pages: &[Page], sells_no_furni: bool) -> Option<RowProblem> {
     let get = |name: &str| row.iter().find(|(c, _)| c == name).map(|(_, v)| v.clone().unwrap_or_default());
     let number = |name: &str| get(name).and_then(|v| v.trim().parse::<i64>().ok());
     let page_exists = |page: i64| pages.iter().any(|p| p.id == page);
@@ -738,7 +745,11 @@ pub fn row_problem(table: &str, id: i64, row: &[(String, Option<String>)], pages
             if get("catalog_name").is_some_and(|n| n.trim().is_empty()) {
                 return Some(RowProblem::OfferNameEmpty);
             }
-            if get("item_ids").is_some_and(|ids| item_ids(&ids).is_none()) {
+            let no_furni = sells_no_furni
+                || get("catalog_name").is_some_and(|n| n.trim().to_ascii_lowercase().strip_prefix("chat_style_").is_some_and(|s| s.parse::<u32>().is_ok()))
+                || number("habbicon_id").is_some_and(|h| h > 0);
+            let ids_wrong = |ids: &str| item_ids(ids).is_none() && !(no_furni && ids.trim().is_empty());
+            if get("item_ids").is_some_and(|ids| ids_wrong(&ids)) {
                 return Some(RowProblem::OfferItemIds);
             }
             if let Some(amount) = number("amount").filter(|a| !(1..=10_000).contains(a)) {
@@ -2757,6 +2768,12 @@ mod tests {
         assert_eq!(row_problem("catalog_items", 9, &offer(&[]), &pages), None);
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("catalog_name", " ")]), &pages), Some(RowProblem::OfferNameEmpty));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "5;x")]), &pages), Some(RowProblem::OfferItemIds));
+        // Chat styles and habbicons are sold without furni.
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "")]), &pages), Some(RowProblem::OfferItemIds));
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "chat_style_1000")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("habbicon_id", "12")]), &pages), None);
+        assert_eq!(row_problem_of("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "Bats bubble")]), &pages, true), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "x"), ("catalog_name", "chat_style_5")]), &pages), Some(RowProblem::OfferItemIds));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("amount", "0")]), &pages), Some(RowProblem::OfferAmount(0)));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("cost_points", "-1")]), &pages), Some(RowProblem::OfferNegativePrice));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("limited_stack", "2"), ("limited_sells", "5")]), &pages), Some(RowProblem::OfferLimitedBelowSold { size: 2, sold: 5 }));

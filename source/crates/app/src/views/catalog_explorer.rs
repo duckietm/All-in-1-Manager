@@ -334,8 +334,10 @@ impl Editor {
     }
 
     /// The first rule of Octane's catalogue admin the row breaks, in words.
-    fn row_problem(&self, columns: &[FurniColumn], pages: &[Page]) -> Option<String> {
-        catalog_admin::row_problem(self.table, self.id, &self.row(columns), pages).map(|p| row_problem_text(&p))
+    /// `styles`: an offer chat_bubbles links to a chat style is sold without furni.
+    fn row_problem(&self, columns: &[FurniColumn], pages: &[Page], styles: &ChatStyles) -> Option<String> {
+        let linked = self.table == "catalog_items" && self.id > 0 && styles.by_offer.contains_key(&self.id);
+        catalog_admin::row_problem_of(self.table, self.id, &self.row(columns), pages, linked).map(|p| row_problem_text(&p))
     }
 
     /// The columns whose value differs from what was loaded.
@@ -1151,8 +1153,9 @@ impl Ctl {
                 return;
             }
             let pages = s.pages.clone();
+            let styles = if s.cat == Catalogue::Normal { s.chat_styles.clone() } else { Arc::default() };
             let Some(editor) = s.editor.as_mut() else { return };
-            if let Some(problem) = editor.row_problem(&columns, &pages) {
+            if let Some(problem) = editor.row_problem(&columns, &pages, &styles) {
                 editor.status = Status { text: problem, error: true };
                 return;
             }
@@ -2403,7 +2406,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
     let offer_name = columns.iter().position(|c| c.name == "catalog_name").and_then(|i| editor.values.get(i).cloned());
     let mut close = false;
     let changed = editor.changes(&columns).len();
-    let row_issue = if editor.original.is_some() { editor.row_problem(&columns, &s.pages) } else { None };
+    let row_issue = if editor.original.is_some() { editor.row_problem(&columns, &s.pages, &images.chat_styles) } else { None };
     egui::Modal::new(egui::Id::new("catalog-furni-editor")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
         ui.set_width(640.0);
         // An offer that sells a chat style (by its id, or by the name and furni being typed) shows the bubble.

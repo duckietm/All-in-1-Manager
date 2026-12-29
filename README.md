@@ -1764,7 +1764,8 @@ class name and offer, and the price in credits, duckets or diamonds (*LTD* marks
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
-`c_images/catalogue` the same way, for the page tree and the tabs. The furni names come from `items_base`; a furni whose `public_name`
+`c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (`chat_style_<n>`, no furni) shows its bubble from the Octane client on the server
+(`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. The furni names come from `items_base`; a furni whose `public_name`
 is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
 game does (read once when the window connects; `items_base` is not changed). A description such as
 `wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.
@@ -2591,7 +2592,7 @@ commit `50dd986`.
 
 ### On GitHub
 
-`.github/workflows/ci.yml` tests and builds the program on every push to `main` and on every pull request, on
+`.github/workflows/ci.yml` tests and builds the program on every push to `main` or `dev` and on every pull request, on
 `windows-latest`, `ubuntu-latest` and `macos-latest`, and keeps them as workflow artifacts. The Mac build
 (`source/tools/package-macos.sh`) makes one program for Apple silicon and Intel (`lipo`), puts it in
 `All-in-1 Manager.app` with its icon and `Info.plist`, signs it ad hoc and zips it.

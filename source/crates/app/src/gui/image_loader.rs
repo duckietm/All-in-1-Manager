@@ -157,6 +157,13 @@ impl ImageLoader {
         signal.notify_one();
     }
 
+    /// Forgets the images whose key starts with `prefix`, and those of them still waiting to be read.
+    pub fn forget(&mut self, prefix: &str) {
+        self.loaded.retain(|key, _| !key.starts_with(prefix));
+        self.pending.retain(|key| !key.starts_with(prefix));
+        self.shared.0.lock().unwrap().jobs.retain(|job| !job.key.starts_with(prefix));
+    }
+
     /// Forgets every image (changed files are read again).
     pub fn clear(&mut self) {
         self.loaded.clear();

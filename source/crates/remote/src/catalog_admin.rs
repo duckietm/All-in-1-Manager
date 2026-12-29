@@ -671,6 +671,20 @@ pub fn link_chat_style_sql(database: &str) -> String {
     )
 }
 
+/// No chat style is sold by these offers any more: their chat_bubbles.catalog_item_id goes back to 0.
+pub fn unlink_chat_styles_sql(database: &str) -> String {
+    format!("UPDATE {}.chat_bubbles SET catalog_item_id = 0 WHERE catalog_item_id = ?", quote(database))
+}
+
+/// Clears the chat_bubbles link of deleted offers (one transaction). Returns the styles unlinked.
+pub async fn unlink_chat_styles(session: &SqlSession, database: &str, offers: &[i64]) -> Result<u64> {
+    let statements: Vec<_> = offers.iter().filter(|id| **id > 0).map(|id| (unlink_chat_styles_sql(database), vec![SqlValue::Int(*id)])).collect();
+    if statements.is_empty() {
+        return Ok(0);
+    }
+    Ok(session.execute(&statements).await?.0)
+}
+
 /// A new offer on the page that sells the chat style: `chat_style_<style>` without furni, at the end of the page,
 /// linked to the style in chat_bubbles (`name`, `overridable` and `talking` fill a row the style does not have yet).
 /// Returns the offer's id. When the link fails (a chat_bubbles without catalog_item_id) the offer stays: the error

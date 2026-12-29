@@ -1507,13 +1507,21 @@ impl Ctl {
             self.with(generation, |s| s.status = Status { text: problem, error: true });
             return;
         }
-        let message = tf("The page {name} and its {count} offers are deleted from the database. This cannot be undone.", &[("name", &page.caption), ("count", &offers.len().to_string())]);
+        let linked = self.linked_chat_styles(&offers);
+        let mut message = tf("The page {name} and its {count} offers are deleted from the database. This cannot be undone.", &[("name", &page.caption), ("count", &offers.len().to_string())]);
+        if !linked.is_empty() {
+            message = format!("{message} {}", t("The chat bubbles they sell are no longer sold (chat_bubbles.catalog_item_id goes back to 0); players who bought one keep it."));
+        }
         let options = vec![Choice::new(t("Delete the page"), t("Delete it and its offers."), true).primary(), Choice::new(t("Cancel"), t("Keep the page."), false)];
         if !self.shared.dialogs.choose(t("Are you sure?"), &tf("Delete {name}?", &[("name", &page.caption)]), &message, false, options).await {
             return;
         }
         self.with(generation, |s| s.busy = true);
         let deleted = catalog_admin::delete_page(&session, &database, self.cat(), id).await;
+        let unlinked = match &deleted {
+            Ok(_) => catalog_admin::unlink_chat_styles(&session, &database, &linked).await.err(),
+            Err(_) => None,
+        };
         self.with(generation, |s| {
             s.busy = false;
             match deleted {
@@ -1521,6 +1529,7 @@ impl Ctl {
                     s.unpublished = true;
                     s.undo = None;
                     s.status = Status { text: tf("Page {name} deleted. Publish to take it out of the hotel.", &[("name", &page.caption)]), error: false };
+                    unlink_status(s, &linked, unlinked);
                     // A window on the page goes to the page above it.
                     for pane in s.panes.iter_mut() {
                         if pane.page == Some(id) {
@@ -1532,7 +1541,19 @@ impl Ctl {
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
             }
         });
+        if !linked.is_empty() {
+            self.load_chat_styles().await;
+        }
         self.load_pages().await;
+    }
+
+    /// The offers among these that chat_bubbles points a chat style at (none in the Builders Club warehouse).
+    fn linked_chat_styles(&self, offers: &[Offer]) -> Vec<i64> {
+        let s = self.lock();
+        if s.cat != Catalogue::Normal {
+            return Vec::new();
+        }
+        offers.iter().map(|o| o.id).filter(|id| s.chat_styles.by_offer.contains_key(id)).collect()
     }
 
     /// Asks first, then deletes these offers of `page` (never one with limited sales: its record of who has which
@@ -1549,13 +1570,21 @@ impl Ctl {
         }
         let heading = if offers.len() == 1 { tf("Delete {name}?", &[("name", &offers[0].catalog_name)]) } else { tf("Delete {count} offers?", &[("count", &offers.len().to_string())]) };
         let options = vec![Choice::new(t("Delete"), t("Take them off the page for good."), true).primary(), Choice::new(t("Cancel"), t("Keep them."), false)];
-        let message = t("The offers are deleted from the database. Furni players already bought stays theirs. This cannot be undone.");
-        if !self.shared.dialogs.choose(t("Are you sure?"), &heading, message, false, options).await {
+        let linked = self.linked_chat_styles(&offers);
+        let mut message = t("The offers are deleted from the database. Furni players already bought stays theirs. This cannot be undone.").to_string();
+        if !linked.is_empty() {
+            message = format!("{message} {}", t("The chat bubbles they sell are no longer sold (chat_bubbles.catalog_item_id goes back to 0); players who bought one keep it."));
+        }
+        if !self.shared.dialogs.choose(t("Are you sure?"), &heading, &message, false, options).await {
             return;
         }
         self.with(generation, |s| s.busy = true);
         let ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
         let deleted = catalog_admin::delete_offers(&session, &database, self.cat(), &ids).await;
+        let unlinked = match &deleted {
+            Ok(_) => catalog_admin::unlink_chat_styles(&session, &database, &linked).await.err(),
+            Err(_) => None,
+        };
         self.with(generation, |s| {
             s.busy = false;
             match deleted {
@@ -1567,10 +1596,14 @@ impl Ctl {
                         pane.selected.retain(|id| !ids.contains(id));
                     }
                     s.status = Status { text: tf("{count} offers deleted. Publish to take them out of the hotel.", &[("count", &ids.len().to_string())]), error: false };
+                    unlink_status(s, &linked, unlinked);
                 }
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
             }
         });
+        if !linked.is_empty() {
+            self.load_chat_styles().await;
+        }
         self.load_offers(page).await;
     }
 
@@ -3133,6 +3166,17 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     }
     ui.separator();
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
+}
+
+/// Adds to the status what became of the chat_bubbles links of deleted offers.
+fn unlink_status(s: &mut State, linked: &[i64], error: Option<anyhow::Error>) {
+    if linked.is_empty() {
+        return;
+    }
+    s.status = match error {
+        None => Status { text: format!("{} {}", s.status.text, tf("{count} chat bubbles are no longer sold: type :update_chat_bubbles in the hotel.", &[("count", &linked.len().to_string())])), error: false },
+        Some(error) => Status { text: format!("{} {}", s.status.text, tf("The chat_bubbles links stayed: {error}", &[("error", &error.to_string())])), error: true },
+    };
 }
 
 /// The chat styles a new offer on the page can sell, as bubbles: a click adds the offer. A style another offer sells

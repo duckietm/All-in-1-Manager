@@ -1770,7 +1770,8 @@ The icons come from the downloaded assets (**Habbo assets** and the Nitro retro 
 chat bubbles a new offer can sell: the client's purchasable built-in styles and the hotel's own `chat_bubbles`, not the
 system ones (staff, bots, Wired ...). A click adds the `chat_style_<n>` offer at the end of the page, without furni and
 at the price set there, and points `chat_bubbles.catalog_item_id` at it (a built-in style gets its row). A style
-another offer sells already cannot be chosen. Publish, then `:update_chat_bubbles` in the hotel. The furni names come from `items_base`; a furni whose `public_name`
+another offer sells already cannot be chosen. Publish, then `:update_chat_bubbles` in the hotel. Deleting a chat style offer (or its page) sets that `catalog_item_id`
+back to 0, so the style is no longer sold; players who bought it keep it. The furni names come from `items_base`; a furni whose `public_name`
 is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
 game does (read once when the window connects; `items_base` is not changed). A description such as
 `wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.

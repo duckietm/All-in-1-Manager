@@ -2071,8 +2071,12 @@ impl View for CatalogExplorerView {
                 Action::SortOffers { ids, page, sort } => {
                     let order = {
                         let s = self.state.lock();
-                        // By the name the windows show (the furni's, the chat bubble's), as players read it.
-                        let named = |o: &Offer| offer_name(o, first_furni(o).and_then(|id| s.furni.get(&id)), &s.chat_styles);
+                        // By the name the windows show (the habbicon's, the furni's, the chat bubble's), as players read it.
+                        let sprites = self.images.habbicon_sprites.as_ref();
+                        let named = |o: &Offer| match s.habbicons.get(&o.id).and_then(|h| sprites?.get(h)) {
+                            Some(sprite) => sprite.name.clone(),
+                            None => offer_name(o, first_furni(o).and_then(|id| s.furni.get(&id)), &s.chat_styles),
+                        };
                         s.offers.get(&page).map(|offers| sorted_offers(offers, &ids, sort, named)).unwrap_or_default()
                     };
                     if self.state.lock().sample {
@@ -2834,6 +2838,8 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
         let style = (editor.table == "catalog_items")
             .then(|| Offer { id: editor.id, catalog_name: offer_name.clone().unwrap_or_default(), item_ids: value("item_ids").unwrap_or_default(), ..Offer::default() })
             .and_then(|offer| chat_style(&offer, &images.chat_styles));
+        // An offer that sells a habbicon (habbicon_id as typed) shows it.
+        let habbicon = (editor.table == "catalog_items").then(|| value("habbicon_id")).flatten().and_then(|v| v.trim().parse::<i64>().ok()).filter(|h| *h > 0);
         ui.horizontal(|ui| {
             // A bubble is wide: twice its size needs a wider box.
             let (rect, _) = ui.allocate_exact_size(egui::vec2(if style.is_some() { 140.0 } else { 72.0 }, 72.0), Sense::hover());
@@ -2842,6 +2848,13 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                 let icon = value("icon_image").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
                 if let Some(texture) = images.page(ctx, icon) {
                     sharp_image(ui.painter(), &texture, rect.center(), rect.size() - egui::vec2(8.0, 8.0), 2);
+                }
+            } else if let Some(id) = habbicon {
+                match images.habbicon(id) {
+                    Some((sheet, sprite)) => sharp_part(ui.painter(), &sheet, sprite.rect, rect.center(), rect.size() - egui::vec2(8.0, 8.0), 2),
+                    None => {
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{id}"), egui::FontId::proportional(15.0), game::MUTED);
+                    }
                 }
             } else if let Some(style) = style {
                 let offer = Offer { catalog_name: format!("chat_style_{style}"), ..Offer::default() };
@@ -2866,6 +2879,10 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                     if let Some(style) = style {
                         let name = images.chat_styles.name(style).unwrap_or_else(|| format!("#{style}"));
                         about = format!("{about} · {} · {}", tf("Chat bubble {name}", &[("name", &name)]), tf("chat style {number}", &[("number", &style.to_string())]));
+                    }
+                    if let Some(id) = habbicon {
+                        let name = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
+                        about = format!("{about} · {}", tf("Habbicon {name} #{id}", &[("name", &name), ("id", &id.to_string())]));
                     }
                     ui.label(RichText::new(about).size(12.0).color(palette.muted));
                     if s.cat == Catalogue::Normal {

@@ -898,7 +898,8 @@ pub fn row_problem_of(table: &str, id: i64, row: &[(String, Option<String>)], pa
             let no_furni = sells_no_furni
                 || get("catalog_name").is_some_and(|n| n.trim().to_ascii_lowercase().strip_prefix("chat_style_").is_some_and(|s| s.parse::<u32>().is_ok()))
                 || number("habbicon_id").is_some_and(|h| h > 0);
-            let ids_wrong = |ids: &str| item_ids(ids).is_none() && !(no_furni && ids.trim().is_empty());
+            // Without furni item_ids is empty, or 0 as the emulator writes it.
+            let ids_wrong = |ids: &str| item_ids(ids).is_none() && !(no_furni && matches!(ids.trim(), "" | "0"));
             if get("item_ids").is_some_and(|ids| ids_wrong(&ids)) {
                 return Some(RowProblem::OfferItemIds);
             }
@@ -2950,6 +2951,8 @@ mod tests {
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "")]), &pages), Some(RowProblem::OfferItemIds));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "chat_style_1000")]), &pages), None);
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("habbicon_id", "12")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "0"), ("habbicon_id", "70")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "0"), ("habbicon_id", "0")]), &pages), Some(RowProblem::OfferItemIds));
         assert_eq!(row_problem_of("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "Bats bubble")]), &pages, true), None);
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "x"), ("catalog_name", "chat_style_5")]), &pages), Some(RowProblem::OfferItemIds));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("amount", "0")]), &pages), Some(RowProblem::OfferAmount(0)));

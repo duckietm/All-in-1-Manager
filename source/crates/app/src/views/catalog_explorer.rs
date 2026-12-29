@@ -156,6 +156,8 @@ struct State {
     html: Option<HtmlEditor>,
     /// The page builder (a new page with an offer per furni of a furni line).
     builder: Option<Builder>,
+    /// The page a new chat style offer goes on, and its price (credits, points, points type), while one is chosen.
+    chat_style_picker: Option<(i64, (i64, i64, i64))>,
     /// The price a furni dragged from Without offer gets: credits, points, points type.
     new_price: (i64, i64, i64),
     /// The furni search of the offer editor (to add furni to a bundle): the text and what it found.
@@ -446,11 +448,48 @@ const BUBBLE_KEY: &str = "bubbles/";
 struct ChatStyles {
     by_offer: HashMap<i64, u32>,
     names: HashMap<u32, String>,
+    /// Every row of chat_bubbles.
+    rows: Vec<catalog_admin::ChatBubble>,
+}
+
+/// A chat style a new offer can sell: its number, the name its chat_bubbles row gets when it has none yet, the
+/// built-in definition's overridable and talking-furni values, and the offer that sells it already (0: none).
+#[derive(Debug, Clone, PartialEq)]
+struct ChatStyleChoice {
+    style: u32,
+    name: String,
+    overridable: bool,
+    talking: bool,
+    sold_by: i64,
+}
+
+/// The emulator's own styles no player can buy: normal, alert, bot, red, blue, fortune teller, staff, the guide and
+/// rentable bots, Wired, ambassador, the unknown 39-53 and the Wired teams.
+fn system_chat_style(style: u32) -> bool {
+    matches!(style, 0..=4 | 8 | 23 | 30 | 31 | 34 | 37 | 39..=53 | 130..=133)
 }
 
 impl ChatStyles {
+    /// The styles a new chat style offer may sell: the hotel's own (chat_bubbles) and the built-in purchasable ones,
+    /// without the system styles, by number.
+    fn choices(&self) -> Vec<ChatStyleChoice> {
+        let mut list: Vec<ChatStyleChoice> = catalog_admin::SELLABLE_CHAT_STYLES
+            .iter()
+            .map(|(style, name, overridable, talking)| ChatStyleChoice { style: *style, name: name.to_string(), overridable: *overridable, talking: *talking, sold_by: 0 })
+            .collect();
+        for row in &self.rows {
+            match list.iter_mut().find(|c| c.style == row.style) {
+                Some(choice) => choice.sold_by = row.offer,
+                None if !system_chat_style(row.style) => list.push(ChatStyleChoice { style: row.style, name: row.name.clone(), overridable: true, talking: false, sold_by: row.offer }),
+                None => {}
+            }
+        }
+        list.sort_by_key(|c| c.style);
+        list
+    }
+
     fn of(bubbles: Vec<catalog_admin::ChatBubble>) -> Self {
-        let mut styles = ChatStyles::default();
+        let mut styles = ChatStyles { rows: bubbles.clone(), ..ChatStyles::default() };
         for bubble in bubbles {
             if bubble.offer > 0 {
                 styles.by_offer.insert(bubble.offer, bubble.style);
@@ -586,6 +625,8 @@ enum Action {
     DeleteOffers { ids: Vec<i64>, page: i64 },
     SortByName(i64),
     OpenBuilder(i64),
+    OpenChatStylePicker(i64),
+    NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
     BuilderBuild,
     SearchFurni(String),
@@ -1014,6 +1055,39 @@ impl Ctl {
             }
             Undo::Page(_) => self.load_pages().await,
         }
+    }
+
+    /// A new offer at the end of the page that sells the chat style, pointed at in chat_bubbles.
+    async fn new_chat_style_offer(self, page: i64, style: u32) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let (choice, price, order, caption) = {
+            let s = self.lock();
+            let choice = s.chat_styles.choices().into_iter().find(|c| c.style == style);
+            let order = s.offers.get(&page).and_then(|o| o.iter().map(|o| o.order_number).max()).unwrap_or(0) + 1;
+            (choice, s.chat_style_picker.map(|(_, price)| price).unwrap_or(s.new_price), order, s.page(page).map(|p| p.caption.clone()).unwrap_or_default())
+        };
+        let Some(choice) = choice else { return };
+        self.with(generation, |s| {
+            s.busy = true;
+            s.chat_style_picker = None;
+        });
+        let result = catalog_admin::new_chat_style_offer(&session, &database, page, style, (&choice.name, choice.overridable, choice.talking), price, order).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            s.unpublished = true;
+            s.status = match &result {
+                Ok(_) => Status {
+                    text: tf(
+                        "The chat bubble {name} is sold on {page}. Publish, then type :update_chat_bubbles in the hotel (or restart the emulator).",
+                        &[("name", &s.chat_styles.name(style).unwrap_or_else(|| format!("#{style}"))), ("page", &caption)],
+                    ),
+                    error: false,
+                },
+                Err(error) => Status { text: error.to_string(), error: true },
+            };
+        });
+        self.load_chat_styles().await;
+        self.load_offers(page).await;
     }
 
     /// Furni without an offer dropped on a page: an offer each.
@@ -1683,6 +1757,7 @@ impl View for CatalogExplorerView {
             html_window(&ctx, palette, s);
             translator_window(&ctx, palette, s, &mut actions);
             builder_window(&ctx, palette, s, &mut actions);
+            chat_style_window(&ctx, palette, s, &mut self.images, &mut actions);
             // The Delete key deletes the furni selected in a window (asks first).
             if s.editor.is_none() && s.builder.is_none() && !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 let count = if s.two { 2 } else { 1 };
@@ -1791,6 +1866,11 @@ impl View for CatalogExplorerView {
                     let mut s = self.state.lock();
                     s.builder = Some(Builder { parent, caption: String::new(), prefix: String::new(), only_new: true, price: s.new_price, found: None });
                 }
+                Action::OpenChatStylePicker(page) => {
+                    let mut s = self.state.lock();
+                    s.chat_style_picker = Some((page, s.new_price));
+                }
+                Action::NewChatStyleOffer { page, style } => ctl.spawn(move |c| c.new_chat_style_offer(page, style)),
                 Action::BuilderFind => ctl.spawn(|c| async move { c.builder_find().await }),
                 Action::BuilderBuild => ctl.spawn(|c| c.builder_build()),
                 Action::SearchFurni(text) => ctl.spawn(move |c| async move { c.search_furni(text).await }),
@@ -2207,7 +2287,8 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
         let info_height = 96.0;
         let grid_height = (ui.available_height() - info_height - 8.0).max(120.0);
         let width = ui.available_width();
-        let (area, area_response) = ui.allocate_exact_size(egui::vec2(width, grid_height), Sense::hover());
+        // Clicks: a right-click on the page's empty room opens its menu (the furni, drawn later, take their own).
+        let (area, area_response) = ui.allocate_exact_size(egui::vec2(width, grid_height), Sense::click());
         let mut grid = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let mut hovered_before: Option<(i64, egui::Rect)> = None;
         egui::ScrollArea::vertical().id_salt(("catalog-grid", index, page_id)).auto_shrink([false, false]).show(&mut grid, |ui| {
@@ -2296,6 +2377,14 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
             ui.painter().line_segment([rect.left_top() + egui::vec2(-3.5, 2.0), rect.left_bottom() + egui::vec2(-3.5, -2.0)], Stroke::new(3.0_f32, game::DROP));
         } else if area_response.dnd_hover_payload::<DragOffers>().is_some() || area_response.dnd_hover_payload::<DragFurni>().is_some() {
             ui.painter().rect_stroke(area, CornerRadius::same(6), Stroke::new(2.0_f32, game::DROP), egui::StrokeKind::Inside);
+        }
+        if s.cat == Catalogue::Normal && !s.sample {
+            area_response.context_menu(|ui| {
+                if ui.button(t("New chat style offer ...")).clicked() {
+                    actions.push(Action::OpenChatStylePicker(page_id));
+                    ui.close_menu();
+                }
+            });
         }
         if hovered_before.is_none() {
             if let Some(payload) = released::<DragOffers>(&area_response) {
@@ -3036,11 +3125,77 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     ui.separator();
     pick(ui, t("New page here"), Action::NewPage(id));
     pick(ui, t("Build page from a furni line ..."), Action::OpenBuilder(id));
+    if s.cat == Catalogue::Normal && !s.sample {
+        pick(ui, t("New chat style offer ..."), Action::OpenChatStylePicker(id));
+    }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {
         pick(ui, t("Sort the furni by name"), Action::SortByName(id));
     }
     ui.separator();
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
+}
+
+/// The chat styles a new offer on the page can sell, as bubbles: a click adds the offer. A style another offer sells
+/// already is shown but cannot be chosen (chat_bubbles points at one offer per style).
+fn chat_style_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let Some((page, _)) = s.chat_style_picker else { return };
+    let caption = s.page(page).map(|p| p.caption.clone()).unwrap_or_default();
+    let choices = s.chat_styles.choices();
+    let busy = s.busy;
+    let Some((_, price)) = s.chat_style_picker.as_mut() else { return };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-chat-style-picker")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(640.0);
+        ui.label(RichText::new(t("New chat style offer")).size(17.0).strong());
+        ui.label(RichText::new(tf("An offer on {page} that sells the chat bubble you click (chat_style_<number>, no furni), pointed at in chat_bubbles.", &[("page", &caption)])).size(12.0).color(palette.muted));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(t("Credits"));
+            ui.add(egui::DragValue::new(&mut price.0).range(0..=1_000_000_000));
+            ui.label(t("Points"));
+            ui.add(egui::DragValue::new(&mut price.1).range(0..=1_000_000_000));
+            ui.label(t("Points type"));
+            ui.add(egui::DragValue::new(&mut price.2).range(0..=1000));
+        });
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for choice in &choices {
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 74.0), Sense::click());
+                    let sold = choice.sold_by > 0;
+                    let painter = ui.painter();
+                    let fill = if response.hovered() && !sold { game::tile_selected() } else { game::TILE };
+                    painter.rect_filled(rect, CornerRadius::same(6), fill);
+                    painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, game::TILE_EDGE), egui::StrokeKind::Inside);
+                    let bubble = egui::Rect::from_min_size(rect.left_top() + egui::vec2(4.0, 4.0), egui::vec2(rect.width() - 8.0, 46.0));
+                    let offer = Offer { catalog_name: format!("chat_style_{}", choice.style), ..Offer::default() };
+                    draw_furni(painter, ctx, images, None, &offer, bubble, 1);
+                    let name = s.chat_styles.name(choice.style).unwrap_or_else(|| format!("#{}", choice.style));
+                    let label = if sold { tf("offer {id}", &[("id", &choice.sold_by.to_string())]) } else { name.clone() };
+                    painter.text(egui::pos2(rect.center().x, rect.bottom() - 12.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(10.5), game::MUTED);
+                    if sold {
+                        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_white_alpha(110));
+                    }
+                    let hover = if sold {
+                        tf("{name} (chat style {number}) is sold by offer {id} already.", &[("name", &name), ("number", &choice.style.to_string()), ("id", &choice.sold_by.to_string())])
+                    } else {
+                        tf("{name}: chat style {number}", &[("name", &name), ("number", &choice.style.to_string())])
+                    };
+                    if response.on_hover_text(hover).clicked() && !sold && !busy {
+                        actions.push(Action::NewChatStyleOffer { page, style: choice.style });
+                    }
+                }
+            });
+        });
+        ui.add_space(10.0);
+        if ui.add(widgets::secondary_button(t("Close"))).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        s.chat_style_picker = None;
+    }
 }
 
 /// The page builder: a new page under the chosen one with an offer for every floor and wall furni of a furni line
@@ -3627,6 +3782,17 @@ mod tests {
         assert_eq!(linked.name(14).as_deref(), Some("Dark yellow"));
         assert_eq!(linked.name(24).as_deref(), Some("Bats"));
         assert_eq!(linked.name(999), None);
+        // The styles a new offer can sell: the built-in purchasable ones and the hotel's own, without system styles.
+        let hotel = ChatStyles::of(vec![
+            catalog_admin::ChatBubble { style: 24, name: "BATS".into(), offer: 77 },
+            catalog_admin::ChatBubble { style: 1000, name: "Nft habbo avatar bronze".into(), offer: 0 },
+            catalog_admin::ChatBubble { style: 2, name: "BOT".into(), offer: 0 },
+        ]);
+        let choices = hotel.choices();
+        assert_eq!(choices.first().map(|c| c.style), Some(5));
+        assert_eq!(choices.iter().find(|c| c.style == 24).map(|c| c.sold_by), Some(77));
+        assert!(choices.iter().any(|c| c.style == 1000 && c.sold_by == 0));
+        assert!(!choices.iter().any(|c| c.style == 2), "a system style");
         assert_eq!((bubble_file(22).as_str(), bubble_file(31).as_str(), bubble_file(37).as_str()), ("bubble_22.png", "bubble_2.png", "bubble_35.png"));
     }
 

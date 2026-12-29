@@ -649,6 +649,61 @@ pub async fn chat_bubbles(session: &SqlSession, database: &str) -> Vec<ChatBubbl
         .collect()
 }
 
+/// The built-in chat styles a hotel may sell (the purchasable ones of the client's ui-config), with what their
+/// chat_bubbles row repeats of the emulator's own definition: name, overridable, triggers_talking_furniture. A row for
+/// a built-in style replaces that definition, as chat_styles_catalog.sql does.
+pub const SELLABLE_CHAT_STYLES: &[(u32, &str, bool, bool)] = &[
+    (5, "YELLOW", true, true), (6, "GREEN", true, true), (7, "BLACK", true, true), (9, "ZOMBIE_ARM", true, false),
+    (10, "SKELETON", true, false), (11, "LIGHT_BLUE", true, true), (12, "PINK", true, true), (13, "PURPLE", true, true),
+    (14, "DARK_YELLOW", true, true), (15, "DARK_BLUE", true, true), (16, "HEARTS", true, true), (17, "ROSES", true, true),
+    (18, "UNUSED", true, true), (19, "PIG", true, true), (20, "DOG", true, true), (21, "BLAZE_IT", true, true),
+    (22, "DRAGON", true, true), (24, "BATS", true, false), (25, "MESSENGER", true, false), (26, "STEAMPUNK", true, false),
+    (27, "THUNDER", true, true), (28, "PARROT", false, false), (29, "PIRATE", false, false), (32, "SCARY_THING", true, false),
+    (35, "GOAT", true, false), (36, "SANTA", true, false), (38, "RADIO", true, false),
+];
+
+/// Points the chat style at the offer that sells it; a style without a chat_bubbles row gets one.
+pub fn link_chat_style_sql(database: &str) -> String {
+    format!(
+        "INSERT INTO {}.chat_bubbles (`type`, name, permission, overridable, triggers_talking_furniture, catalog_item_id) \
+         VALUES (?, ?, '', ?, ?, ?) ON DUPLICATE KEY UPDATE catalog_item_id = VALUES(catalog_item_id)",
+        quote(database)
+    )
+}
+
+/// A new offer on the page that sells the chat style: `chat_style_<style>` without furni, at the end of the page,
+/// linked to the style in chat_bubbles (`name`, `overridable` and `talking` fill a row the style does not have yet).
+/// Returns the offer's id. When the link fails (a chat_bubbles without catalog_item_id) the offer stays: the error
+/// says so.
+pub async fn new_chat_style_offer(
+    session: &SqlSession,
+    database: &str,
+    page: i64,
+    style: u32,
+    (name, overridable, talking): (&str, bool, bool),
+    (credits, points, points_type): (i64, i64, i64),
+    order: i64,
+) -> Result<i64> {
+    let offer = Offer {
+        page_id: page,
+        catalog_name: format!("chat_style_{style}"),
+        cost_credits: credits,
+        cost_points: points,
+        points_type,
+        amount: 1,
+        order_number: order,
+        offer_id: -1,
+        have_offer: true,
+        ..Offer::default()
+    };
+    let id = save_offer(session, database, Catalogue::Normal, &offer).await?;
+    let link = vec![SqlValue::Int(style.into()), SqlValue::Text(name.to_string()), SqlValue::Int(overridable.into()), SqlValue::Int(talking.into()), SqlValue::Int(id)];
+    if let Err(error) = session.execute(&[(link_chat_style_sql(database), link)]).await {
+        anyhow::bail!("Offer {id} was added, but chat_bubbles could not be pointed at it: {error}");
+    }
+    Ok(id)
+}
+
 /// Saves the page; a new one (id 0) is added. Returns its id.
 pub async fn save_page(session: &SqlSession, database: &str, cat: Catalogue, page: &Page) -> Result<i64> {
     if page.id <= 0 {

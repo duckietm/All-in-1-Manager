@@ -1766,7 +1766,11 @@ The icons come from the downloaded assets (**Habbo assets** and the Nitro retro 
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
 `c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
 (`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
-(`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. The furni names come from `items_base`; a furni whose `public_name`
+(`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the
+chat bubbles a new offer can sell: the client's purchasable built-in styles and the hotel's own `chat_bubbles`, not the
+system ones (staff, bots, Wired ...). A click adds the `chat_style_<n>` offer at the end of the page, without furni and
+at the price set there, and points `chat_bubbles.catalog_item_id` at it (a built-in style gets its row). A style
+another offer sells already cannot be chosen. Publish, then `:update_chat_bubbles` in the hotel. The furni names come from `items_base`; a furni whose `public_name`
 is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
 game does (read once when the window connects; `items_base` is not changed). A description such as
 `wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.

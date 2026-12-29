@@ -2572,7 +2572,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
                             painter.text(rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, "+", egui::FontId::proportional(11.0), game::accent());
                         }
-                        let response = response.on_hover_text(offer_name(offer, furni.as_ref(), &images.chat_styles));
+                        let response = response.on_hover_text(shown_name(images, offer, furni.as_ref()));
                         let bundle: Vec<i64> = catalog_admin::item_ids(&offer.item_ids).unwrap_or_default();
                         response.context_menu(|ui| {
                             if ui.button(t("Edit offer (catalog_items) ...")).clicked() {
@@ -3875,6 +3875,17 @@ fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> Stri
     }
 }
 
+/// The name the tooltip and the info box give an offer: its habbicon's (Habbicon duck_happy #29), else [`offer_name`].
+fn shown_name(images: &Images, offer: &Offer, furni: Option<&Furni>) -> String {
+    match images.habbicons.get(&offer.id).copied() {
+        Some(id) => {
+            let sprite = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
+            tf("Habbicon {name} #{id}", &[("name", &sprite), ("id", &id.to_string())])
+        }
+        None => offer_name(offer, furni, &images.chat_styles),
+    }
+}
+
 /// How a selection of offers is sorted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OfferSort {
@@ -3981,13 +3992,7 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
     painter.rect_filled(preview, CornerRadius::same(6), game::page_bar());
     draw_furni(painter, ctx, images, furni, offer, preview.shrink(6.0), 2);
     let x = preview.right() + 12.0;
-    let name = match images.habbicons.get(&offer.id).copied() {
-        Some(id) => {
-            let sprite = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
-            tf("Habbicon {name} #{id}", &[("name", &sprite), ("id", &id.to_string())])
-        }
-        None => offer_name(offer, furni, &images.chat_styles),
-    };
+    let name = shown_name(images, offer, furni);
     painter.text(egui::pos2(x, rect.top() + 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), game::TEXT);
     let mut facts = vec![offer.catalog_name.clone(), format!("{} {}", t("offer"), offer.id)];
     if let Some(style) = style {

@@ -624,6 +624,17 @@ pub async fn load_offers(session: &SqlSession, database: &str, cat: Catalogue, p
     Ok(rows.iter().map(|row| offer_from_row(row)).collect())
 }
 
+/// The chat styles the catalogue sells, by the offer (catalog_items id) that sells them: chat_bubbles.catalog_item_id,
+/// which is what the emulator reads. Empty when the hotel has no such table or column.
+pub fn chat_style_offers_sql(database: &str) -> String {
+    format!("SELECT catalog_item_id, `type` FROM {}.chat_bubbles WHERE catalog_item_id > 0", quote(database))
+}
+
+pub async fn chat_style_offers(session: &SqlSession, database: &str) -> std::collections::HashMap<i64, u32> {
+    let Ok(rows) = session.select(&chat_style_offers_sql(database), Vec::new()).await else { return Default::default() };
+    rows.iter().filter_map(|row| Some((int(row.first()), u32::try_from(int(row.get(1))).ok()?))).collect()
+}
+
 /// Saves the page; a new one (id 0) is added. Returns its id.
 pub async fn save_page(session: &SqlSession, database: &str, cat: Catalogue, page: &Page) -> Result<i64> {
     if page.id <= 0 {

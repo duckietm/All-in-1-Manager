@@ -186,6 +186,8 @@ struct State {
     /// The names of the server's furnidata (FurnitureData.json), by lower-case class name: shown for a furni whose
     /// items_base public_name is only its class name (furni imported without a name, such as new Wired boxes).
     furnidata_names: Arc<HashMap<String, String>>,
+    /// The chat styles sold, by offer id (chat_bubbles.catalog_item_id), read once per login.
+    chat_styles: Arc<HashMap<i64, u32>>,
     furni_asked: HashSet<i64>,
     panes: [Pane; 2],
     two: bool,
@@ -437,9 +439,12 @@ const ICON_KEY: &str = "icons/";
 /// (src/assets/images/chat/chatbubbles).
 const BUBBLE_KEY: &str = "bubbles/";
 
-/// The chat style an offer sells: no furni and the catalog_name `chat_style_<style>`, as the hotel's
-/// chat_styles_catalog.sql names them.
-fn chat_style(offer: &Offer) -> Option<u32> {
+/// The chat style an offer sells: the one chat_bubbles.catalog_item_id links to it (`linked`, by offer id), else for an
+/// offer without furni the catalog_name `chat_style_<style>`, as the hotel's chat_styles_catalog.sql names them.
+fn chat_style(offer: &Offer, linked: &HashMap<i64, u32>) -> Option<u32> {
+    if let Some(style) = linked.get(&offer.id).filter(|_| offer.id > 0) {
+        return Some(*style);
+    }
     if first_furni(offer).is_some_and(|id| id > 0) {
         return None;
     }
@@ -561,6 +566,8 @@ struct Images {
     /// The connection the server's images are of. It is in their keys in the loader, so an image of the server before
     /// that was still being decoded is never taken for one of this server.
     generation: u64,
+    /// The chat styles sold by offer id (the window's [`State::chat_styles`], none in the Builders Club warehouse).
+    chat_styles: Arc<HashMap<i64, u32>>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -812,6 +819,7 @@ impl Ctl {
         }
         drop(session);
         self.load_pages().await;
+        self.load_chat_styles().await;
         // The furnidata's names, in the background: the windows show the pages meanwhile.
         let names = self.clone();
         self.shared.spawn(async move { names.load_furnidata_names(server, generation).await });
@@ -841,6 +849,13 @@ impl Ctl {
             }
             s.furnidata_names = Arc::new(names);
         });
+    }
+
+    /// The offers chat_bubbles links to a chat style, so a renamed one shows its bubble too.
+    async fn load_chat_styles(&self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let styles = catalog_admin::chat_style_offers(&session, &database).await;
+        self.with(generation, |s| s.chat_styles = Arc::new(styles));
     }
 
     async fn load_pages(&self) {
@@ -1617,6 +1632,7 @@ impl View for CatalogExplorerView {
             s.fetch_wanted.clear();
             self.images.wanted.clear();
             self.images.take_fetched(s.generation, &s.fetched);
+            self.images.chat_styles = if s.cat == Catalogue::Normal { s.chat_styles.clone() } else { Arc::default() };
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
             picker_window(&ctx, palette, s, &mut self.images);
             html_window(&ctx, palette, s);
@@ -3068,7 +3084,7 @@ fn select(pane: &mut Pane, offers: &[Offer], id: i64, ctx: &egui::Context) {
 /// The furni's icon centred in `rect` (at its own size, or smaller to fit), or its initials while there is none. A
 /// chat style offer shows its bubble, or its style number while there is none.
 fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images, furni: Option<&Furni>, offer: &Offer, rect: egui::Rect, zoom: u32) {
-    if let Some(style) = chat_style(offer) {
+    if let Some(style) = chat_style(offer, &images.chat_styles.clone()) {
         match images.bubble(style) {
             Some(texture) => sharp_image(painter, &texture, rect.center(), rect.size(), zoom),
             None => {
@@ -3523,10 +3539,15 @@ mod tests {
     #[test]
     fn chat_style_offers_show_their_bubble() {
         let offer = |name: &str, items: &str| Offer { catalog_name: name.into(), item_ids: items.into(), ..Offer::default() };
-        assert_eq!(chat_style(&offer("chat_style_22", "")), Some(22));
-        assert_eq!(chat_style(&offer("Chat_Style_5", "0")), Some(5));
-        assert_eq!(chat_style(&offer("chat_style_22", "1234")), None, "a furni");
-        assert_eq!(chat_style(&offer("chat_bubble", "")), None);
+        let none = HashMap::new();
+        assert_eq!(chat_style(&offer("chat_style_22", ""), &none), Some(22));
+        assert_eq!(chat_style(&offer("Chat_Style_5", "0"), &none), Some(5));
+        assert_eq!(chat_style(&offer("chat_style_22", "1234"), &none), None, "a furni");
+        assert_eq!(chat_style(&offer("chat_bubble", ""), &none), None);
+        // An offer chat_bubbles links to a style, whatever its name.
+        let linked = HashMap::from([(77, 24)]);
+        assert_eq!(chat_style(&Offer { id: 77, ..offer("Bats bubble", "") }, &linked), Some(24));
+        assert_eq!(chat_style(&Offer { id: 78, ..offer("Bats bubble", "") }, &linked), None);
         assert_eq!((bubble_file(22).as_str(), bubble_file(31).as_str(), bubble_file(37).as_str()), ("bubble_22.png", "bubble_2.png", "bubble_35.png"));
     }
 

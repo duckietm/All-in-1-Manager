@@ -2614,6 +2614,13 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                         about = format!("{about} · {} · {}", tf("Chat bubble {name}", &[("name", &name)]), tf("chat style {number}", &[("number", &style.to_string())]));
                     }
                     ui.label(RichText::new(about).size(12.0).color(palette.muted));
+                    if s.cat == Catalogue::Normal {
+                        // The price as the tile shows it, as typed.
+                        let number = |name: &str| value(name).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
+                        let typed = Offer { cost_credits: number("cost_credits"), cost_points: number("cost_points"), points_type: number("points_type"), ..Offer::default() };
+                        let club = value("club_only").is_some_and(|v| v.trim() == "1");
+                        editor_prices(ui, images, &typed, club);
+                    }
                     let about = if s.cat == Catalogue::Builders {
                         t("Every column of the offer's catalog_items_bc row: name, furni, page, order and extra data (Builders Club offers have no price). Changed values are marked; Save writes only those.")
                     } else {
@@ -3439,6 +3446,33 @@ fn draw_prices(painter: &egui::Painter, images: &mut Images, offer: &Offer, rect
             painter.image(icon.id(), at, uv(), Color32::WHITE);
         }
     }
+}
+
+/// The offer editor's price line: each price with its currency icon ("+" before the second), "Free" without one, and
+/// the HC marker of a club_only offer.
+fn editor_prices(ui: &mut egui::Ui, images: &mut Images, offer: &Offer, club: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let prices = offer_prices(offer);
+        if prices.is_empty() {
+            ui.label(RichText::new(t("Free")).size(13.0).strong());
+        }
+        for (index, (amount, kind)) in prices.into_iter().enumerate() {
+            if index > 0 {
+                ui.label(RichText::new("+").size(13.0));
+            }
+            ui.label(RichText::new(amount.to_string()).size(13.0).strong());
+            if let Some(icon) = images.currency(kind) {
+                ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(15.0, 15.0)));
+            }
+        }
+        if club {
+            if let Some(hc) = images.hc() {
+                ui.add_space(6.0);
+                ui.add(egui::Image::new(&hc).fit_to_exact_size(egui::vec2(15.0, 15.0))).on_hover_text("Habbo Club");
+            }
+        }
+    });
 }
 
 /// The selected furni as the game's catalogue shows it: a large icon, the name and the price.

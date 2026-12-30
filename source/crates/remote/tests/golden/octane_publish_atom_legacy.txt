@@ -254,31 +254,31 @@ server {
     }
 
     location /client/ {
-        alias /var/www/Octane/dist/;
+        alias /var/www/Octane-UI/dist/;
         index index.html;
     }
 
     location = /client/index.html {
-        alias /var/www/Octane/dist/index.html;
+        alias /var/www/Octane-UI/dist/index.html;
         add_header Cache-Control "no-cache" always;
     }
 
     location = /client/.vite/manifest.json {
-        alias /var/www/Octane/dist/.vite/manifest.json;
+        alias /var/www/Octane-UI/dist/.vite/manifest.json;
         default_type application/json;
         add_header Cache-Control "no-store" always;
     }
 
     # Vite only puts files with a hash in their name in assets/: they never change.
     location ^~ /client/assets/ {
-        alias /var/www/Octane/dist/assets/;
+        alias /var/www/Octane-UI/dist/assets/;
         expires 1y;
         add_header Cache-Control "public, immutable" always;
     }
 
     # Octane's runtime configuration: always the current version.
     location ^~ /client/configuration/ {
-        alias /var/www/Octane/dist/configuration/;
+        alias /var/www/Octane-UI/dist/configuration/;
         add_header Cache-Control "no-store" always;
     }
     # The hotel's assets (copied in with the All-in-1 download tool) and the camera photos.

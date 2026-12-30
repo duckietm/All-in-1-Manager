@@ -3,7 +3,7 @@ if [ -f /etc/nginx/sites-available/hotel ] && ! grep -qE 'All-in-1 (Manager|Inst
   cp /etc/nginx/sites-available/hotel "/etc/nginx/sites-available/hotel.bak-$(date +%Y%m%d-%H%M%S)"
   echo "  The old /etc/nginx/sites-available/hotel is saved as /etc/nginx/sites-available/hotel.bak-<time>"
 fi
-root='/var/www/Octane/dist'
+root='/var/www/Octane-UI/dist'
 [ -n "$root" ] || { [ -f /etc/nginx/sites-available/hotel ] && root=$(awk '$1=="root" {gsub(/;/, "", $2); print $2; exit}' /etc/nginx/sites-available/hotel); }
 [ -n "$root" ] && [ "$root" != "@ROOT@" ] || root=/usr/share/nginx/html
 
@@ -105,31 +105,31 @@ server {
     }
 
     location /client/ {
-        alias /var/www/Octane/dist/;
+        alias /var/www/Octane-UI/dist/;
         index index.html;
     }
 
     location = /client/index.html {
-        alias /var/www/Octane/dist/index.html;
+        alias /var/www/Octane-UI/dist/index.html;
         add_header Cache-Control "no-cache" always;
     }
 
     location = /client/.vite/manifest.json {
-        alias /var/www/Octane/dist/.vite/manifest.json;
+        alias /var/www/Octane-UI/dist/.vite/manifest.json;
         default_type application/json;
         add_header Cache-Control "no-store" always;
     }
 
     # Vite only puts files with a hash in their name in assets/: they never change.
     location ^~ /client/assets/ {
-        alias /var/www/Octane/dist/assets/;
+        alias /var/www/Octane-UI/dist/assets/;
         expires 1y;
         add_header Cache-Control "public, immutable" always;
     }
 
     # Octane's runtime configuration: always the current version.
     location ^~ /client/configuration/ {
-        alias /var/www/Octane/dist/configuration/;
+        alias /var/www/Octane-UI/dist/configuration/;
         add_header Cache-Control "no-store" always;
     }
     # The hotel's assets (copied in with the All-in-1 download tool) and the camera photos.

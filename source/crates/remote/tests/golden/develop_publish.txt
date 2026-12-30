@@ -189,7 +189,7 @@ server {
     listen 127.0.0.1:@PORT@;
     server_name dev.hotel.example.com;
 
-    root /var/www/develop/Octane/dist;
+    root /var/www/develop/Octane-UI/dist;
     index index.html;
 
     autoindex     off;

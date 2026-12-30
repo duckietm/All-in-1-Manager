@@ -936,7 +936,7 @@ mod tests {
     fn paths_mirror_the_hotel() {
         assert_eq!(emulator_directory(), "/var/www/develop/emulator/Emulator");
         let dirs = client_dirs();
-        assert_eq!((dirs.octane.as_str(), dirs.renderer.as_str()), ("/var/www/develop/Octane", "/var/www/develop/Octane-Renderer"));
+        assert_eq!((dirs.octane.as_str(), dirs.renderer.as_str()), ("/var/www/develop/Octane-UI", "/var/www/develop/Octane-Renderer"));
         assert_eq!(overlay_path("/var/www/gamedata/camera").as_deref(), Some("/var/www/develop/gamedata/camera"));
         assert_eq!(overlay_path("/var/www/gamedata").as_deref(), Some("/var/www/develop/gamedata"));
         assert_eq!(overlay_path("/var/www/gamedataX/a"), None);
@@ -972,7 +972,7 @@ mod tests {
         assert!(config.contains("root /var/www/develop;\n"));
         assert!(config.contains("try_files $uri @hotel_gamedata;"));
         assert!(config.contains("root /var/www/gamedata;"));
-        assert!(config.contains("root /var/www/develop/Octane/dist;"));
+        assert!(config.contains("root /var/www/develop/Octane-UI/dist;"));
         assert!(!config.contains("{{") && !config.contains("$hotel_cors_origin"));
     }
 }

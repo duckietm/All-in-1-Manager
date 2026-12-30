@@ -53,7 +53,17 @@ impl MigrateView {
         };
         let Some(server) = shared.session() else { return };
         let state = self.state.clone();
+        let status = shared.clone();
         shared.spawn(async move {
+            // Octane UI in its old folder (/var/www/Octane): moved to the new one first, so every tool finds it.
+            match aio_remote::octane::move_to_new_folder(server.as_ref(), &|_| {}).await {
+                Ok(moved) if !moved.is_empty() => {
+                    status.request(Request::ReloadVersions);
+                    status.set_status(&tf("Octane UI moved to {folder}: the site serves it from there.", &[("folder", &moved.join(", "))]));
+                }
+                Ok(_) => {}
+                Err(error) => status.set_status(&tf("Octane UI could not be moved to its new folder: {error}", &[("error", &format!("{error:#}"))])),
+            }
             // A server the look fails on is left alone: the Emulator step says what it finds.
             let Ok(found) = emulator::inspect(server.as_ref()).await else { return };
             let mut s = state.lock();

@@ -140,7 +140,7 @@ load_cloudflare_ranges() {
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
 set -o pipefail
 command -v node >/dev/null && command -v yarn >/dev/null || fail "Node.js and Yarn are missing in /usr/bin. Run the Node.js step first."
-cd /var/www/Octane
+cd /var/www/Octane-UI
 echo "> rm -rf node_modules"
 rm -rf node_modules
 # The repository's yarn.lock names the versions its CI tested: keep it, and let Yarn stop if package.json no longer
@@ -153,9 +153,9 @@ else
   rm -f yarn.lock
   export YARN_ENABLE_IMMUTABLE_INSTALLS=false
 fi
-echo "> cd /var/www/Octane && yarn install   (node $(node -v), yarn $(yarn --version))"
+echo "> cd /var/www/Octane-UI && yarn install   (node $(node -v), yarn $(yarn --version))"
 # Filter Yarn's step frames, but keep its exit code.
 rc=$(mktemp)
 (yarn install 2>&1; echo $? > "$rc") | grep -vE '^➤ YN0000: [│┌└]|^➤ YN0007|^➤ YN0085' || true
 code=$(cat "$rc"); rm -f "$rc"
-[ "$code" = 0 ] || fail "yarn install in /var/www/Octane stopped with exit code $code (see above)."
+[ "$code" = 0 ] || fail "yarn install in /var/www/Octane-UI stopped with exit code $code (see above)."

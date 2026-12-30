@@ -139,35 +139,35 @@ load_cloudflare_ranges() {
 }
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
 set -o pipefail
-cat > /var/www/Octane/build.sh <<'BUILD'
+cat > /var/www/Octane-UI/build.sh <<'BUILD'
 #!/bin/sh
 # Builds the Octane client into dist/ (written by All-in-1 Manager). Run it after changing
 # public/configuration or after a git pull of Octane or Octane-Renderer.
 set -e
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 cd /var/www/Octane-Renderer && yarn install
-cd /var/www/Octane
+cd /var/www/Octane-UI
 # Octane on /client/: keeps package.json's --base right after a git pull.
 sed -i -E -e 's#("(start|build)": "vite) --base=[^ "]+#\1#' -e 's#("(start|build)": "vite)( |")#\1 --base=/client/\3#' package.json
 yarn install && yarn build
 BUILD
-chmod 755 /var/www/Octane/build.sh
-cd /var/www/Octane
+chmod 755 /var/www/Octane-UI/build.sh
+cd /var/www/Octane-UI
 # What the build is made from: both clones (commit and local changes), the configuration, package.json, Node.js and
 # the client path. The same as last time and dist/ is there: the build is skipped (a re-run of a step, or a CMS step
 # that only had to put the CMS back). A git pull, a changed setting or a deleted dist/ builds again.
 tree() { git -c safe.directory="$1" -C "$1" rev-parse 'HEAD^{tree}' 2>/dev/null; git -c safe.directory="$1" -C "$1" status --porcelain 2>/dev/null; git -c safe.directory="$1" -C "$1" diff HEAD 2>/dev/null; }
-stamp=$({ tree /var/www/Octane; tree /var/www/Octane-Renderer; find /var/www/Octane/public/configuration /var/www/Octane/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
-if [ -f /var/www/Octane/dist/index.html ] && [ "$(cat /var/www/Octane/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
-  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/Octane/dist)"
+stamp=$({ tree /var/www/Octane-UI; tree /var/www/Octane-Renderer; find /var/www/Octane-UI/public/configuration /var/www/Octane-UI/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
+if [ -f /var/www/Octane-UI/dist/index.html ] && [ "$(cat /var/www/Octane-UI/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/Octane-UI/dist)"
 else
-  echo "> cd /var/www/Octane && yarn build"
+  echo "> cd /var/www/Octane-UI && yarn build"
   start=$(date +%s)
   rc=$(mktemp)
   (yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
   code=$(cat "$rc"); rm -f "$rc"
   [ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
-  [ -f /var/www/Octane/dist/index.html ] || fail "yarn build did not create /var/www/Octane/dist/index.html (see above)."
-  echo "$stamp" > /var/www/Octane/.git/all-in-1-build
-  echo "  dist/ is $(du -sh /var/www/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+  [ -f /var/www/Octane-UI/dist/index.html ] || fail "yarn build did not create /var/www/Octane-UI/dist/index.html (see above)."
+  echo "$stamp" > /var/www/Octane-UI/.git/all-in-1-build
+  echo "  dist/ is $(du -sh /var/www/Octane-UI/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
 fi

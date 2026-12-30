@@ -4,7 +4,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root CI=1 NO_COLOR=1 COMPOSER_AL
 echo "php=$(php8.5 -r 'echo PHP_VERSION;' 2>/dev/null)"
 echo "composer=$(command -v composer >/dev/null && echo yes)"
 echo "node=$(node -v 2>/dev/null)"
-echo "octane=$([ -f /var/www/Octane/dist/index.html ] && echo yes)"
+echo "octane=$([ -f /var/www/Octane-UI/dist/index.html ] && echo yes)"
 db=$(grep -sE '^db.database=' /var/www/emulator/Emulator/config.ini | cut -d= -f2)
 echo "emulator=$([ -n "$db" ] && echo yes)"
 d=/var/www/atomcms

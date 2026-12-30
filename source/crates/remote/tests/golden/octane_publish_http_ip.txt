@@ -142,7 +142,7 @@ if [ -f /etc/nginx/sites-available/hotel ] && ! grep -qE 'All-in-1 (Manager|Inst
   cp /etc/nginx/sites-available/hotel "/etc/nginx/sites-available/hotel.bak-$(date +%Y%m%d-%H%M%S)"
   echo "  The old /etc/nginx/sites-available/hotel is saved as /etc/nginx/sites-available/hotel.bak-<time>"
 fi
-root='/var/www/Octane/dist'
+root='/var/www/Octane-UI/dist'
 [ -n "$root" ] || { [ -f /etc/nginx/sites-available/hotel ] && root=$(awk '$1=="root" {gsub(/;/, "", $2); print $2; exit}' /etc/nginx/sites-available/hotel); }
 [ -n "$root" ] && [ "$root" != "@ROOT@" ] || root=/usr/share/nginx/html
 

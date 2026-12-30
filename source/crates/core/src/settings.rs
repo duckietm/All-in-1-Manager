@@ -257,6 +257,12 @@ impl InstallerSettings {
             }
         }
         let mut settings: Self = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        // The Octane UI folder saved with its old standard name: the next login moves it on the server.
+        for layout in settings.layout.iter_mut().chain(settings.layout_profiles.iter_mut().map(|p| &mut p.layout)) {
+            if layout.octane.trim_end_matches('/') == crate::layout::OLD_OCTANE_FOLDER {
+                layout.octane = crate::layout::OCTANE_FOLDER.into();
+            }
+        }
         // A branch saved under a repository's old name, from before it moved: the next save writes the new name.
         for (old, new) in MOVED_REPOSITORIES {
             if let Some(branch) = settings.branches.remove(old) {
@@ -504,6 +510,21 @@ mod tests {
         assert_eq!(settings.branch_for("Octane-Emulator/Octane-Renderer"), "dev");
         assert_eq!(settings.branch_for("duckietm/Octane-CMS"), "dev", "not moved");
         assert!(!settings.branches.contains_key("duckietm/Octane"));
+    }
+
+    #[test]
+    fn the_old_octane_folder_reads_as_the_new_one() {
+        let path = std::env::temp_dir().join(format!("aio-settings-octane-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"{"Layout": {"Octane": "/var/www/Octane"}, "LayoutProfiles": [{"Name": "a", "Layout": {"Octane": "/var/www/Octane/"}}, {"Name": "b", "Layout": {"Octane": "/srv/client"}}]}"#,
+        )
+        .unwrap();
+        let settings = InstallerSettings::load_from(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(settings.layout_of(None).octane, "/var/www/Octane-UI");
+        assert_eq!(settings.layout_of(Some("a")).octane, "/var/www/Octane-UI");
+        assert_eq!(settings.layout_of(Some("b")).octane, "/srv/client", "chosen by hand");
     }
 
     #[test]

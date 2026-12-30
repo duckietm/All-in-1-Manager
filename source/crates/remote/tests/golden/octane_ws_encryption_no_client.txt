@@ -137,7 +137,7 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-dir=/var/www/Octane/public/configuration
+dir=/var/www/Octane-UI/public/configuration
 if [ ! -d "$dir" ]; then echo "CLIENT=none"
 elif grep -qs '"crypto.ws.enabled"' "$dir"/config/*.jsonc "$dir"/renderer-config.json "$dir"/renderer-config.jsonc; then echo "CLIENT=yes"
 else echo "CLIENT=old"; fi

@@ -319,14 +319,14 @@ mod tests {
 
     #[test]
     fn note_only_with_a_clone() {
-        assert_eq!(branch_note("/var/www/Octane", None, "main"), None);
+        assert_eq!(branch_note("/var/www/Octane-UI", None, "main"), None);
         assert_eq!(
-            branch_note("/var/www/Octane", Some("Dev"), "dev").as_deref(),
-            Some("/var/www/Octane is on Dev: the step updates that branch.")
+            branch_note("/var/www/Octane-UI", Some("Dev"), "dev").as_deref(),
+            Some("/var/www/Octane-UI is on Dev: the step updates that branch.")
         );
         assert_eq!(
-            branch_note("/var/www/Octane", Some("main"), "dev").as_deref(),
-            Some("/var/www/Octane is on main: the step switches to dev and updates it.")
+            branch_note("/var/www/Octane-UI", Some("main"), "dev").as_deref(),
+            Some("/var/www/Octane-UI is on main: the step switches to dev and updates it.")
         );
     }
 

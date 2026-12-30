@@ -137,7 +137,7 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-src=/var/www/Octane/public/configuration/UITexts_de.jsonc.example
+src=/var/www/Octane-UI/public/configuration/UITexts_de.jsonc.example
 target=/var/www/gamedata/config/UITexts.jsonc
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
@@ -156,7 +156,7 @@ install -d -m 2775 -o www-data -g www-data "${target%/*}"
 own=no
 if [ -f "$target" ] && ! cmp -s "$target" "$tmp"; then
   own=yes
-  for f in /var/www/Octane/public/configuration/UITexts_*.jsonc.example; do
+  for f in /var/www/Octane-UI/public/configuration/UITexts_*.jsonc.example; do
     [ -f "$f" ] && cmp -s "$target" "$f" && own=no
   done
 fi

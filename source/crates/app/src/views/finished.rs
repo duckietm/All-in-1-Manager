@@ -242,7 +242,7 @@ fn after_upload(ui: &mut egui::Ui, palette: &Palette, site: Option<&WebAccessSet
     };
     widgets::text(ui, &text, 13.0);
     code(ui, palette, "UPDATE users SET `rank` = 7 WHERE username = 'YourName';");
-    colored(ui, t("Log in again to get the rank. Changed the Octane UI configuration? Rebuild it with /var/www/Octane/build.sh."), 12.0, palette.subtle);
+    colored(ui, t("Log in again to get the rank. Changed the Octane UI configuration? Rebuild it with /var/www/Octane-UI/build.sh."), 12.0, palette.subtle);
 }
 
 const RUN_AGAIN: &str = n("Run the step again (see the step for what went wrong).");

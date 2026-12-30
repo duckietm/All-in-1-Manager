@@ -138,8 +138,8 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
-dir=/var/www/Octane/public/configuration
-served=/var/www/Octane/dist/configuration
+dir=/var/www/Octane-UI/public/configuration
+served=/var/www/Octane-UI/dist/configuration
 if [ ! -d "$dir" ]; then
   echo "> gamedata.version: Octane is not installed yet (no $dir), nothing to refresh"
   exit 0

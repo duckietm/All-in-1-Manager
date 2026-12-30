@@ -684,7 +684,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A server that is this computer: /var/www/Octane is a temporary folder, commands run with bash, and reading a
+    /// A server that is this computer: /var/www/Octane-UI is a temporary folder, commands run with bash, and reading a
     /// missing file fails as SFTP does ("No such file"). A file whose name has "locked" cannot be read over SFTP, as a
     /// file only root may read.
     #[cfg(target_os = "linux")]
@@ -696,7 +696,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     impl LocalServer {
         fn local(&self, path: &str) -> String {
-            path.replace("/var/www/Octane", &self.root.display().to_string())
+            path.replace("/var/www/Octane-UI", &self.root.display().to_string())
         }
     }
 
@@ -821,8 +821,8 @@ mod tests {
         assert!(hotel.is_new() && hotel.text.contains("chat.max"));
         assert!(load(&server, "client-mode.json").await.unwrap().is_new());
         let script = save_script("config/server.jsonc", "/root/b/up", "abc");
-        assert!(script.contains("target='/var/www/Octane/public/configuration/config/server.jsonc'"), "{script}");
-        assert!(script.contains("served='/var/www/Octane/dist/configuration/config'"), "{script}");
+        assert!(script.contains("target='/var/www/Octane-UI/public/configuration/config/server.jsonc'"), "{script}");
+        assert!(script.contains("served='/var/www/Octane-UI/dist/configuration/config'"), "{script}");
     }
 
     #[test]
@@ -931,8 +931,8 @@ mod tests {
     #[test]
     fn the_save_checks_what_it_replaces_and_updates_the_served_copy() {
         let script = save_script("ui-config.json", "/root/b/up", "abc");
-        assert!(script.contains("target='/var/www/Octane/public/configuration/ui-config.json'"), "{script}");
-        assert!(script.contains("served='/var/www/Octane/dist/configuration'"), "{script}");
+        assert!(script.contains("target='/var/www/Octane-UI/public/configuration/ui-config.json'"), "{script}");
+        assert!(script.contains("served='/var/www/Octane-UI/dist/configuration'"), "{script}");
         let check = script.find("[ \"$now\" = \"$expected\" ]").unwrap();
         let backup = script.find("cp -p \"$target\" \"$old\"").unwrap();
         let live = script.find("$served/$name").unwrap();

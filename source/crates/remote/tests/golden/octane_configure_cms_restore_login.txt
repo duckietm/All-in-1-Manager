@@ -170,8 +170,8 @@ if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
     echo "> Polaris has no websocket signing key yet (start the emulator and run this again): the client fetches it from login.server_key.endpoint"
   fi
 fi
-echo "> /var/www/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane' RENDERER_DIR='/var/www/Octane-Renderer' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
+echo "> /var/www/Octane-UI/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://hotel.example.com' CLIENT_URL='https://hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://hotel.example.com/ws' API_URL='https://hotel.example.com' CONFIG_DIR='/var/www/Octane-UI/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/Octane-UI' RENDERER_DIR='/var/www/Octane-Renderer' UI_TEXTS='/var/www/gamedata/config/UITexts.jsonc' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
@@ -999,8 +999,8 @@ const layered = async () => {
     makeAssetFolders(settings);
 })().catch(e => { console.error(`ERROR: ${e.message}`); process.exit(1); });
 JS
-echo "> /var/www/Octane/package.json: vite --base=/client/ (Octane on /client/)"
-cd /var/www/Octane
+echo "> /var/www/Octane-UI/package.json: vite --base=/client/ (Octane on /client/)"
+cd /var/www/Octane-UI
 sed -i -E -e 's#("(start|build)": "vite) --base=[^ "]+#\1#' -e 's#("(start|build)": "vite)( |")#\1 --base=/client/\3#' package.json
 grep -E '"(start|build)": ' package.json | sed 's/^ */  /'
 # The emulator, in group www-data, writes custom badges to c_images/album1584 and edits config/*.json.

@@ -137,8 +137,8 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-src=/var/www/Octane/public/configuration
-dst=/var/www/develop/Octane/public/configuration
+src=/var/www/Octane-UI/public/configuration
+dst=/var/www/develop/Octane-UI/public/configuration
 [ -d "$dst" ] || fail "$dst is missing: the Octane clone failed."
 # The hotel's own configuration (not in git) for the files the dev client does not have yet; the dev name instead of
 # the hotel's address in them. The configuration step then sets the dev URLs.
@@ -449,14 +449,14 @@ load_cloudflare_ranges() {
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
 set -o pipefail
 command -v node >/dev/null && command -v yarn >/dev/null || fail "Node.js and Yarn are missing in /usr/bin. Run the Node.js step first."
-cd /var/www/develop/Octane
+cd /var/www/develop/Octane-UI
 
-echo "> cd /var/www/develop/Octane && yarn install   (node $(node -v), yarn $(yarn --version))"
+echo "> cd /var/www/develop/Octane-UI && yarn install   (node $(node -v), yarn $(yarn --version))"
 # Filter Yarn's step frames, but keep its exit code.
 rc=$(mktemp)
 (yarn install 2>&1; echo $? > "$rc") | grep -vE '^➤ YN0000: [│┌└]|^➤ YN0007|^➤ YN0085' || true
 code=$(cat "$rc"); rm -f "$rc"
-[ "$code" = 0 ] || fail "yarn install in /var/www/develop/Octane stopped with exit code $code (see above)."
+[ "$code" = 0 ] || fail "yarn install in /var/www/develop/Octane-UI stopped with exit code $code (see above)."
 === stream
 set -e
 export DEBIAN_FRONTEND=noninteractive
@@ -629,8 +629,8 @@ if [ -n "$emu_db" ] && command -v mariadb >/dev/null 2>&1; then
     echo "> Polaris has no websocket signing key yet (start the emulator and run this again): the client fetches it from login.server_key.endpoint"
   fi
 fi
-echo "> /var/www/develop/Octane/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
-SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane' RENDERER_DIR='/var/www/develop/Octane-Renderer' UI_TEXTS='' \
+echo "> /var/www/develop/Octane-UI/public/configuration: client-mode.json, hotlooks.json, infostand_backgrounds.json, news.json, renderer-config.json, ui-config.json"
+SIGNING_KEY="$signing_key" CRYPTO_WS="$crypto_ws" CRYPTO_SIGNING="$crypto_signing" EXAMPLE_DIR="" SITE_URL='https://dev.hotel.example.com' CLIENT_URL='https://dev.hotel.example.com/client/' CLIENT_PATH='/client/' ATOM='yes' LOGIN_SCREEN='' SOCKET_URL='wss://dev.hotel.example.com/ws' API_URL='https://dev.hotel.example.com' CONFIG_DIR='/var/www/develop/Octane-UI/public/configuration' GAMEDATA_DIR='/var/www/gamedata' OCTANE_DIR='/var/www/develop/Octane-UI' RENDERER_DIR='/var/www/develop/Octane-Renderer' UI_TEXTS='' \
   FILES='client-mode hotlooks infostand_backgrounds news renderer-config ui-config' TIMEZONE="$tz" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
@@ -1458,8 +1458,8 @@ const layered = async () => {
     makeAssetFolders(settings);
 })().catch(e => { console.error(`ERROR: ${e.message}`); process.exit(1); });
 JS
-echo "> /var/www/develop/Octane/package.json: vite --base=/client/ (Octane on /client/)"
-cd /var/www/develop/Octane
+echo "> /var/www/develop/Octane-UI/package.json: vite --base=/client/ (Octane on /client/)"
+cd /var/www/develop/Octane-UI
 sed -i -E -e 's#("(start|build)": "vite) --base=[^ "]+#\1#' -e 's#("(start|build)": "vite)( |")#\1 --base=/client/\3#' package.json
 grep -E '"(start|build)": ' package.json | sed 's/^ */  /'
 # The emulator, in group www-data, writes custom badges to c_images/album1584 and edits config/*.json.
@@ -1667,35 +1667,35 @@ load_cloudflare_ranges() {
 }
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1 NO_COLOR=1 FORCE_COLOR=0 HOME=/root
 set -o pipefail
-cat > /var/www/develop/Octane/build.sh <<'BUILD'
+cat > /var/www/develop/Octane-UI/build.sh <<'BUILD'
 #!/bin/sh
 # Builds the Octane client into dist/ (written by All-in-1 Manager). Run it after changing
 # public/configuration or after a git pull of Octane or Octane-Renderer.
 set -e
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=1
 cd /var/www/develop/Octane-Renderer && yarn install
-cd /var/www/develop/Octane
+cd /var/www/develop/Octane-UI
 # Octane on /client/: keeps package.json's --base right after a git pull.
 sed -i -E -e 's#("(start|build)": "vite) --base=[^ "]+#\1#' -e 's#("(start|build)": "vite)( |")#\1 --base=/client/\3#' package.json
 yarn install && yarn build
 BUILD
-chmod 755 /var/www/develop/Octane/build.sh
-cd /var/www/develop/Octane
+chmod 755 /var/www/develop/Octane-UI/build.sh
+cd /var/www/develop/Octane-UI
 # What the build is made from: both clones (commit and local changes), the configuration, package.json, Node.js and
 # the client path. The same as last time and dist/ is there: the build is skipped (a re-run of a step, or a CMS step
 # that only had to put the CMS back). A git pull, a changed setting or a deleted dist/ builds again.
 tree() { git -c safe.directory="$1" -C "$1" rev-parse 'HEAD^{tree}' 2>/dev/null; git -c safe.directory="$1" -C "$1" status --porcelain 2>/dev/null; git -c safe.directory="$1" -C "$1" diff HEAD 2>/dev/null; }
-stamp=$({ tree /var/www/develop/Octane; tree /var/www/develop/Octane-Renderer; find /var/www/develop/Octane/public/configuration /var/www/develop/Octane/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
-if [ -f /var/www/develop/Octane/dist/index.html ] && [ "$(cat /var/www/develop/Octane/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
-  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/develop/Octane/dist)"
+stamp=$({ tree /var/www/develop/Octane-UI; tree /var/www/develop/Octane-Renderer; find /var/www/develop/Octane-UI/public/configuration /var/www/develop/Octane-UI/package.json -type f -exec sha256sum {} + 2>/dev/null | sort; node -v; echo /client/; } | sha256sum | cut -c1-32)
+if [ -f /var/www/develop/Octane-UI/dist/index.html ] && [ "$(cat /var/www/develop/Octane-UI/.git/all-in-1-build 2>/dev/null)" = "$stamp" ]; then
+  echo "> yarn build skipped: Octane, Octane-Renderer and the configuration are unchanged since the last build (/var/www/develop/Octane-UI/dist)"
 else
-  echo "> cd /var/www/develop/Octane && yarn build"
+  echo "> cd /var/www/develop/Octane-UI && yarn build"
   start=$(date +%s)
   rc=$(mktemp)
   (yarn build </dev/null 2>&1; echo $? > "$rc") | grep -vE '^dist/|^\s*$|computing gzip|transforming|rendering chunks' || true
   code=$(cat "$rc"); rm -f "$rc"
   [ "$code" = 0 ] || fail "yarn build stopped with exit code $code (see above)."
-  [ -f /var/www/develop/Octane/dist/index.html ] || fail "yarn build did not create /var/www/develop/Octane/dist/index.html (see above)."
-  echo "$stamp" > /var/www/develop/Octane/.git/all-in-1-build
-  echo "  dist/ is $(du -sh /var/www/develop/Octane/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
+  [ -f /var/www/develop/Octane-UI/dist/index.html ] || fail "yarn build did not create /var/www/develop/Octane-UI/dist/index.html (see above)."
+  echo "$stamp" > /var/www/develop/Octane-UI/.git/all-in-1-build
+  echo "  dist/ is $(du -sh /var/www/develop/Octane-UI/dist | cut -f1), built in $(( $(date +%s) - start )) seconds"
 fi

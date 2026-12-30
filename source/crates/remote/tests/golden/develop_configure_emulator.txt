@@ -211,7 +211,7 @@ grep -F 'the hotel is open' "$log" | tail -1 | sed 's/^/  /'
 -- The places the emulator writes: the development server's gamedata.
 UPDATE emulator_settings SET `value` = CONCAT('/var/www/develop/gamedata', SUBSTRING(`value`, CHAR_LENGTH('/var/www/gamedata') + 1)) WHERE (`value` = '/var/www/gamedata' OR LEFT(`value`, CHAR_LENGTH('/var/www/gamedata/')) = '/var/www/gamedata/') AND `key` IN ('imager.location.output.camera', 'imager.location.output.thumbnail', 'imager.location.output.badges', 'profile.images.location', 'items.furnidata.path');
 -- The furniture editor: the dev Octane's configuration, and the dev root for the paths of its URLs.
-UPDATE emulator_settings SET `value` = CONCAT('/var/www/develop/Octane', SUBSTRING(`value`, CHAR_LENGTH('/var/www/Octane') + 1)) WHERE (`value` = '/var/www/Octane' OR LEFT(`value`, CHAR_LENGTH('/var/www/Octane/')) = '/var/www/Octane/') AND `key` = 'furni.editor.renderer.config.path';
+UPDATE emulator_settings SET `value` = CONCAT('/var/www/develop/Octane-UI', SUBSTRING(`value`, CHAR_LENGTH('/var/www/Octane-UI') + 1)) WHERE (`value` = '/var/www/Octane-UI' OR LEFT(`value`, CHAR_LENGTH('/var/www/Octane-UI/')) = '/var/www/Octane-UI/') AND `key` = 'furni.editor.renderer.config.path';
 UPDATE emulator_settings SET `value` = '/var/www/develop' WHERE `key` = 'furni.editor.asset.base.path' AND TRIM(TRAILING '/' FROM `value`) = '/var/www';
 UPDATE emulator_settings SET `value` = CONCAT('/var/www/develop/gamedata', SUBSTRING(`value`, CHAR_LENGTH('/var/www/gamedata') + 1)) WHERE (`value` = '/var/www/gamedata' OR LEFT(`value`, CHAR_LENGTH('/var/www/gamedata/')) = '/var/www/gamedata/') AND `key` = 'furni.editor.asset.base.path';
 -- The hotel's address: the dev name.

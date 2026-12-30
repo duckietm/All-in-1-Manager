@@ -7,8 +7,8 @@ dev=$(grep -sE '^db.database=' /var/www/develop/emulator/Emulator/config.ini | c
 echo "devdb=$dev"
 [ -n "$dev" ] && echo "devdbthere=$(mariadb -N -e "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$dev'" 2>/dev/null)"
 echo "emulator=$([ -x /var/www/develop/emulator/Emulator/octane-emulator ] && echo yes)"
-echo "octane=$([ -f /var/www/develop/Octane/package.json ] && echo yes)"
-echo "built=$([ -f /var/www/develop/Octane/dist/index.html ] && [ -x /var/www/develop/emulator/Emulator/octane-emulator ] && echo yes)"
+echo "octane=$([ -f /var/www/develop/Octane-UI/package.json ] && echo yes)"
+echo "built=$([ -f /var/www/develop/Octane-UI/dist/index.html ] && [ -x /var/www/develop/emulator/Emulator/octane-emulator ] && echo yes)"
 echo "running=$(systemctl is-active --quiet emulator-dev 2>/dev/null && echo yes)"
 echo "hotelcms=$([ -f /var/www/octane-cms/.env ] && [ -f /var/www/octane-cms/build/index.js ] && [ -f /etc/systemd/system/octane-cms.service ] && echo yes)"
 state: DevelopState { address: Some("dev.hotel.example.com"), database: Some("habbo_dev"), database_present: true, emulator_present: true, octane_present: true, built: true, running: true, hotel_database: Some("habbo"), cms: false, hotel_cms: false }

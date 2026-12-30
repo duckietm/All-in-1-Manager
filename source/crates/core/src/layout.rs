@@ -238,7 +238,7 @@ impl Default for ServerLayout {
             emulator_repository: "/var/www/emulator".into(),
             emulator_account: "emulator".into(),
             emulator_logs: "/var/log/emu".into(),
-            octane: "/var/www/Octane".into(),
+            octane: OCTANE_FOLDER.into(),
             renderer: "/var/www/Octane-Renderer".into(),
             gamedata: "/var/www/gamedata".into(),
             atom_cms: "/var/www/atomcms".into(),
@@ -258,6 +258,11 @@ impl Default for ServerLayout {
 }
 
 pub const ROOT_ACCOUNT: &str = "root";
+
+/// Where Octane UI is cloned and built.
+pub const OCTANE_FOLDER: &str = "/var/www/Octane-UI";
+/// Its folder before the repository became Octane-UI: a server that has it there is moved at the next login.
+pub const OLD_OCTANE_FOLDER: &str = "/var/www/Octane";
 
 /// The layout in use, and the profile it came from (None: the Default profile). A switch leaks the old layout on
 /// purpose: callers hold `&'static` references to it, and a switch happens at a login, a few times per session.
@@ -539,7 +544,7 @@ mod tests {
         assert!(layout.validate().unwrap().contains("not a usable path"));
         layout.gamedata = "/var/www/../etc".into();
         assert!(layout.validate().unwrap().contains("not a usable path"));
-        layout.gamedata = "/var/www/Octane/".into();
+        layout.gamedata = "/var/www/Octane-UI/".into();
         assert!(layout.validate().unwrap().contains("same folder"));
         layout = ServerLayout { emulator_account: "Emu".into(), ..Default::default() };
         assert!(layout.validate().unwrap().starts_with("Emulator account"));
@@ -562,7 +567,7 @@ mod tests {
         assert!(json.contains("\"AtomCmsInstalled\":\"Detect\""));
         let parsed: ServerLayout = serde_json::from_str(r#"{"Gamedata":"/srv/gd","AtomCmsInstalled":"NotInstalled"}"#).unwrap();
         assert_eq!(parsed.gamedata, "/srv/gd");
-        assert_eq!(parsed.octane, "/var/www/Octane");
+        assert_eq!(parsed.octane, "/var/www/Octane-UI");
         assert_eq!(parsed.atom_cms_installed, AtomCmsPresence::NotInstalled);
     }
 }

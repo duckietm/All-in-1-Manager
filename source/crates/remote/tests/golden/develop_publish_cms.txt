@@ -200,7 +200,7 @@ server {
     listen 127.0.0.1:@PORT@;
     server_name dev.hotel.example.com;
 
-    root /var/www/develop/Octane/dist;
+    root /var/www/develop/Octane-UI/dist;
     index index.html;
 
     autoindex     off;
@@ -226,31 +226,31 @@ server {
     }
 
     location /client/ {
-        alias /var/www/develop/Octane/dist/;
+        alias /var/www/develop/Octane-UI/dist/;
         index index.html;
     }
 
     location = /client/index.html {
-        alias /var/www/develop/Octane/dist/index.html;
+        alias /var/www/develop/Octane-UI/dist/index.html;
         add_header Cache-Control "no-cache" always;
     }
 
     location = /client/.vite/manifest.json {
-        alias /var/www/develop/Octane/dist/.vite/manifest.json;
+        alias /var/www/develop/Octane-UI/dist/.vite/manifest.json;
         default_type application/json;
         add_header Cache-Control "no-store" always;
     }
 
     # Vite only puts files with a hash in their name in assets/: they never change.
     location ^~ /client/assets/ {
-        alias /var/www/develop/Octane/dist/assets/;
+        alias /var/www/develop/Octane-UI/dist/assets/;
         expires 1y;
         add_header Cache-Control "public, immutable" always;
     }
 
     # Octane's runtime configuration: always the current version.
     location ^~ /client/configuration/ {
-        alias /var/www/develop/Octane/dist/configuration/;
+        alias /var/www/develop/Octane-UI/dist/configuration/;
         add_header Cache-Control "no-store" always;
     }
 

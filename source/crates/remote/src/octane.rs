@@ -8,6 +8,63 @@ pub fn octane() -> String {
     ServerLayout::current().octane.clone()
 }
 
+/// Moves Octane UI from its old folder (`/var/www/Octane`, and the development server's `Octane`) to the one the
+/// layout names now, when only the old one is there and holds an Octane clone. NGINX sites, systemd units, cron files
+/// and the scripts in /usr/local that name the old path are changed with it (copies in /root/octane-ui-move-<time>); when NGINX
+/// does not accept the result, everything is put back. The site keeps running: NGINX is reloaded, not restarted.
+const MOVE_FOLDER: &str = r#"moved=
+for pair in {{Pairs}}; do
+  old=${pair%%=*}; new=${pair#*=}
+  [ -d "$old/.git" ] && [ ! -e "$new" ] || continue
+  origin=$(git -c safe.directory="$old" -C "$old" remote get-url origin 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${origin%.git}" in *duckietm/octane|*octane-emulator/octane-ui) ;; *) continue ;; esac
+  echo "> mv $old $new"
+  mv "$old" "$new" || continue
+  # The old path as a whole name: not $old-Renderer, not $old-UI.
+  re=$(printf '%s' "$old" | sed 's/[.[\*^$]/\\&/g')
+  files=$(grep -rlsE "$re([/;\"' ]|$)" /etc/nginx /etc/systemd/system /etc/cron.d /usr/local/bin /usr/local/sbin "$new/build.sh" 2>/dev/null)
+  # The files as they were, in a folder of their own (a copy beside a site in sites-enabled would be loaded too).
+  keep=/root/octane-ui-move-$(date +%Y%m%d-%H%M%S)
+  for f in $files; do
+    install -d -m 700 "$keep$(dirname "$f")"
+    cp -p "$f" "$keep$f"
+    sed -i -E "s#$re([/;\"' ]|$)#$new\1#g" "$f"
+    echo "  $f: $old is now $new"
+  done
+  if command -v nginx >/dev/null 2>&1 && ! nginx -t >/dev/null 2>&1; then
+    echo "  NGINX does not accept the changed sites: putting $old back"
+    for f in $files; do cp -p "$keep$f" "$f"; done
+    mv "$new" "$old"
+    continue
+  fi
+  [ -z "$files" ] || echo "  The files as they were: $keep"
+  moved="$moved $new"
+done
+if [ -n "$moved" ]; then
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl reload nginx 2>/dev/null || true
+  echo "MOVED=${moved# }"
+fi
+true"#;
+
+/// Runs [`MOVE_FOLDER`] for the hotel's Octane UI and the development server's; returns the folders it moved to.
+pub async fn move_to_new_folder(server: &dyn Server, log: Log<'_>) -> Result<Vec<String>> {
+    let new = octane();
+    let Some(parent) = new.trim_end_matches('/').rsplit_once('/').map(|(p, _)| p.to_string()) else { return Ok(Vec::new()) };
+    // Only when the layout uses the new standard name, so a folder chosen by hand is never touched.
+    if !new.trim_end_matches('/').ends_with("/Octane-UI") {
+        return Ok(Vec::new());
+    }
+    let pairs = [
+        format!("{parent}/Octane={new}"),
+        format!("{root}/Octane={root}/Octane-UI", root = crate::develop::ROOT),
+    ];
+    let pairs: Vec<String> = pairs.iter().map(|p| shell_quote(p)).collect();
+    let body = fill(MOVE_FOLDER, &[("Pairs", &pairs.join(" "))]);
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Moving Octane UI to its new folder failed", &["MOVED"], None).await?;
+    Ok(values.string("MOVED").map(|m| m.split(' ').map(str::to_string).collect()).unwrap_or_default())
+}
+
 pub fn renderer() -> String {
     ServerLayout::current().renderer.clone()
 }

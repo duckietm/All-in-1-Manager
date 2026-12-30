@@ -137,8 +137,8 @@ load_cloudflare_ranges() {
   [ "$(echo "$ranges" | grep -c .)" -ge 10 ] || fail "Could not download Cloudflare's IP ranges${1:+; $1}."
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
-p=/var/www/Octane/public/configuration
-d=/var/www/Octane/dist/configuration
+p=/var/www/Octane-UI/public/configuration
+d=/var/www/Octane-UI/dist/configuration
 if [ -d "$d" ]; then
   for f in "$p"/*.json "$p"/*.jsonc; do [ -f "$f" ] && cp -p "$f" "$d/"; done
   if [ -d "$p/config" ]; then

@@ -686,7 +686,7 @@ impl SettingsView {
                 ui.end_row();
             };
             row(ui, t("Emulator logs"), &mut layout.logs, "/var/log/emu");
-            row(ui, "Octane UI", &mut layout.octane, "/var/www/Octane");
+            row(ui, "Octane UI", &mut layout.octane, aio_core::layout::OCTANE_FOLDER);
             row(ui, "Octane-Renderer", &mut layout.renderer, "/var/www/Octane-Renderer");
             row(ui, t("Gamedata (assets, served on /gamedata)"), &mut layout.gamedata, "/var/www/gamedata");
             row(ui, "AtomCMS", &mut layout.atom, "/var/www/atomcms");

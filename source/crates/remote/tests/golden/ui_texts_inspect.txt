@@ -1,5 +1,5 @@
 === root
-dir=/var/www/Octane/public/configuration
+dir=/var/www/Octane-UI/public/configuration
 target=/var/www/gamedata/config/UITexts.jsonc
 langs=""
 for f in "$dir"/UITexts_*.jsonc.example; do

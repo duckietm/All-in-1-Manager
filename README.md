@@ -153,7 +153,7 @@ by the wizard.
 
 **Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
 installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
-(such as `/var/www/Octane`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a
+(such as `/var/www/Octane-UI`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a
 run of Install New Server only stops at what has to come back. You still press its install button (its settings are
 shown first); after a step that ran well the next one opens. Without the box, every step waits for **Skip** or
 install. Octane is only rebuilt when something it is built from changed: Octane, Octane-Renderer (their commits and
@@ -431,7 +431,7 @@ does not delete them itself.
 
 | Step | Repository | Folder on the server |
 |------|------------|----------------------|
-| Octane | https://github.com/Octane-Emulator/Octane-UI | `/var/www/Octane` |
+| Octane | https://github.com/Octane-Emulator/Octane-UI | `/var/www/Octane-UI` |
 | Renderer | https://github.com/Octane-Emulator/Octane-Renderer | `/var/www/Octane-Renderer` |
 
 Each step clones the full history (so `git pull` can update it later) and installs git first when needed. The
@@ -441,6 +441,14 @@ Octane and the Renderer moved from `duckietm/Octane` and `duckietm/Octane-Render
 `Octane-Emulator/Octane-Renderer`. A clone of the old address counts as the same repository: the next update (the
 step again, **Update Octane UI**) points its `origin` at the new address first, and a branch saved in Settings under the
 old name is kept.
+
+The client's folder is `/var/www/Octane-UI` (it was `/var/www/Octane`). A server that still has the old folder, an
+Octane clone, and no new one gets it moved at the next login: the folder (and the development server's
+`/var/www/develop/Octane`) is renamed, and the NGINX sites, systemd units, cron files, scripts in `/usr/local` and
+`build.sh` that name the old path are changed with it, their old versions kept in `/root/octane-ui-move-<time>`.
+NGINX is tested and reloaded (the site keeps running); when it does not accept the result, everything is put back.
+A folder chosen by hand in **Settings → Server layout** is never moved, and a layout that still says `/var/www/Octane`
+reads as `/var/www/Octane-UI`.
 
 Every step has a **Branch** choice: **main** (stable, the version the hotel runs on) or **dev** (the newest
 changes, not always stable). The choice is remembered per repository in `configuration/settings.json`, so the
@@ -610,8 +618,8 @@ cd /opt/traefik && docker compose pull && docker compose up -d   # update Traefi
 
 Uses the address from the web access step; nothing to fill in. For `https://example.com`:
 
-1. `yarn install` in `/var/www/Octane-Renderer`, then in `/var/www/Octane` (Node.js 26 and Yarn 4 from `/usr/bin`).
-2. In `/var/www/Octane/public/configuration`, `client-mode`, `hotlooks`, `infostand_backgrounds`, `news`,
+1. `yarn install` in `/var/www/Octane-Renderer`, then in `/var/www/Octane-UI` (Node.js 26 and Yarn 4 from `/usr/bin`).
+2. In `/var/www/Octane-UI/public/configuration`, `client-mode`, `hotlooks`, `infostand_backgrounds`, `news`,
    `renderer-config` and `ui-config` `.json` are created from the `.example` files (existing files are kept), and
    the URL keys are set (an existing file that changes is saved as `.bak-<time>` first).
    `renderer-config`, `ui-config` and `client-mode` **follow their `.example`** on every run (also after
@@ -672,7 +680,7 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
      `config.example.jsonc` lists that your `config.jsonc` lacks is added to it, and made from its example.
      **Tools → Sync Octane configuration** does this at any time with the newest examples of the branch;
    - prints Octane's `yarn config:sync` report (missing install addresses, keys set to the default anyway, old
-     names, keys no code reads). It only reports; the full list: `cd /var/www/Octane && yarn config:sync`.
+     names, keys no code reads). It only reports; the full list: `cd /var/www/Octane-UI && yarn config:sync`.
 
    A hotel already on the new layout is only checked: a second run changes nothing. The test at the end of the step
    loads `config.jsonc` and each file it lists through the hotel's address and looks for `socket.url` in them.
@@ -685,9 +693,9 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
    copied in later as root or another user stay writable for the emulator and readable for NGINX. Run it again if
    an upload tool reset the permissions. `news/news.json` (the login screen's news, `login.news.url`) gets a "Welcome to <address>!"
    message when it does not exist yet; your own news is never overwritten.
-4. `yarn build` (and `/var/www/Octane/build.sh`, which runs both `yarn install`s and the build again: use it after
+4. `yarn build` (and `/var/www/Octane-UI/build.sh`, which runs both `yarn install`s and the build again: use it after
    changing the configuration or after a `git pull`).
-5. The hotel site is written again with `root /var/www/Octane/dist` (also when it came from an older version of
+5. The hotel site is written again with `root /var/www/Octane-UI/dist` (also when it came from an older version of
    the web access step), and the step checks through Traefik that
    `index.html` and `configuration/renderer-config.json` are served.
 
@@ -713,8 +721,8 @@ Uses the address from the web access step; nothing to fill in. For `https://exam
    created for the `www-data` group.
 
 ```sh
-nano /var/www/Octane/public/configuration/ui-config.json   # e.g. hotel.name
-/var/www/Octane/build.sh                                   # rebuild dist/ with it
+nano /var/www/Octane-UI/public/configuration/ui-config.json   # e.g. hotel.name
+/var/www/Octane-UI/build.sh                                   # rebuild dist/ with it
 ```
 
 ### Step 11 – Harden the server
@@ -1168,7 +1176,7 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
 | Emulator | `/var/www/develop/emulator/Emulator/octane-emulator` (its own Octane-Emulator), service `emulator-dev` | `/var/www/emulator/Emulator`, service `emulator` |
 | Ports | RCON 3011, websocket/API **2097** | 30001, 2096 |
 | Database | `<database>_dev`, a copy of the hotel's | `<database>` |
-| Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane`, `/var/www/Octane-Renderer` |
+| Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane-UI`, `/var/www/Octane-Renderer` |
 | Logs | `/var/www/develop/logs/emulator.log` | `/var/log/emu/emulator.log` |
 | Website | NGINX site `hotel-develop` on 127.0.0.1 (85-95), Traefik `dynamic/develop.yml` | `hotel`, `dynamic/hotel.yml` |
 
@@ -1517,7 +1525,7 @@ The second step of Deploy Assets installs the client's own interface texts (butt
 `UITexts_<language>.jsonc.example` (ar, de, en, es, fr, it, nl).
 
 Choose the language; the step copies `UITexts_<language>.jsonc.example` from the Octane clone on the server
-(`/var/www/Octane/public/configuration`), or downloads it from GitHub when there is no clone, to
+(`/var/www/Octane-UI/public/configuration`), or downloads it from GitHub when there is no clone, to
 `/var/www/gamedata/config/UITexts.jsonc` (owner www-data). It shows which language is installed now. A
 `UITexts.jsonc` that matches none of Octane's languages (your own edits) is kept as `UITexts.jsonc.bak-<time>` first.
 Skip either step to run only the other one.
@@ -2320,7 +2328,7 @@ afterwards so the row shows the new version.
   | Emulator (Polaris clone; it runs from `Emulator/` in it) | `/var/www/emulator` |
   | Emulator account | `emulator` |
   | Emulator logs | `/var/log/emu` |
-  | Octane / Octane-Renderer | `/var/www/Octane`, `/var/www/Octane-Renderer` |
+  | Octane / Octane-Renderer | `/var/www/Octane-UI`, `/var/www/Octane-Renderer` |
   | Gamedata (served on `/gamedata`) | `/var/www/gamedata` |
   | AtomCMS, and **AtomCMS installed**: Detect / Installed / Not installed | `/var/www/atomcms`, Detect |
   | Database backups | `/var/backups/all-in-1` |

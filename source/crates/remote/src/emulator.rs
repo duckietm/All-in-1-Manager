@@ -36,6 +36,9 @@ pub const PROGRAM: &str = "octane-emulator";
 /// The folder beside the program with its schema contract (`contract.json`) and its migrations' table statements
 /// (`statements.sql`), read by the health check's schema comparison.
 pub const SCHEMA_FOLDER: &str = "schema";
+/// The folder beside the program with the hotel images of its version (`Assets/` of Octane-Emulator), the source of
+/// [`crate::emulator_assets`] on the server.
+pub const ASSETS_FOLDER: &str = "Assets";
 pub const SOURCE_FILE: &str = "octane-emulator.source";
 /// The branch that is built on the server; any other choice takes the release.
 pub const DEV_BRANCH: &str = "dev";
@@ -599,17 +602,31 @@ keep_schema() {
   echo "$2" > "$s/source"
   echo "  $s: the schema contract of $2"
 }
+# The hotel images of this version (Assets/ of Octane-Emulator), for Deploy Assets and the Octane step: copied into
+# gamedata where a file is missing. Without them the manager's own Assets copy is used.
+keep_assets() {
+  a="$d/{{AssetsFolder}}"
+  if [ ! -d "$1/Assets" ]; then echo "  (no Assets folder in $2: the manager's own copy of the images is used)"; return 0; fi
+  rm -rf "${a:?}.new"
+  cp -a "$1/Assets" "$a.new"
+  chown -R {{Account}}:www-data "$a.new"
+  rm -rf "${a:?}"
+  mv "$a.new" "$a"
+  echo "  $a: the hotel images of $2 ($(find "$a" -type f | wc -l) files)"
+}
 # The release's source holds them: only those files are unpacked.
 release_schema() {
   [ "$(cat "$d/{{SchemaFolder}}/source" 2>/dev/null)" != "release $tag" ] || return 0
-  echo "> The schema contract of $tag"
+  echo "> The schema contract and hotel images of $tag"
   if ! download "https://github.com/{{Releases}}/archive/refs/tags/$tag.tar.gz" "$work/source.tar.gz"; then
-    echo "  (could not download the source of $tag: the health check does not compare the database)"
+    echo "  (could not download the source of $tag: the health check does not compare the database, and the manager's own images are used)"
     return 0
   fi
   mkdir -p "$work/source"
+  # A pattern the source does not have (an older release without Assets/) only makes tar complain.
   tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1 --wildcards \
-    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' 2>/dev/null || true
+    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' '*/Assets/*' 2>/dev/null || true
+  keep_assets "$work/source" "release $tag"
   keep_schema "$work/source/database/emulator" "release $tag"
 }
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }
@@ -659,6 +676,18 @@ keep_schema() {
   echo "$2" > "$s/source"
   echo "  $s: the schema contract of $2"
 }
+# The hotel images of this version (Assets/ of Octane-Emulator), for Deploy Assets and the Octane step: copied into
+# gamedata where a file is missing. Without them the manager's own Assets copy is used.
+keep_assets() {
+  a="$d/{{AssetsFolder}}"
+  if [ ! -d "$1/Assets" ]; then echo "  (no Assets folder in $2: the manager's own copy of the images is used)"; return 0; fi
+  rm -rf "${a:?}.new"
+  cp -a "$1/Assets" "$a.new"
+  chown -R {{Account}}:www-data "$a.new"
+  rm -rf "${a:?}"
+  mv "$a.new" "$a"
+  echo "  $a: the hotel images of $2 ($(find "$a" -type f | wc -l) files)"
+}
 
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=
@@ -684,7 +713,7 @@ commit=$(git -C "$src" rev-parse --short HEAD)
 echo "  at $commit"
 if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "dev $commit" ]; then
   echo "  $d/{{Program}} is built from $commit already"
-  [ "$(cat "$d/{{SchemaFolder}}/source" 2>/dev/null)" = "dev $commit" ] || keep_schema "$src/database/emulator" "dev $commit"
+  [ "$(cat "$d/{{SchemaFolder}}/source" 2>/dev/null)" = "dev $commit" ] || { keep_assets "$src" "dev $commit"; keep_schema "$src/database/emulator" "dev $commit"; }
   echo "VERSION=dev $commit"
   echo "CHANGED=no"
   exit 0
@@ -713,6 +742,7 @@ install -m 0640 -o {{Account}} -g www-data example/config.ini "$d/config.example
 echo "dev $commit" > "$d/{{SourceFile}}"
 chown {{Account}}:www-data "$d/{{SourceFile}}"
 echo "  built in $(( ($(date +%s) - start) / 60 )) min: $d/{{Program}}"
+keep_assets "$src" "dev $commit"
 keep_schema "$src/database/emulator" "dev $commit"
 echo "VERSION=dev $commit"
 echo "CHANGED=yes""#;
@@ -743,6 +773,7 @@ pub async fn install_in(server: &dyn Server, source: EmulatorSource, directory: 
         &[
             ("Directory", directory),
             ("SchemaFolder", SCHEMA_FOLDER),
+            ("AssetsFolder", ASSETS_FOLDER),
             ("Source", &source_directory()),
             ("Account", &account()),
             ("Releases", OCTANE_EMULATOR),

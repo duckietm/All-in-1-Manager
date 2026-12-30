@@ -1,7 +1,9 @@
-//! Client images and group badge parts that the Habbo downloads lack. Polaris ships them in Assets/ of its repository
-//! and the installer carries a copy next to its executable. Octane preloads images/loading_icon.png, clear_icon.png and
+//! Client images and group badge parts that the Habbo downloads lack. Octane-Emulator ships them in Assets/ of its
+//! repository, which installing or updating it keeps beside the program (/var/www/emulator/Emulator/Assets, from the
+//! release's source or the dev build's clone), and the installer carries a copy next to its executable. Octane preloads images/loading_icon.png, clear_icon.png and
 //! big_arrow.png. If one is missing the client fails to start and logs in with an empty SSO ticket, which the emulator
-//! logs as "invalid SSO ticket". Missing files are copied from the server's clone first and the rest are uploaded.
+//! logs as "invalid SSO ticket". Missing files are copied from the emulator's copy on the server first and the rest are
+//! uploaded.
 //! Existing files are never replaced. (EmulatorAssetsInstaller.cs)
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,7 +14,7 @@ use crate::asset_sync::{matches_pattern, tar_stream};
 use crate::script::{self, fill};
 use crate::server::{shell_quote, Log, Result, Server};
 
-/// A folder of Assets/, found in the Polaris clone and next to the installer, and where it goes in /var/www/gamedata.
+/// A folder of Assets/, found beside the emulator on the server and next to the installer, and where it goes in /var/www/gamedata.
 /// `source` is relative to Assets/, with '/'; `target` relative to /var/www/gamedata.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmulatorAssetFolder {
@@ -26,7 +28,7 @@ pub struct EmulatorAssetFolder {
     pub skip: Vec<String>,
 }
 
-/// Files one folder misses, split into those the server's Polaris clone has and those only the installer has.
+/// Files one folder misses, split into those the emulator's copy on the server has and those only the installer has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmulatorAssetState {
     pub folder: EmulatorAssetFolder,
@@ -115,7 +117,7 @@ fn sorted_subdirectories(directory: &Path) -> Vec<String> {
 
 /// The fixed folders, then every other top-level folder in the installer's Assets/, mapped to the same path in
 /// gamedata. A folder with subfolders gets a row per subfolder and one for the rest (files beside them, and folders
-/// only the server's clone has; shown only when it has files). Adding a folder there is enough to have it uploaded.
+/// only the emulator's copy on the server has; shown only when it has files). Adding a folder there is enough to have it uploaded.
 pub fn folders() -> Vec<EmulatorAssetFolder> {
     folders_in(&local_assets())
 }
@@ -163,8 +165,9 @@ pub fn folders_in(local: &Path) -> Vec<EmulatorAssetFolder> {
     folders
 }
 
+/// The emulator's own copy of its Assets/ on the server, beside the program.
 pub fn server_assets() -> String {
-    format!("{}/Assets", crate::emulator::repository())
+    format!("{}/{}", crate::emulator::directory(), crate::emulator::ASSETS_FOLDER)
 }
 
 /// Assets/ next to the installer's executable.
@@ -330,7 +333,7 @@ pub async fn install_in(server: &dyn Server, local: &Path, log: Log<'_>) -> Resu
     let states = inspect_in(server, &local).await?;
     let mut added = 0i64;
 
-    // Copy what the server's Polaris clone has, so those files need no upload.
+    // Copy what the emulator's copy on the server has, so those files need no upload.
     let copies = states
         .iter()
         .filter(|s| !s.from_server.is_empty())
@@ -360,7 +363,7 @@ pub async fn install_in(server: &dyn Server, local: &Path, log: Log<'_>) -> Resu
         added += copied.load(Ordering::Relaxed);
     }
 
-    // Upload the rest, including everything when there is no clone, from Assets/ next to the installer.
+    // Upload the rest, including everything when the server has no copy, from Assets/ next to the installer.
     for state in states.iter().filter(|s| !s.from_installer.is_empty()) {
         let target_path = target(&state.folder);
         let script = fill(UPLOAD, &[("target", &shell_quote(&target_path))]);

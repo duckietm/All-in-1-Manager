@@ -1509,9 +1509,11 @@ Skip either step to run only the other one.
 
 #### Images (emulator assets)
 
-The third step puts the client images and group badge parts that the Habbo downloads do not have into gamedata. Polaris
-ships them in its repository (`/var/www/emulator/Assets`), and the installer has a copy in `Assets/` next to its
-executable (from `source/Assets/` in this repository; put extra images of your own there too):
+The third step puts the client images and group badge parts that the Habbo downloads do not have into gamedata.
+Octane-Emulator ships them in `Assets/` of its repository: installing or updating it keeps that version's `Assets/` in
+`/var/www/emulator/Emulator/Assets` (from the release's source on GitHub, or from `/var/www/emulator-source` for a dev
+build; a version without `Assets/` leaves it out). The installer has a copy in `Assets/` next to its executable (from
+`source/Assets/` in this repository; put extra images of your own there too):
 
 | `Assets/...` | Server (`/var/www/gamedata/...`) | Used by |
 |---|---|---|
@@ -1525,10 +1527,10 @@ executable (from `source/Assets/` in this repository; put extra images of your o
 | any other folder `X` in the installer's `Assets/` | `X` | added to the installer's `Assets/` = uploaded to the same path, no code change needed |
 
 Each subfolder of `c_images` (and of any other folder you add) is a row of its own in the step, with how many of its
-files the server misses; files beside those subfolders, and subfolders only the emulator's clone has, are counted in
+files the server misses; files beside those subfolders, and subfolders only the emulator's copy has, are counted in
 **Other game images**, which shows only when there is something in it.
 
-Files the Polaris clone has are copied on the server itself; the rest is uploaded from the installer. Only missing files
+Files the emulator's copy has are copied on the server itself; the rest is uploaded from the installer. Only missing files
 are added, so images you changed stay. Without the preload images Octane does not start: it drops the SSO ticket it got
 from the CMS and logs in with an empty one, and the emulator logs `Client is trying to connect with an invalid SSO
 ticket!` for every login (the browser console shows the file: `Initialization failed — falling back to login`). The

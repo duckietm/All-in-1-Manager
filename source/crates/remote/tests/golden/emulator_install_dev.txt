@@ -151,6 +151,18 @@ keep_schema() {
   echo "$2" > "$s/source"
   echo "  $s: the schema contract of $2"
 }
+# The hotel images of this version (Assets/ of Octane-Emulator), for Deploy Assets and the Octane step: copied into
+# gamedata where a file is missing. Without them the manager's own Assets copy is used.
+keep_assets() {
+  a="$d/Assets"
+  if [ ! -d "$1/Assets" ]; then echo "  (no Assets folder in $2: the manager's own copy of the images is used)"; return 0; fi
+  rm -rf "${a:?}.new"
+  cp -a "$1/Assets" "$a.new"
+  chown -R emulator:www-data "$a.new"
+  rm -rf "${a:?}"
+  mv "$a.new" "$a"
+  echo "  $a: the hotel images of $2 ($(find "$a" -type f | wc -l) files)"
+}
 
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=
@@ -176,7 +188,7 @@ commit=$(git -C "$src" rev-parse --short HEAD)
 echo "  at $commit"
 if [ -x "$d/octane-emulator" ] && [ "$(head -1 "$d/octane-emulator.source" 2>/dev/null)" = "dev $commit" ]; then
   echo "  $d/octane-emulator is built from $commit already"
-  [ "$(cat "$d/schema/source" 2>/dev/null)" = "dev $commit" ] || keep_schema "$src/database/emulator" "dev $commit"
+  [ "$(cat "$d/schema/source" 2>/dev/null)" = "dev $commit" ] || { keep_assets "$src" "dev $commit"; keep_schema "$src/database/emulator" "dev $commit"; }
   echo "VERSION=dev $commit"
   echo "CHANGED=no"
   exit 0
@@ -205,6 +217,7 @@ install -m 0640 -o emulator -g www-data example/config.ini "$d/config.example.in
 echo "dev $commit" > "$d/octane-emulator.source"
 chown emulator:www-data "$d/octane-emulator.source"
 echo "  built in $(( ($(date +%s) - start) / 60 )) min: $d/octane-emulator"
+keep_assets "$src" "dev $commit"
 keep_schema "$src/database/emulator" "dev $commit"
 echo "VERSION=dev $commit"
 echo "CHANGED=yes"

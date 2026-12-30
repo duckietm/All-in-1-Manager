@@ -704,7 +704,7 @@ impl InstallStep for EmulatorAssetsStep {
     }
 
     fn caption(&self) -> String {
-        t("From Polaris").into()
+        t("From Octane-Emulator").into()
     }
 
     fn install_label(&self) -> String {
@@ -724,7 +724,7 @@ impl InstallStep for EmulatorAssetsStep {
             description: format!(
                 "{}{}",
                 tf(
-                    "The client images and group badge parts that are not in the Habbo downloads: Polaris ships them in {assets}, and the installer has them in Assets/ next to its executable. ",
+                    "The client images and group badge parts that are not in the Habbo downloads: Octane-Emulator ships them in Assets/, kept in {assets} when it is installed or updated, and the installer has them in Assets/ next to its executable. ",
                     &[("assets", &emulator_assets::server_assets())],
                 ),
                 t("Octane needs them: when its preload images (loading_icon, clear_icon, big_arrow) are missing the client does not start, and the emulator logs \"invalid SSO ticket\" for every login.")
@@ -734,7 +734,7 @@ impl InstallStep for EmulatorAssetsStep {
                 tf("Assets/images/reception → {gamedata}/c_images/reception (the hotel view in Octane's ui-config).", &g),
                 tf("Assets/badgeparts → {gamedata}/c_images/groupbadge/badgeparts (group badges, for Octane and the emulator's badge imager).", &g),
                 tf("Every other folder in the installer's Assets goes to the same path in gamedata: Assets/c_images (talent, Habbo Way, SnowStorm ...) → {gamedata}/c_images.", &g),
-                t("Copies from the emulator's clone on the server first; what it does not have is uploaded from the installer's Assets folder (put your own extra images there too).").into(),
+                t("Copies from the emulator's copy on the server first; what it does not have is uploaded from the installer's Assets folder (put your own extra images there too).").into(),
                 t("Only adds missing files: images you changed or added yourself stay as they are.").into(),
             ],
             footnote: Some(t("Install New Server does this in the Octane step and Tools → Update emulator after every pull; run it here for a server installed before that.").into()),
@@ -779,7 +779,7 @@ impl InstallStep for EmulatorAssetsStep {
                 ResultKind::Warning,
                 t("No assets to copy"),
                 &tf(
-                    "Neither the emulator's clone ({server}) nor the installer ({local}) has an Assets folder.",
+                    "Neither the emulator's copy on the server ({server}) nor the installer ({local}) has an Assets folder.",
                     &[("server", &emulator_assets::server_assets()), ("local", &emulator_assets::local_assets().display().to_string())],
                 ),
             );
@@ -816,7 +816,7 @@ impl InstallStep for EmulatorAssetsStep {
         let states = emulator_assets::inspect_in(server, &local).await?;
         for state in &states {
             log(&format!(
-                "  {}: {} of {} missing ({} in the emulator's clone, {} only in the installer)",
+                "  {}: {} of {} missing ({} in the emulator's copy, {} only in the installer)",
                 state.folder.name,
                 state.missing(),
                 state.total,

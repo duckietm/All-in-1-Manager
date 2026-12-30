@@ -152,17 +152,31 @@ keep_schema() {
   echo "$2" > "$s/source"
   echo "  $s: the schema contract of $2"
 }
+# The hotel images of this version (Assets/ of Octane-Emulator), for Deploy Assets and the Octane step: copied into
+# gamedata where a file is missing. Without them the manager's own Assets copy is used.
+keep_assets() {
+  a="$d/Assets"
+  if [ ! -d "$1/Assets" ]; then echo "  (no Assets folder in $2: the manager's own copy of the images is used)"; return 0; fi
+  rm -rf "${a:?}.new"
+  cp -a "$1/Assets" "$a.new"
+  chown -R emulator:www-data "$a.new"
+  rm -rf "${a:?}"
+  mv "$a.new" "$a"
+  echo "  $a: the hotel images of $2 ($(find "$a" -type f | wc -l) files)"
+}
 # The release's source holds them: only those files are unpacked.
 release_schema() {
   [ "$(cat "$d/schema/source" 2>/dev/null)" != "release $tag" ] || return 0
-  echo "> The schema contract of $tag"
+  echo "> The schema contract and hotel images of $tag"
   if ! download "https://github.com/Octane-Emulator/Octane-Emulator/archive/refs/tags/$tag.tar.gz" "$work/source.tar.gz"; then
-    echo "  (could not download the source of $tag: the health check does not compare the database)"
+    echo "  (could not download the source of $tag: the health check does not compare the database, and the manager's own images are used)"
     return 0
   fi
   mkdir -p "$work/source"
+  # A pattern the source does not have (an older release without Assets/) only makes tar complain.
   tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1 --wildcards \
-    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' 2>/dev/null || true
+    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' '*/Assets/*' 2>/dev/null || true
+  keep_assets "$work/source" "release $tag"
   keep_schema "$work/source/database/emulator" "release $tag"
 }
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }

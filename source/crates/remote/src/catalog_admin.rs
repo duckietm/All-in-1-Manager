@@ -732,6 +732,46 @@ pub async fn new_chat_style_offer(
     Ok(id)
 }
 
+/// The habbicons the catalogue sells already: habbicon_id -> the offer that sells it. Empty without the column.
+pub async fn sold_habbicons(session: &SqlSession, database: &str) -> std::collections::HashMap<i64, i64> {
+    let sql = format!("SELECT habbicon_id, id FROM {} WHERE habbicon_id > 0 ORDER BY id", Catalogue::Normal.items(database));
+    let rows = session.select(&sql, Vec::new()).await.unwrap_or_default();
+    let mut sold = std::collections::HashMap::new();
+    for row in &rows {
+        sold.entry(int(row.first())).or_insert(int(row.get(1)));
+    }
+    sold
+}
+
+/// Points an offer at the habbicon it sells.
+pub fn set_habbicon_sql(database: &str) -> String {
+    format!("UPDATE {} SET habbicon_id = ? WHERE id = ?", Catalogue::Normal.items(database))
+}
+
+/// A new offer on the page that sells habbicon `habbicon` (named `name`): item_ids 0, no furni, at the end of the
+/// page. Returns the offer's id. When habbicon_id cannot be set (no such column) the offer is taken out again.
+pub async fn new_habbicon_offer(session: &SqlSession, database: &str, page: i64, habbicon: i64, name: &str, (credits, points, points_type): (i64, i64, i64), order: i64) -> Result<i64> {
+    let offer = Offer {
+        page_id: page,
+        catalog_name: name.to_string(),
+        item_ids: "0".into(),
+        cost_credits: credits,
+        cost_points: points,
+        points_type,
+        amount: 1,
+        order_number: order,
+        offer_id: -1,
+        have_offer: true,
+        ..Offer::default()
+    };
+    let id = save_offer(session, database, Catalogue::Normal, &offer).await?;
+    if let Err(error) = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(habbicon), SqlValue::Int(id)])]).await {
+        let _ = session.execute(&[(format!("DELETE FROM {} WHERE id = ?", Catalogue::Normal.items(database)), vec![SqlValue::Int(id)])]).await;
+        anyhow::bail!("catalog_items has no habbicon_id this emulator sells habbicons by: {error}");
+    }
+    Ok(id)
+}
+
 /// Saves the page; a new one (id 0) is added. Returns its id.
 pub async fn save_page(session: &SqlSession, database: &str, cat: Catalogue, page: &Page) -> Result<i64> {
     if page.id <= 0 {

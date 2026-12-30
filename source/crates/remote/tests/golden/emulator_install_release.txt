@@ -141,6 +141,30 @@ d=/var/www/emulator/Emulator
 install -d -o emulator -g www-data "$d"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The schema contract and the migrations' table statements of this version, for the schema check (Tools → Health
+# check): the program carries them inside, so a copy is kept beside it. Not having them only leaves that check out.
+keep_schema() {
+  s="$d/schema"
+  install -d -m 0755 -o emulator -g www-data "$s"
+  if [ ! -f "$1/contract.json" ]; then echo "  (no schema contract in $2: the health check does not compare the database)"; return 0; fi
+  install -m 0644 -o emulator -g www-data "$1/contract.json" "$s/contract.json"
+  cat "$1"/migrations/*.sql 2>/dev/null | sed -e 's/--.*$//' | grep -iE '^[[:space:]]*[a-z]+[[:space:]]+table[[:space:]]' > "$s/statements.sql" || true
+  echo "$2" > "$s/source"
+  echo "  $s: the schema contract of $2"
+}
+# The release's source holds them: only those files are unpacked.
+release_schema() {
+  [ "$(cat "$d/schema/source" 2>/dev/null)" != "release $tag" ] || return 0
+  echo "> The schema contract of $tag"
+  if ! download "https://github.com/Octane-Emulator/Octane-Emulator/archive/refs/tags/$tag.tar.gz" "$work/source.tar.gz"; then
+    echo "  (could not download the source of $tag: the health check does not compare the database)"
+    return 0
+  fi
+  mkdir -p "$work/source"
+  tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1 --wildcards \
+    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' 2>/dev/null || true
+  keep_schema "$work/source/database/emulator" "release $tag"
+}
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }
 # The newest release's tag, from where github.com/<repository>/releases/latest leads.
 latest=$(curl -fsSL --connect-timeout 20 --max-time 60 -o /dev/null -w '%{url_effective}' https://github.com/Octane-Emulator/Octane-Emulator/releases/latest) \
@@ -150,6 +174,7 @@ case "$tag" in v[0-9]*) ;; *) fail "github.com/Octane-Emulator/Octane-Emulator h
 echo "  newest release: $tag"
 if [ -x "$d/octane-emulator" ] && [ "$(head -1 "$d/octane-emulator.source" 2>/dev/null)" = "release $tag" ]; then
   echo "  $d/octane-emulator is $tag already"
+  release_schema
   echo "VERSION=$tag"
   echo "CHANGED=no"
   exit 0
@@ -169,5 +194,6 @@ install -m 0640 -o emulator -g www-data "$work/config.example.ini" "$d/config.ex
 echo "release $tag" > "$d/octane-emulator.source"
 chown emulator:www-data "$d/octane-emulator.source"
 echo "  $d/octane-emulator ($(du -h "$d/octane-emulator" | cut -f1))"
+release_schema
 echo "VERSION=$tag"
 echo "CHANGED=yes"

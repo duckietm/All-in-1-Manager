@@ -140,6 +140,18 @@ load_cloudflare_ranges() {
 d=/var/www/emulator/Emulator
 install -d -o emulator -g www-data "$d"
 src=/var/www/emulator-source
+# The schema contract and the migrations' table statements of this version, for the schema check (Tools → Health
+# check): the program carries them inside, so a copy is kept beside it. Not having them only leaves that check out.
+keep_schema() {
+  s="$d/schema"
+  install -d -m 0755 -o emulator -g www-data "$s"
+  if [ ! -f "$1/contract.json" ]; then echo "  (no schema contract in $2: the health check does not compare the database)"; return 0; fi
+  install -m 0644 -o emulator -g www-data "$1/contract.json" "$s/contract.json"
+  cat "$1"/migrations/*.sql 2>/dev/null | sed -e 's/--.*$//' | grep -iE '^[[:space:]]*[a-z]+[[:space:]]+table[[:space:]]' > "$s/statements.sql" || true
+  echo "$2" > "$s/source"
+  echo "  $s: the schema contract of $2"
+}
+
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=
 for p in build-essential pkg-config git curl ca-certificates; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
@@ -164,6 +176,7 @@ commit=$(git -C "$src" rev-parse --short HEAD)
 echo "  at $commit"
 if [ -x "$d/octane-emulator" ] && [ "$(head -1 "$d/octane-emulator.source" 2>/dev/null)" = "dev $commit" ]; then
   echo "  $d/octane-emulator is built from $commit already"
+  [ "$(cat "$d/schema/source" 2>/dev/null)" = "dev $commit" ] || keep_schema "$src/database/emulator" "dev $commit"
   echo "VERSION=dev $commit"
   echo "CHANGED=no"
   exit 0
@@ -192,5 +205,6 @@ install -m 0640 -o emulator -g www-data example/config.ini "$d/config.example.in
 echo "dev $commit" > "$d/octane-emulator.source"
 chown emulator:www-data "$d/octane-emulator.source"
 echo "  built in $(( ($(date +%s) - start) / 60 )) min: $d/octane-emulator"
+keep_schema "$src/database/emulator" "dev $commit"
 echo "VERSION=dev $commit"
 echo "CHANGED=yes"

@@ -1,7 +1,7 @@
-//! The hotel's database against the schema the emulator expects. Polaris ships `db/runtime-schema-contract.json`
-//! inside its jar: every table and column the emulator reads at runtime. Reading it from the jar the hotel has
-//! installed, instead of from a copy kept here, means the comparison is always against the emulator that actually
-//! runs. What the two disagree on says a migration never ran, usually because the emulator was updated and never
+//! The hotel's database against the schema the emulator expects: every table and column it reads at runtime.
+//! Octane-Emulator carries `database/emulator/contract.json` inside its program; the install keeps a copy of that
+//! version's contract and migrations in `Emulator/schema/`. Polaris ships `db/runtime-schema-contract.json` inside its
+//! jar. Either way the comparison is against the emulator that actually runs. What the two disagree on says a migration never ran, usually because the emulator was updated and never
 //! restarted (Flyway migrates when it starts).
 //!
 //! Read only: the script extracts the file from the jar and asks `information_schema` what the database holds.
@@ -167,11 +167,32 @@ pub fn tables_named(lines: &str) -> BTreeSet<String> {
 const END: &str = "=== end ===";
 
 const SCRIPT: &str = r#"d={{Directory}}
-jar=$(ls -t "$d"/target/Polaris-*-jar-with-dependencies.jar "$d"/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-echo "jar=$jar"
 db=$(grep -sE '^db.database=' "$d/config.ini" | cut -d= -f2 | tr -d '[:space:]')
 echo "database=$db"
-if [ -z "$jar" ]; then
+jar=
+octane=
+if [ -x "$d/{{Program}}" ] && ! grep -qs 'jar-with-dependencies' "$d/emulator"; then
+  octane=yes
+  # Octane-Emulator: the copy of its contract that the install keeps beside it.
+  echo "jar=$d/{{Program}} ($(head -1 "$d/{{SourceFile}}" 2>/dev/null))"
+  s="$d/{{SchemaFolder}}"
+  if [ -f "$s/contract.json" ]; then
+    echo "contract"
+    cat "$s/contract.json"
+    echo "{{End}}"
+    echo "statements"
+    cat "$s/statements.sql" 2>/dev/null
+    echo "{{End}}"
+  else
+    echo "note=no contract copy"
+  fi
+else
+  jar=$(ls -t "$d"/target/Polaris-*-jar-with-dependencies.jar "$d"/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
+  echo "jar=$jar"
+fi
+if [ -n "$octane" ]; then
+  :
+elif [ -z "$jar" ]; then
   echo "note=no jar"
 elif command -v unzip >/dev/null 2>&1; then
   echo "contract"
@@ -213,6 +234,9 @@ true"#;
 pub fn script() -> String {
     SCRIPT
         .replace("{{Directory}}", &emulator::directory())
+        .replace("{{Program}}", emulator::PROGRAM)
+        .replace("{{SourceFile}}", emulator::SOURCE_FILE)
+        .replace("{{SchemaFolder}}", emulator::SCHEMA_FOLDER)
         .replace("{{Contract}}", CONTRACT_IN_JAR)
         .replace("{{Migrations}}", MIGRATIONS_IN_JAR)
         .replace("{{End}}", END)
@@ -304,6 +328,21 @@ mod tests {
 
     fn output(columns: &str) -> String {
         format!("jar=/home/polaris/target/Polaris-4.2.130-jar-with-dependencies.jar\ndatabase=hotel\ncontract\n{CONTRACT}\n{END}\ncolumns\n{columns}\n{END}\n")
+    }
+
+    #[test]
+    fn octane_emulators_kept_copy_is_compared_like_a_jar() {
+        let output = format!(
+            "database=hotel\njar=/var/www/emulator/Emulator/octane-emulator (release v1.00)\ncontract\n{CONTRACT}\n{END}\nstatements\nCREATE TABLE `users` (\nCREATE TABLE IF NOT EXISTS `old_table` (\n{END}\ncolumns\nusers.id\nusers.username\nold_table.id\n{END}\n"
+        );
+        let found = parse(&output);
+        assert_eq!(found.jar.as_deref(), Some("/var/www/emulator/Emulator/octane-emulator (release v1.00)"));
+        assert!(found.compared());
+        assert_eq!(found.gaps().len(), 3);
+        assert_eq!(found.retired(), ["old_table"]);
+        let missing = parse("database=hotel\njar=/x/octane-emulator (release v1.00)\nnote=no contract copy\n");
+        assert!(!missing.compared());
+        assert_eq!(missing.note.as_deref(), Some("no contract copy"));
     }
 
     #[test]

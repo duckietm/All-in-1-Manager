@@ -33,6 +33,9 @@ pub const RELEASE_FILE: &str = "octane-emulator-linux-x64";
 /// The program in [`directory`], whichever way it came.
 pub const PROGRAM: &str = "octane-emulator";
 /// Where the program came from: "release v1.05" or "dev <commit>", beside it.
+/// The folder beside the program with its schema contract (`contract.json`) and its migrations' table statements
+/// (`statements.sql`), read by the health check's schema comparison.
+pub const SCHEMA_FOLDER: &str = "schema";
 pub const SOURCE_FILE: &str = "octane-emulator.source";
 /// The branch that is built on the server; any other choice takes the release.
 pub const DEV_BRANCH: &str = "dev";
@@ -582,6 +585,30 @@ const INSTALL_RELEASE: &str = r#"d={{Directory}}
 install -d -o {{Account}} -g www-data "$d"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The schema contract and the migrations' table statements of this version, for the schema check (Tools → Health
+# check): the program carries them inside, so a copy is kept beside it. Not having them only leaves that check out.
+keep_schema() {
+  s="$d/{{SchemaFolder}}"
+  install -d -m 0755 -o {{Account}} -g www-data "$s"
+  if [ ! -f "$1/contract.json" ]; then echo "  (no schema contract in $2: the health check does not compare the database)"; return 0; fi
+  install -m 0644 -o {{Account}} -g www-data "$1/contract.json" "$s/contract.json"
+  cat "$1"/migrations/*.sql 2>/dev/null | sed -e 's/--.*$//' | grep -iE '^[[:space:]]*[a-z]+[[:space:]]+table[[:space:]]' > "$s/statements.sql" || true
+  echo "$2" > "$s/source"
+  echo "  $s: the schema contract of $2"
+}
+# The release's source holds them: only those files are unpacked.
+release_schema() {
+  [ "$(cat "$d/{{SchemaFolder}}/source" 2>/dev/null)" != "release $tag" ] || return 0
+  echo "> The schema contract of $tag"
+  if ! download "https://github.com/{{Releases}}/archive/refs/tags/$tag.tar.gz" "$work/source.tar.gz"; then
+    echo "  (could not download the source of $tag: the health check does not compare the database)"
+    return 0
+  fi
+  mkdir -p "$work/source"
+  tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1 --wildcards \
+    '*/database/emulator/contract.json' '*/database/emulator/migrations/*' 2>/dev/null || true
+  keep_schema "$work/source/database/emulator" "release $tag"
+}
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }
 # The newest release's tag, from where github.com/<repository>/releases/latest leads.
 latest=$(curl -fsSL --connect-timeout 20 --max-time 60 -o /dev/null -w '%{url_effective}' https://github.com/{{Releases}}/releases/latest) \
@@ -591,6 +618,7 @@ case "$tag" in v[0-9]*) ;; *) fail "github.com/{{Releases}} has no release yet."
 echo "  newest release: $tag"
 if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "release $tag" ]; then
   echo "  $d/{{Program}} is $tag already"
+  release_schema
   echo "VERSION=$tag"
   echo "CHANGED=no"
   exit 0
@@ -610,12 +638,25 @@ install -m 0640 -o {{Account}} -g www-data "$work/config.example.ini" "$d/config
 echo "release $tag" > "$d/{{SourceFile}}"
 chown {{Account}}:www-data "$d/{{SourceFile}}"
 echo "  $d/{{Program}} ($(du -h "$d/{{Program}}" | cut -f1))"
+release_schema
 echo "VERSION=$tag"
 echo "CHANGED=yes""#;
 
 const BUILD_DEV: &str = r#"d={{Directory}}
 install -d -o {{Account}} -g www-data "$d"
 src={{Source}}
+# The schema contract and the migrations' table statements of this version, for the schema check (Tools → Health
+# check): the program carries them inside, so a copy is kept beside it. Not having them only leaves that check out.
+keep_schema() {
+  s="$d/{{SchemaFolder}}"
+  install -d -m 0755 -o {{Account}} -g www-data "$s"
+  if [ ! -f "$1/contract.json" ]; then echo "  (no schema contract in $2: the health check does not compare the database)"; return 0; fi
+  install -m 0644 -o {{Account}} -g www-data "$1/contract.json" "$s/contract.json"
+  cat "$1"/migrations/*.sql 2>/dev/null | sed -e 's/--.*$//' | grep -iE '^[[:space:]]*[a-z]+[[:space:]]+table[[:space:]]' > "$s/statements.sql" || true
+  echo "$2" > "$s/source"
+  echo "  $s: the schema contract of $2"
+}
+
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=
 for p in build-essential pkg-config git curl ca-certificates; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
@@ -640,6 +681,7 @@ commit=$(git -C "$src" rev-parse --short HEAD)
 echo "  at $commit"
 if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "dev $commit" ]; then
   echo "  $d/{{Program}} is built from $commit already"
+  [ "$(cat "$d/{{SchemaFolder}}/source" 2>/dev/null)" = "dev $commit" ] || keep_schema "$src/database/emulator" "dev $commit"
   echo "VERSION=dev $commit"
   echo "CHANGED=no"
   exit 0
@@ -668,6 +710,7 @@ install -m 0640 -o {{Account}} -g www-data example/config.ini "$d/config.example
 echo "dev $commit" > "$d/{{SourceFile}}"
 chown {{Account}}:www-data "$d/{{SourceFile}}"
 echo "  built in $(( ($(date +%s) - start) / 60 )) min: $d/{{Program}}"
+keep_schema "$src/database/emulator" "dev $commit"
 echo "VERSION=dev $commit"
 echo "CHANGED=yes""#;
 
@@ -696,6 +739,7 @@ pub async fn install_in(server: &dyn Server, source: EmulatorSource, directory: 
         template,
         &[
             ("Directory", directory),
+            ("SchemaFolder", SCHEMA_FOLDER),
             ("Source", &source_directory()),
             ("Account", &account()),
             ("Releases", OCTANE_EMULATOR),

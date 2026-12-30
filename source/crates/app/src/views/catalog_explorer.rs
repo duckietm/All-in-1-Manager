@@ -2774,6 +2774,14 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                     actions.push(Action::OpenMoveOffers { ids: habbicons.clone(), page: page_id, copy: true });
                     ui.close_menu();
                 }
+                if habbicons.len() > 1 {
+                    for (label, sort) in habbicon_sorts(habbicons.len()) {
+                        if ui.button(label).clicked() {
+                            actions.push(Action::SortOffers { ids: habbicons.clone(), page: page_id, sort });
+                            ui.close_menu();
+                        }
+                    }
+                }
                 if chat_style && !habbicons.is_empty() && ui.button(tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
                     actions.push(Action::DeleteOffers { ids: habbicons.clone(), page: page_id });
                     ui.close_menu();
@@ -3555,6 +3563,11 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
             pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons.clone(), page: id });
             pick(ui, &tf("Move the {count} habbicon offers to another page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: false });
             pick(ui, &tf("Copy the {count} habbicon offers to a page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: true });
+            if habbicons.len() > 1 {
+                for (label, sort) in habbicon_sorts(habbicons.len()) {
+                    pick(ui, &label, Action::SortOffers { ids: habbicons.clone(), page: id, sort });
+                }
+            }
             pick(ui, &tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::DeleteOffers { ids: habbicons, page: id });
         }
     }
@@ -3829,6 +3842,15 @@ fn chat_style_window(ctx: &egui::Context, palette: &Palette, s: &mut State, imag
     if close {
         s.chat_style_picker = None;
     }
+}
+
+/// The menu entries that sort a page's habbicon offers by their habbicon's name, in the places they have.
+fn habbicon_sorts(count: usize) -> [(String, OfferSort); 2] {
+    let count = count.to_string();
+    [
+        (tf("Sort the {count} habbicon offers by name, A to Z", &[("count", &count)]), OfferSort::NameUp),
+        (tf("Sort the {count} habbicon offers by name, Z to A", &[("count", &count)]), OfferSort::NameDown),
+    ]
 }
 
 /// The offers of a page that sell a habbicon, in the page's order.

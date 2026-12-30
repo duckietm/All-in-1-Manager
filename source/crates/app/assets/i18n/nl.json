@@ -2865,6 +2865,8 @@
   "Sort the page by name, Z to A": "Pagina sorteren op naam, Z tot A",
   "Sort the page by price, cheapest first": "Pagina sorteren op prijs, goedkoopste eerst",
   "Sort the page by price, most expensive first": "Pagina sorteren op prijs, duurste eerst",
+  "Sort the {count} habbicon offers by name, A to Z": "De {count} habbicon-aanbiedingen sorteren op naam, A tot Z",
+  "Sort the {count} habbicon offers by name, Z to A": "De {count} habbicon-aanbiedingen sorteren op naam, Z tot A",
   "Sort {count} offers by name, A to Z": "{count} aanbiedingen sorteren op naam, A tot Z",
   "Sort {count} offers by name, Z to A": "{count} aanbiedingen sorteren op naam, Z tot A",
   "Sort {count} offers by price, cheapest first": "{count} aanbiedingen sorteren op prijs, goedkoopste eerst",

@@ -717,6 +717,7 @@
   "Copy the hotel's database and furnidata again (replaces the development database)",
   "Copy the installation key below, open {url} and paste it in AtomCMS' web installer. The paths are already filled in.",
   "Copy the missing files",
+  "Copy the {count} habbicon offers to a page ...",
   "Copy them now; nothing in gamedata is replaced.",
   "Copy to a page ...",
   "Copy value",
@@ -2864,6 +2865,8 @@
   "Sort the page by name, Z to A",
   "Sort the page by price, cheapest first",
   "Sort the page by price, most expensive first",
+  "Sort the {count} habbicon offers by name, A to Z",
+  "Sort the {count} habbicon offers by name, Z to A",
   "Sort {count} offers by name, A to Z",
   "Sort {count} offers by name, Z to A",
   "Sort {count} offers by price, cheapest first",
@@ -4561,6 +4564,5 @@
   "▶ Run (F9)",
   "◀ Earlier",
   "◀ Previous",
-  "✓ Key found: {key}…",
-  "Copy the {count} habbicon offers to a page ..."
+  "✓ Key found: {key}…"
 ]

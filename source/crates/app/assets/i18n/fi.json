@@ -2865,6 +2865,8 @@
   "Sort the page by name, Z to A": "Lajittele sivu nimen mukaan, Ö–A",
   "Sort the page by price, cheapest first": "Lajittele sivu hinnan mukaan, halvin ensin",
   "Sort the page by price, most expensive first": "Lajittele sivu hinnan mukaan, kallein ensin",
+  "Sort the {count} habbicon offers by name, A to Z": "Lajittele {count} habbicon-tarjousta nimen mukaan, A–Ö",
+  "Sort the {count} habbicon offers by name, Z to A": "Lajittele {count} habbicon-tarjousta nimen mukaan, Ö–A",
   "Sort {count} offers by name, A to Z": "Lajittele {count} tarjousta nimen mukaan, A–Ö",
   "Sort {count} offers by name, Z to A": "Lajittele {count} tarjousta nimen mukaan, Ö–A",
   "Sort {count} offers by price, cheapest first": "Lajittele {count} tarjousta hinnan mukaan, halvin ensin",

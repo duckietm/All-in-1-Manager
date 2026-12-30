@@ -2865,6 +2865,8 @@
   "Sort the page by name, Z to A": "Ordenar la página por nombre, de la Z a la A",
   "Sort the page by price, cheapest first": "Ordenar la página por precio, más barato primero",
   "Sort the page by price, most expensive first": "Ordenar la página por precio, más caro primero",
+  "Sort the {count} habbicon offers by name, A to Z": "Ordenar las {count} ofertas de habbicon por nombre, de la A a la Z",
+  "Sort the {count} habbicon offers by name, Z to A": "Ordenar las {count} ofertas de habbicon por nombre, de la Z a la A",
   "Sort {count} offers by name, A to Z": "Ordenar {count} ofertas por nombre, de la A a la Z",
   "Sort {count} offers by name, Z to A": "Ordenar {count} ofertas por nombre, de la Z a la A",
   "Sort {count} offers by price, cheapest first": "Ordenar {count} ofertas por precio, más barato primero",

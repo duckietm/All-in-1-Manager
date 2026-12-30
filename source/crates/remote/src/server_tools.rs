@@ -367,15 +367,16 @@ pub async fn update_system(server: &dyn Server, log: Log<'_>) -> Result<bool> {
 
 const EMULATOR_VERSION: &str = r#"d={{Repository}}
 echo "commit=$(git -c safe.directory="$d" -C "$d" rev-parse --short HEAD 2>/dev/null)"
+src=$(head -1 {{Directory}}/{{SourceFile}} 2>/dev/null)
 jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory}}/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-echo "version=$(basename "$jar" -jar-with-dependencies.jar 2>/dev/null)"
-echo "java=$({{FindJava}})""#;
+if [ -n "$src" ]; then echo "version=${src#release }"; else echo "version=$(basename "$jar" -jar-with-dependencies.jar 2>/dev/null)"; fi"#;
 
-/// The emulator's git commit and the version of its built JAR.
+/// The emulator's git commit (of a Polaris clone) and its version: Octane-Emulator's release or dev build, else the
+/// version of Polaris' built JAR.
 pub async fn emulator_version(server: &dyn Server) -> Result<(Option<String>, Option<String>)> {
     let command = fill(
         EMULATOR_VERSION,
-        &[("Repository", &emulator::repository()), ("Directory", &emulator::directory()), ("FindJava", emulator::FIND_JAVA)],
+        &[("Repository", &emulator::repository()), ("Directory", &emulator::directory()), ("SourceFile", emulator::SOURCE_FILE)],
     );
     let values = script::ScriptValues::parse(&server.run_as_root(&command).await?.output);
     Ok((values.string("commit"), values.string("version")))

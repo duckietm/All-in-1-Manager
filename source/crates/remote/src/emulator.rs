@@ -1,5 +1,7 @@
-//! JDK 25, the emulator account, build.sh, the database account, config.ini, the systemd service and the first
-//! start of Polaris. (EmulatorInstaller.cs)
+//! The hotel's emulator: Octane-Emulator (Rust), from its GitHub release or built on the server from the dev branch,
+//! with the emulator account, the database account, config.ini, the systemd service and the first start. A server
+//! that still runs Polaris (Java) is moved over by [`migrate`]: the database is the same. The Java parts (JDK 25,
+//! build.sh) stay for the development server, which still builds Polaris. (EmulatorInstaller.cs)
 //!
 //! PORTING: the items above the line are used by other modules; keep their names and signatures.
 
@@ -24,13 +26,50 @@ pub fn account() -> String {
     ServerLayout::current().emulator_account.clone()
 }
 
+/// The emulator's GitHub repository: its releases, and the dev branch to build from.
+pub const OCTANE_EMULATOR: &str = "Octane-Emulator/Octane-Emulator";
+/// The release file of the program (the release workflow keeps this name).
+pub const RELEASE_FILE: &str = "octane-emulator-linux-x64";
+/// The program in [`directory`], whichever way it came.
+pub const PROGRAM: &str = "octane-emulator";
+/// Where the program came from: "release v1.05" or "dev <commit>", beside it.
+pub const SOURCE_FILE: &str = "octane-emulator.source";
+/// The branch that is built on the server; any other choice takes the release.
+pub const DEV_BRANCH: &str = "dev";
+
+/// Where the dev branch is cloned and built: beside the emulator's folder, not in it (that may be a Polaris clone).
+pub fn source_directory() -> String {
+    format!("{}-source", repository())
+}
+
+/// How Octane-Emulator gets on the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmulatorSource {
+    /// The newest release's program, built by the emulator's own workflow (nothing is compiled on the server).
+    #[default]
+    Release,
+    /// The dev branch, cloned and compiled on the server with Rust.
+    Dev,
+}
+
+impl EmulatorSource {
+    /// What a program installed before came from ([`SOURCE_FILE`]'s first word).
+    pub fn of(installed: Option<&str>) -> Option<Self> {
+        match installed?.split_whitespace().next()? {
+            "release" => Some(Self::Release),
+            "dev" => Some(Self::Dev),
+            _ => None,
+        }
+    }
+}
+
 // The distribution's OpenJDK 25, or Temurin 25.
 pub const FIND_JAVA: &str = "ls -d /usr/lib/jvm/java-25-openjdk-* /usr/lib/jvm/temurin-25-jdk-* 2>/dev/null | head -1";
 
 const CONTROL_FUNCTIONS: &str = r#"emulator_running() { {{RunningCheck}}; }
 stop_emulator() {
   # pkill fails when nothing runs, which would end the script under set -e.
-  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u {{Account}} -f 'jar-with-dependencies' || true; fi
+  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u {{Account}} -f 'jar-with-dependencies' || true; pkill -u {{Account}} -x {{Program}} || true; fi
   for i in $(seq 1 30); do emulator_running || return 0; sleep 1; done
   fail "The emulator did not stop within 30 seconds."
 }
@@ -45,22 +84,23 @@ start_emulator() {
   fi
 }
 wait_loaded() {
-  for i in $(seq 1 300); do
+  # Octane-Emulator copies and migrates the database before it opens, which takes a while on a big hotel.
+  for i in $(seq 1 900); do
     sleep 2
-    if grep -q 'successfully loaded' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
-    if grep -q 'startup was aborted' "$log" 2>/dev/null || ! emulator_running; then
+    if grep -qE 'successfully loaded|the hotel is open' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
+    if grep -qE 'startup was aborted|the hotel is not open' "$log" 2>/dev/null || ! emulator_running; then
       [ $i -gt 3 ] || continue
       echo "  --- last lines of $log ---"; tail -25 "$log" 2>/dev/null | sed 's/^/  /'
       fail "The emulator stopped during startup. See $log."
     fi
   done
-  fail "The emulator did not finish loading within 10 minutes. See $log."
+  fail "The emulator did not finish loading within 30 minutes. See $log."
 }"#;
 
 /// Shell helpers that control the emulator (`emulator_running`, `stop_emulator`, `start_emulator` ...). The calling
 /// script must set $d and $log. (ControlFunctions)
 pub fn control_functions() -> String {
-    fill(CONTROL_FUNCTIONS, &[("RunningCheck", &running_check()), ("Account", &account())])
+    fill(CONTROL_FUNCTIONS, &[("RunningCheck", &running_check()), ("Account", &account()), ("Program", PROGRAM)])
 }
 
 const SET_SETTINGS: &str = r#"d={{Directory}}
@@ -244,8 +284,8 @@ pub const ADOPTIUM_KEY_FINGERPRINT: &str = "3B04D753C9050D9A5D343F39843C48A565F8
 // Without systemd, look for the process instead.
 fn running_check() -> String {
     format!(
-        "if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u {} -f 'jar-with-dependencies' >/dev/null; fi",
-        account()
+        "if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u {account} -x {PROGRAM} >/dev/null || pgrep -u {account} -f 'jar-with-dependencies' >/dev/null; fi",
+        account = account()
     )
 }
 
@@ -257,7 +297,7 @@ pub fn maybe_running_script() -> String {
     format!(
         r#"if {check}; then echo yes; exit 0; fi
 # Any emulator process, except the development server's (Addons → Development server), which has its own database.
-for pid in $(pgrep -f '[j]ar-with-dependencies'); do
+for pid in $(pgrep -f '[j]ar-with-dependencies') $(pgrep -x {program}); do
   case "$(readlink /proc/$pid/cwd 2>/dev/null)" in {develop}/*) ;; *) echo yes; exit 0 ;; esac
 done
 port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
@@ -266,7 +306,8 @@ if timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then echo y
 true"#,
         check = running_check(),
         dir = directory(),
-        develop = crate::develop::ROOT
+        develop = crate::develop::ROOT,
+        program = PROGRAM
     )
 }
 
@@ -299,19 +340,24 @@ pub struct EmulatorState {
     pub configured_memory_mb: Option<i32>,
     pub ram_mb: i32,
     pub timezones: Vec<String>,
+    /// Octane-Emulator's program is in the emulator's folder.
+    pub program: bool,
+    /// What it came from: "release v1.05" or "dev <commit>".
+    pub source: Option<String>,
+    /// The start script still runs Polaris (Java): the server has to be migrated.
+    pub polaris: bool,
 }
 
 impl EmulatorState {
+    /// Octane-Emulator is installed, configured and running.
     pub fn is_complete(&self) -> bool {
-        self.repository_present && self.java_home.is_some() && self.account_ready && self.jar.is_some() && self.config_present && self.running
+        self.program && !self.polaris && self.account_ready && self.config_present && self.running
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmulatorStartResult {
-    pub jar: String,
-    pub systemd: bool,
-    pub errors: i64,
+    /// Polaris was built here (a jar, or a start script that runs one) and Octane-Emulator does not run it yet.
+    pub fn needs_migration(&self) -> bool {
+        self.polaris
+    }
 }
 
 const INSPECT: &str = r#"d={{Directory}}
@@ -330,12 +376,22 @@ echo "configtz=$configtz"
 echo "memory=$(grep -oE '^MEMORY_MB=[0-9]+|Xmx[0-9]+m' "$d/emulator" 2>/dev/null | head -1 | tr -dc 0-9)"
 echo "whitelist=$(mariadb -N -e "SELECT value FROM habbo.emulator_settings WHERE \`key\` = 'ws.whitelist'" 2>/dev/null)"
 echo "ram=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+echo "program=$([ -x "$d/{{Program}}" ] && echo yes)"
+echo "source=$(head -1 "$d/{{SourceFile}}" 2>/dev/null)"
+echo "polaris=$(grep -qs 'jar-with-dependencies' "$d/emulator" && echo yes)"
 echo "zones=$( (timedatectl list-timezones 2>/dev/null || (cd /usr/share/zoneinfo && find [A-Z]* -type f | grep -vE '^(posix|right|Etc/)' | sort)) | tr '\n' ' ')""#;
 
 pub async fn inspect(server: &dyn Server) -> Result<EmulatorState> {
     let command = fill(
         INSPECT,
-        &[("Directory", &directory()), ("FindJava", FIND_JAVA), ("Account", &account()), ("RunningCheck", &running_check())],
+        &[
+            ("Directory", &directory()),
+            ("FindJava", FIND_JAVA),
+            ("Account", &account()),
+            ("RunningCheck", &running_check()),
+            ("Program", PROGRAM),
+            ("SourceFile", SOURCE_FILE),
+        ],
     );
     let result = server.run_as_root(&command).await?;
     Ok(parse_state(&result.output))
@@ -357,6 +413,9 @@ fn parse_state(output: &str) -> EmulatorState {
         configured_memory_mb: values.get("memory").and_then(|m| m.parse().ok()),
         ram_mb: values.get("ram").and_then(|m| m.parse().ok()).unwrap_or(0),
         timezones: if zones.is_empty() { vec!["Etc/UTC".to_string()] } else { zones },
+        program: values.yes("program"),
+        source: values.string("source"),
+        polaris: values.yes("polaris"),
     }
 }
 
@@ -400,6 +459,7 @@ if ! id {{Account}} >/dev/null 2>&1; then
 fi
 usermod -aG www-data {{Account}}
 echo "  $(id {{Account}})"
+mkdir -p {{Directory}}
 chown -R {{Account}}:www-data {{Repository}}
 echo "  {{Repository}} belongs to {{Account}}:www-data"
 # setgid so log files created here belong to group www-data and the website can read them.
@@ -408,11 +468,17 @@ chmod 2750 {{LogDirectory}}
 chown {{Account}}:www-data {{LogDirectory}}/emulator.log* 2>/dev/null || true
 echo "  {{LogDirectory}}: $(stat -c '%A %U:%G' {{LogDirectory}})""#;
 
-/// Creates a system account without a login shell. Its home holds Maven's cache.
+/// Creates a system account without a login shell, and the emulator's folder it owns.
 pub async fn create_account(server: &dyn Server, log: Log<'_>) -> Result<()> {
     let body = fill(
         CREATE_ACCOUNT,
-        &[("Account", &account()), ("AccountHome", &account_home()), ("Repository", &repository()), ("LogDirectory", &log_directory())],
+        &[
+            ("Account", &account()),
+            ("AccountHome", &account_home()),
+            ("Repository", &repository()),
+            ("Directory", &directory()),
+            ("LogDirectory", &log_directory()),
+        ],
     );
     script::run(server, &script::with_prelude(&body), log, "Creating the emulator account failed", None).await
 }
@@ -512,14 +578,140 @@ pub async fn build_in(server: &dyn Server, directory: &str, java_home: &str, log
     Ok(values.or_empty("JAR").to_string())
 }
 
+const INSTALL_RELEASE: &str = r#"d={{Directory}}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }
+# The newest release's tag, from where github.com/<repository>/releases/latest leads.
+latest=$(curl -fsSL --connect-timeout 20 --max-time 60 -o /dev/null -w '%{url_effective}' https://github.com/{{Releases}}/releases/latest) \
+  || fail "Could not reach github.com/{{Releases}}/releases. Check that the server can reach github.com."
+tag=${latest##*/tag/}
+case "$tag" in v[0-9]*) ;; *) fail "github.com/{{Releases}} has no release yet.";; esac
+echo "  newest release: $tag"
+if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "release $tag" ]; then
+  echo "  $d/{{Program}} is $tag already"
+  echo "VERSION=$tag"
+  echo "CHANGED=no"
+  exit 0
+fi
+base=https://github.com/{{Releases}}/releases/download/$tag
+for file in {{File}} {{File}}.sha256 config.example.ini; do
+  echo "> Downloading $file"
+  download "$base/$file" "$work/$file" || fail "Could not download $base/$file."
+done
+want=$(cut -d' ' -f1 "$work/{{File}}.sha256")
+got=$(sha256sum "$work/{{File}}" | cut -d' ' -f1)
+[ -n "$want" ] && [ "$want" = "$got" ] || fail "The downloaded program does not match its SHA-256 ($got, the release says $want)."
+echo "  SHA-256 $got matches"
+install -m 0755 -o {{Account}} -g www-data "$work/{{File}}" "$d/{{Program}}.new"
+mv -f "$d/{{Program}}.new" "$d/{{Program}}"
+install -m 0640 -o {{Account}} -g www-data "$work/config.example.ini" "$d/config.example.ini"
+echo "release $tag" > "$d/{{SourceFile}}"
+chown {{Account}}:www-data "$d/{{SourceFile}}"
+echo "  $d/{{Program}} ($(du -h "$d/{{Program}}" | cut -f1))"
+echo "VERSION=$tag"
+echo "CHANGED=yes""#;
+
+const BUILD_DEV: &str = r#"d={{Directory}}
+src={{Source}}
+echo "> Build tools (build-essential, pkg-config, git)"
+missing=
+for p in build-essential pkg-config git curl ca-certificates; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+if [ -n "$missing" ]; then apt_update; apt-get install -y $missing; fi
+export RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo
+export PATH=/opt/rust/cargo/bin:$PATH
+if [ ! -x /opt/rust/cargo/bin/cargo ]; then
+  echo "> Installing Rust (rustup, in /opt/rust; only the first build)"
+  download https://sh.rustup.rs "$src.rustup.sh" || fail "Could not download rustup from sh.rustup.rs."
+  sh "$src.rustup.sh" -y --no-modify-path --profile minimal --default-toolchain stable
+  rm -f "$src.rustup.sh"
+fi
+echo "> $src: branch {{Branch}} of github.com/{{Releases}}"
+if [ -d "$src/.git" ]; then
+  git -C "$src" fetch --depth 1 origin {{Branch}}
+  git -C "$src" reset --hard FETCH_HEAD
+else
+  rm -rf "$src"
+  git clone --depth 1 --branch {{Branch}} https://github.com/{{Releases}}.git "$src"
+fi
+commit=$(git -C "$src" rev-parse --short HEAD)
+echo "  at $commit"
+if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "dev $commit" ]; then
+  echo "  $d/{{Program}} is built from $commit already"
+  echo "VERSION=dev $commit"
+  echo "CHANGED=no"
+  exit 0
+fi
+cd "$src"
+echo "> cargo build --release (the first build takes 10 minutes or more)"
+echo "  $(rustc --version 2>/dev/null)"
+start=$(date +%s)
+OCTANE_VERSION="dev-$commit" timeout 5400 cargo build --release --locked -p octane-server --bin octane &
+build=$!
+(
+  while sleep 60 </dev/null >/dev/null 2>&1; do
+    kill -0 $build 2>/dev/null || exit 0
+    echo "  ... still building: $(( ($(date +%s) - start) / 60 )) min"
+  done
+) &
+beat=$!
+if wait $build; then rc=0; else rc=$?; fi
+kill $beat 2>/dev/null || true
+wait $beat 2>/dev/null || true
+[ $rc -ne 124 ] || fail "The build did not finish within 90 minutes."
+[ $rc -eq 0 ] || fail "cargo build stopped with exit code $rc (see above). A server with little memory may need a swap file."
+install -m 0755 -o {{Account}} -g www-data target/release/octane "$d/{{Program}}.new"
+mv -f "$d/{{Program}}.new" "$d/{{Program}}"
+install -m 0640 -o {{Account}} -g www-data example/config.ini "$d/config.example.ini"
+echo "dev $commit" > "$d/{{SourceFile}}"
+chown {{Account}}:www-data "$d/{{SourceFile}}"
+echo "  built in $(( ($(date +%s) - start) / 60 )) min: $d/{{Program}}"
+echo "VERSION=dev $commit"
+echo "CHANGED=yes""#;
+
+/// The program installed by [`install`]: what it is now, and whether it changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    /// "v1.05" for a release, "dev <commit>" for a build.
+    pub version: String,
+    pub changed: bool,
+}
+
+/// Puts Octane-Emulator's program (and its config.example.ini) in [`directory`]: the newest release, checked against
+/// its SHA-256, or the dev branch built with Rust. Nothing is done when it is that version already.
+pub async fn install(server: &dyn Server, source: EmulatorSource, log: Log<'_>) -> Result<Installed> {
+    let (template, failed) = match source {
+        EmulatorSource::Release => (INSTALL_RELEASE, "Downloading Octane-Emulator failed"),
+        EmulatorSource::Dev => (BUILD_DEV, "Building Octane-Emulator failed"),
+    };
+    let body = fill(
+        template,
+        &[
+            ("Directory", &directory()),
+            ("Source", &source_directory()),
+            ("Account", &account()),
+            ("Releases", OCTANE_EMULATOR),
+            ("File", RELEASE_FILE),
+            ("Program", PROGRAM),
+            ("SourceFile", SOURCE_FILE),
+            ("Branch", DEV_BRANCH),
+        ],
+    );
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, failed, &["VERSION", "CHANGED"], None).await?;
+    Ok(Installed { version: values.or_empty("VERSION").to_string(), changed: values.yes("CHANGED") })
+}
+
 const CONFIGURE: &str = r#"umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/input"
 awk -v dir="$work" '/^-----OVERRIDES-----$/ {part=1; next} { print > (dir "/" (part ? "overrides" : "sql")) }' "$work/input"
-
-echo "> MariaDB account {{EmulatorUser}}@localhost (all privileges on {{Database}})"
-mariadb < "$work/sql"
+if [ -s "$work/sql" ]; then
+  echo "> MariaDB account {{EmulatorUser}}@localhost (all privileges on {{Database}})"
+  mariadb < "$work/sql"
+fi
+# The emulator copies the database with mariadb-dump before it migrates it.
+command -v mariadb-dump >/dev/null 2>&1 || { apt_update; apt-get install -y mariadb-client; }
 
 d={{Directory}}
 base="$d/config.ini"
@@ -527,49 +719,52 @@ if [ -f "$base" ]; then
   cp -p "$base" "$base.bak-$(date +%Y%m%d-%H%M%S)"
   echo "> Updating the database settings in $base (a backup was made)"
 else
-  base="{{Repository}}/config example/config.ini.example"
-  [ -f "$base" ] || fail "There is no config.ini.example in {{Repository}}/config example."
-  echo "> Writing $d/config.ini from config.ini.example"
+  base="$d/config.example.ini"
+  [ -f "$base" ] || fail "There is no config.example.ini in $d."
+  echo "> Writing $d/config.ini from config.example.ini"
 fi
+# key=value replaces the line of that key, or else the commented-out one of the example (#key=...); ?key=value only an
+# empty or change-me value. What is left is added at the end. The file is read twice: first for the keys it sets, so a
+# commented-out line is not used next to a key that is set.
 awk -F'=' '
   FNR == NR { soft = ($0 ~ /^\?/); line = soft ? substr($0, 2) : $0; k = substr(line, 1, index(line, "=") - 1)
               ov[k] = line; isSoft[k] = soft; next }
+  FNR == 1 { pass++ }
+  pass == 1 { if ($0 ~ /^[ \t]*[A-Za-z0-9_.]+[ \t]*=/) { k = $1; gsub(/^[ \t]+|[ \t]+$/, "", k); present[k] = 1 }; next }
+  /^#[A-Za-z0-9_.]+=/ { k = substr($0, 2, index($0, "=") - 2)
+                        if ((k in ov) && !(k in done) && !(k in present)) { print ov[k]; done[k] = 1; next } }
   /^[ \t]*#/ || index($0, "=") == 0 { print; next }
   { k = $1; gsub(/[ \t]+$/, "", k); v = substr($0, index($0, "=") + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
     if ((k in ov) && (!isSoft[k] || v == "" || v ~ /change-me/)) { print ov[k]; done[k] = 1 }
     else { print; if (k in ov) done[k] = 1 } }
   END { for (k in ov) if (!(k in done)) print ov[k] }
-' "$work/overrides" "$base" > "$work/config.ini"
+' "$work/overrides" "$base" "$base" > "$work/config.ini"
 install -m 0640 -o {{Account}} -g www-data "$work/config.ini" "$d/config.ini"
 grep -E '^db\.(hostname|port|database|username|params|ssl\.mode)=' "$d/config.ini" | sed 's/^/  /'
 
 echo "> Writing the start script $d/emulator"
 cat > "$d/emulator" <<'START'
 #!/bin/sh
-# Starts the Polaris emulator; used by emulator.service (written by All-in-1 Manager).
+# Starts Octane-Emulator; used by emulator.service (written by All-in-1 Manager).
 # The previous log is kept as emulator.log.<time>; kept logs older than 30 days are removed.
-JAVA_HOME=JAVA_HOME_HERE
-MEMORY_MB=MEMORY_HERE
 LOG_DIR={{LogDirectory}}
-# Logs and backups: writable by the emulator's account, readable by group www-data, not by others.
+# Logs and database copies: writable by the emulator's account, readable by group www-data, not by others.
 umask 027
 cd "$(dirname "$0")"
-jar=$(ls -t target/Polaris-*-jar-with-dependencies.jar target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-[ -n "$jar" ] || { echo "No emulator jar in $(pwd)/target: run ./build.sh first." >&2; exit 1; }
+[ -x ./{{Program}} ] || { echo "No {{Program}} in $(pwd): run the Emulator step of All-in-1 Manager." >&2; exit 1; }
 if [ -f "$LOG_DIR/emulator.log" ]; then
   mv "$LOG_DIR/emulator.log" "$LOG_DIR/emulator.log.$(date +%H%M_%d-%m-%Y)"
 fi
 find "$LOG_DIR" -name 'emulator.log.*' -mtime +30 -delete 2>/dev/null
-exec "$JAVA_HOME/bin/java" -Dfile.encoding=UTF8 -Xmx${MEMORY_MB}m -jar "$jar" >> "$LOG_DIR/emulator.log" 2>&1
+exec ./{{Program}} >> "$LOG_DIR/emulator.log" 2>&1
 START
-sed -i -e "s#JAVA_HOME_HERE#{{javaHome}}#" -e "s#MEMORY_HERE#{{memoryMb}}#" "$d/emulator"
 chown {{Account}}:www-data "$d/emulator"
 chmod 755 "$d/emulator"
 
 echo "> Writing /etc/systemd/system/emulator.service"
 cat > /etc/systemd/system/emulator.service <<'UNIT'
 [Unit]
-Description=Polaris emulator
+Description=Octane-Emulator
 # The database must be running before the emulator starts.
 After=network-online.target mariadb.service
 Wants=network-online.target
@@ -578,10 +773,9 @@ Requires=mariadb.service
 [Service]
 User={{Account}}
 SupplementaryGroups=www-data
-# config.ini, build.sh and the start script live here; target/ only holds the build output.
+# config.ini, the program and its database copies (backups/) live here.
 WorkingDirectory={{Directory}}
 ExecStart={{Directory}}/emulator
-SuccessExitStatus=143
 TimeoutStopSec=30
 Restart=on-failure
 RestartSec=5
@@ -598,71 +792,70 @@ else
 fi"#;
 
 /// What [`configure`] sends on stdin: the SQL for the database account, then the config.ini overrides.
-/// "key=value" replaces the line in config.ini; "?key=value" only replaces an empty or change-me value.
-fn configure_input(credentials: &DatabaseCredentials, timezone: &str) -> String {
-    let user = sql_literal(&credentials.emulator_user);
-    let password = sql_literal(&credentials.emulator_password);
-    let database = credentials.database.replace('`', "``");
-    let sql = format!(
-        "CREATE USER IF NOT EXISTS {user}@'localhost' IDENTIFIED BY {password};\n\
-         ALTER USER {user}@'localhost' IDENTIFIED BY {password};\n\
-         CREATE SCHEMA IF NOT EXISTS `{database}`;\n\
-         GRANT ALL PRIVILEGES ON `{database}`.* TO {user}@'localhost';\n\
-         FLUSH PRIVILEGES;"
-    );
+/// "key=value" replaces the line in config.ini; "?key=value" only replaces an empty or change-me value. Without saved
+/// credentials (a hotel set up elsewhere) the database settings already there stay, and only empty ones are filled.
+fn configure_input(credentials: Option<&DatabaseCredentials>, timezone: Option<&str>) -> String {
     let new_password = aio_core::credentials::new_password;
-    let overrides = [
-        "db.hostname=127.0.0.1".to_string(),
-        format!("db.port={}", credentials.port),
-        format!("db.database={}", credentials.database),
-        format!("db.username={}", credentials.emulator_user),
-        format!("db.password={}", credentials.emulator_password),
-        // Connector/J has no serverTimezone since 3.0.3 (it is read as an unknown option and dropped): timezone is
-        // the name that replaced it, and it sets the session time zone the hotel was given here. TLS is left to
-        // db.ssl.mode: a useSSL or sslMode in db.params would be taken as the operator's own choice and win over it.
-        format!("db.params=?characterEncoding=utf8&timezone={timezone}"),
-        // The database is on this machine (db.hostname above), so auto connects to it without TLS; any other host
-        // would need a verified certificate. Connector/J 4 turns TLS on by default, so an emulator built with it
-        // needs this to reach 127.0.0.1. An emulator from before the key ignores it, as it does any unknown key.
-        "db.ssl.mode=auto".to_string(),
-        format!("?nitro.secure.master_key={}{}", new_password(), new_password()),
-        format!("?login.remember.jwt.secret={}{}", new_password(), new_password()),
-    ]
-    .join("\n");
-    format!("{sql}\n-----OVERRIDES-----\n{overrides}\n")
+    let mut sql = String::new();
+    let mut overrides = Vec::new();
+    match credentials {
+        Some(credentials) => {
+            let user = sql_literal(&credentials.emulator_user);
+            let password = sql_literal(&credentials.emulator_password);
+            let database = credentials.database.replace('`', "``");
+            sql = format!(
+                "CREATE USER IF NOT EXISTS {user}@'localhost' IDENTIFIED BY {password};\n\
+                 ALTER USER {user}@'localhost' IDENTIFIED BY {password};\n\
+                 CREATE SCHEMA IF NOT EXISTS `{database}`;\n\
+                 GRANT ALL PRIVILEGES ON `{database}`.* TO {user}@'localhost';\n\
+                 FLUSH PRIVILEGES;\n"
+            );
+            overrides.extend([
+                "db.hostname=127.0.0.1".to_string(),
+                format!("db.port={}", credentials.port),
+                format!("db.database={}", credentials.database),
+                format!("db.username={}", credentials.emulator_user),
+                format!("db.password={}", credentials.emulator_password),
+            ]);
+        }
+        None => overrides.extend(["?db.hostname=127.0.0.1".to_string(), "?db.port=3306".to_string(), "?db.database=habbo".to_string()]),
+    }
+    // The database is on this machine: no TLS (auto would want a certificate for any other host).
+    overrides.push("db.ssl.mode=disable".to_string());
+    // Octane-Emulator reads only the TLS options of db.params; the time zone is there for the manager's own tools
+    // (and the hotel's CMS), as it was for Polaris.
+    if let Some(timezone) = timezone {
+        overrides.push(format!("db.params=?characterEncoding=utf8&timezone={timezone}"));
+    }
+    overrides.push(format!("?nitro.secure.master_key={}{}", new_password(), new_password()));
+    overrides.push(format!("?login.remember.jwt.secret={}{}", new_password(), new_password()));
+    format!("{sql}-----OVERRIDES-----\n{}\n", overrides.join("\n"))
 }
 
-/// Secrets go over stdin. An existing config.ini keeps everything except the database settings and placeholder
-/// secrets.
-pub async fn configure(
-    server: &dyn Server,
-    credentials: &DatabaseCredentials,
-    timezone: &str,
-    memory_mb: i32,
-    java_home: &str,
-    log: Log<'_>,
-) -> Result<()> {
+/// The database account, config.ini (from config.example.ini, or the one there with its database settings
+/// renewed), the start script and emulator.service. Secrets go over stdin.
+pub async fn configure(server: &dyn Server, credentials: Option<&DatabaseCredentials>, timezone: Option<&str>, log: Log<'_>) -> Result<()> {
     let stdin = configure_input(credentials, timezone);
+    let (user, database) = credentials.map(|c| (c.emulator_user.clone(), c.database.clone())).unwrap_or_default();
     let body = fill(
         CONFIGURE,
         &[
             ("Directory", &directory()),
-            ("Repository", &repository()),
             ("Account", &account()),
             ("LogDirectory", &log_directory()),
-            ("memoryMb", &memory_mb.to_string()),
-            ("javaHome", java_home),
-            ("EmulatorUser", &credentials.emulator_user),
-            ("Database", &credentials.database),
+            ("Program", PROGRAM),
+            ("EmulatorUser", &user),
+            ("Database", &database),
         ],
     );
     script::run(server, &script::with_prelude(&body), log, "Configuring the emulator failed", Some(&stdin)).await
 }
 
 const NEW_SETTINGS: &str = r#"ini={{Directory}}/config.ini
-example="{{Repository}}/config example/config.ini.example"
+example="{{Directory}}/config.example.ini"
+[ -f "$example" ] || example="{{Repository}}/config example/config.ini.example"
 if [ ! -f "$ini" ] || [ ! -f "$example" ]; then
-  echo "> config.ini: no config.ini or config.ini.example to compare, nothing added"
+  echo "> config.ini: no config.ini or config.example.ini to compare, nothing added"
   exit 0
 fi
 work=$(mktemp -d)
@@ -680,17 +873,17 @@ awk -v keys="$work/keys" '
     comment = "" }
 ' "$ini" "$example" > "$work/new"
 if [ ! -s "$work/keys" ]; then
-  echo "> config.ini: has every setting of config.ini.example"
+  echo "> config.ini: has every setting of config.example.ini"
   exit 0
 fi
 cp -p "$ini" "$ini.bak-$(date +%Y%m%d-%H%M%S)"
-{ printf '\n# Added by All-in-1 Manager from config.ini.example on %s\n' "$(date +%Y-%m-%d)"; cat "$work/new"; } >> "$ini"
-echo "> config.ini: $(wc -l < "$work/keys") new setting(s) from config.ini.example added with the example's value (a backup was made):"
+{ printf '\n# Added by All-in-1 Manager from config.example.ini on %s\n' "$(date +%Y-%m-%d)"; cat "$work/new"; } >> "$ini"
+echo "> config.ini: $(wc -l < "$work/keys") new setting(s) from config.example.ini added with the example's value (a backup was made):"
 grep -vE '^[[:space:]]*[#;]' "$work/new" | sed 's/^/  /'
 grep -qi 'change-me' "$work/new" && echo "  A new setting has a change-me value: set it in $ini and restart the emulator."
 echo "ADDED=$(tr '\n' ' ' < "$work/keys")""#;
 
-/// Adds the settings `config.ini.example` has and `config.ini` lacks (a newer emulator brought them), with the
+/// Adds the settings `config.example.ini` has and `config.ini` lacks (a newer emulator brought them), with the
 /// example's value and comment, at the end of config.ini; the values already there stay. Returns the keys added.
 pub async fn add_new_settings(server: &dyn Server, log: Log<'_>) -> Result<Vec<String>> {
     let body = fill(NEW_SETTINGS, &[("Directory", &directory()), ("Repository", &repository())]);
@@ -735,14 +928,14 @@ db=$(grep -E '^db.database=' "$d/config.ini" | cut -d= -f2)
 
 {{ControlFunctions}}
 
-echo "> Starting the emulator (the first start creates the database tables)"
+echo "> Starting the emulator (it copies the database, then brings it up to date; a new one gets all its tables)"
 start_emulator
 wait_loaded
 
-echo "> emulator_settings: console.mode = 0, ws.whitelist"
-before=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('console.mode', 'ws.whitelist', 'websockets.whitelist')")
+echo "> emulator_settings: ws.whitelist"
+before=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'websockets.whitelist')")
 mariadb "$db" < "$sql"
-after=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('console.mode', 'ws.whitelist', 'websockets.whitelist')")
+after=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'websockets.whitelist')")
 echo "  $after"
 if [ "$before" != "$after" ]; then
   echo "> Restarting the emulator to use the new settings"
@@ -750,34 +943,81 @@ if [ "$before" != "$after" ]; then
   wait_loaded
 fi
 
-grep -E 'Started (Game|RCON) Server' "$log" | sed 's/^.*| /  /'
-ss -ltn 2>/dev/null | grep -q ':3000 ' || fail "The emulator is running, but nothing listens on port 3000."
-ufw_allow 3000/tcp
+grep -F 'the hotel is open' "$log" | tail -1 | sed 's/^/  /'
+# The websocket port: the hotel's own setting goes first, as the emulator reads it.
+port=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.port'" 2>/dev/null | tr -d '[:space:]')
+[ -n "$port" ] || port=$(grep -sE '^ws.port=' "$d/config.ini" | cut -d= -f2 | tr -d '[:space:]')
+port=${port:-2096}
+ss -ltn 2>/dev/null | grep -q ":$port " || fail "The emulator is running, but nothing listens on port $port."
 echo "ERRORS=$(grep -c ' ERROR ' "$log")"
 echo "SYSTEMD=$([ -d /run/systemd/system ] && echo yes)"
-echo "JAR=$d/$(cd "$d" && ls -t target/Polaris-*-jar-with-dependencies.jar target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)""#;
+echo "PORT=$port"
+echo "VERSION=$(head -1 "$d/{{SourceFile}}" 2>/dev/null)""#;
 
-/// Restarts the emulator and waits until it has loaded. The first start creates the database. Then sets
-/// console.mode and the websocket whitelist, restarting again if they changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmulatorStartResult {
+    /// What runs: "release v1.05" or "dev <commit>".
+    pub version: String,
+    pub systemd: bool,
+    pub errors: i64,
+    /// The websocket port it listens on.
+    pub port: String,
+}
+
+/// Restarts the emulator and waits until the hotel is open. The first start brings the database up to date (a new
+/// one gets its tables). Then sets the websocket whitelist, restarting again if it changed.
 pub async fn start(server: &dyn Server, whitelist: &str, log: Log<'_>) -> Result<EmulatorStartResult> {
     let w = sql_literal(whitelist);
     let settings = format!(
-        "UPDATE emulator_settings SET `value` = '0' WHERE `key` = 'console.mode';\n\
-         UPDATE emulator_settings SET `value` = {w} WHERE `key` IN ('ws.whitelist', 'websockets.whitelist');\n\
+        "UPDATE emulator_settings SET `value` = {w} WHERE `key` IN ('ws.whitelist', 'websockets.whitelist');\n\
          INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.whitelist', {w} FROM DUAL\n  \
          WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.whitelist');\n"
     );
-    let body = fill(START, &[("Directory", &directory()), ("LogDirectory", &log_directory()), ("ControlFunctions", &control_functions())]);
+    let body = fill(
+        START,
+        &[("Directory", &directory()), ("LogDirectory", &log_directory()), ("ControlFunctions", &control_functions()), ("SourceFile", SOURCE_FILE)],
+    );
     let values = script::run_capturing(
         server,
         &script::with_prelude(&body),
         log,
         "Starting the emulator failed",
-        &["ERRORS", "SYSTEMD", "JAR"],
+        &["ERRORS", "SYSTEMD", "PORT", "VERSION"],
         Some(&settings),
     )
     .await?;
-    Ok(EmulatorStartResult { jar: values.or_empty("JAR").to_string(), systemd: values.yes("SYSTEMD"), errors: values.int("ERRORS") })
+    Ok(EmulatorStartResult {
+        version: values.or_empty("VERSION").to_string(),
+        systemd: values.yes("SYSTEMD"),
+        errors: values.int("ERRORS"),
+        port: values.or_empty("PORT").to_string(),
+    })
+}
+
+const STOP_POLARIS: &str = r#"d={{Directory}}
+log={{LogDirectory}}/emulator.log
+{{ControlFunctions}}
+if emulator_running; then
+  echo "> Stopping Polaris"
+  stop_emulator
+else
+  echo "  Polaris is not running"
+fi
+# Kept so it can be started by hand again: $d/emulator.polaris (the jar stays in target/).
+if grep -qs 'jar-with-dependencies' "$d/emulator"; then
+  cp -p "$d/emulator" "$d/emulator.polaris"
+  echo "  The Polaris start script is kept as $d/emulator.polaris"
+fi
+[ -f /etc/systemd/system/emulator.service ] && cp -p /etc/systemd/system/emulator.service "$d/emulator.service.polaris"
+echo "  Polaris' config.ini is kept as config.ini.polaris"
+cp -p "$d/config.ini" "$d/config.ini.polaris" 2>/dev/null || true"#;
+
+/// Stops Polaris and keeps its start script, service and config.ini beside them (`*.polaris`), before
+/// [`install`], [`configure`] and [`start`] put Octane-Emulator in its place. The database stays as it is: the new
+/// emulator copies it, then brings it up to date.
+pub async fn stop_polaris(server: &dyn Server, log: Log<'_>) -> Result<()> {
+    let body = fill(STOP_POLARIS, &[("Directory", &directory()), ("LogDirectory", &log_directory()), ("ControlFunctions", &control_functions())]);
+    script::run(server, &script::with_prelude(&body), log, "Stopping Polaris failed", None).await
 }
 
 #[cfg(test)]
@@ -795,9 +1035,14 @@ mod tests {
     #[test]
     fn state_parsing() {
         let state = parse_state(
-            "repo=yes\njava=/usr/lib/jvm/java-25-openjdk-amd64\naccount=yes\njar=/x.jar\nconfig=yes\nrunning=yes\nmemory=2048\nram=7900\nzones=Europe/Rome Etc/UTC \n",
+            "repo=yes\njava=/usr/lib/jvm/java-25-openjdk-amd64\naccount=yes\njar=/x.jar\nconfig=yes\nrunning=yes\nmemory=2048\nram=7900\nprogram=yes\nsource=release v1.05\npolaris=\nzones=Europe/Rome Etc/UTC \n",
         );
-        assert!(state.is_complete());
+        assert!(state.is_complete() && !state.needs_migration());
+        assert_eq!(EmulatorSource::of(state.source.as_deref()), Some(EmulatorSource::Release));
+        assert_eq!(EmulatorSource::of(Some("dev abc1234")), Some(EmulatorSource::Dev));
+        // Polaris' start script still runs the jar: the hotel has to be migrated, whatever else is there.
+        let polaris = parse_state("account=yes\nconfig=yes\nrunning=yes\nprogram=yes\npolaris=yes\n");
+        assert!(polaris.needs_migration() && !polaris.is_complete());
         assert_eq!(state.configured_memory_mb, Some(2048));
         assert_eq!(state.ram_mb, 7900);
         assert_eq!(state.timezones, vec!["Europe/Rome", "Etc/UTC"]);
@@ -806,6 +1051,23 @@ mod tests {
         assert_eq!(empty.configured_memory_mb, None);
         assert_eq!(empty.ram_mb, 0);
         assert_eq!(empty.timezones, vec!["Etc/UTC"]);
+    }
+
+    #[test]
+    fn config_ini_gets_the_database_and_no_tls() {
+        let mut credentials = DatabaseCredentials::new("127.0.0.1", 3307, "habbo", "root", "rootpw", "cms", "cmspw");
+        credentials.emulator_password = "emu'pw".into();
+        let input = configure_input(Some(&credentials), Some("Europe/Rome"));
+        let (sql, overrides) = input.split_once("-----OVERRIDES-----\n").unwrap();
+        assert!(sql.contains("GRANT ALL PRIVILEGES ON `habbo`.*"));
+        for line in ["db.hostname=127.0.0.1", "db.port=3307", "db.database=habbo", "db.password=emu'pw", "db.ssl.mode=disable"] {
+            assert!(overrides.lines().any(|l| l == line), "{line}");
+        }
+        // Without saved passwords nothing is granted, and only empty settings are filled.
+        let kept = configure_input(None, None);
+        let (sql, overrides) = kept.split_once("-----OVERRIDES-----\n").unwrap();
+        assert!(sql.is_empty());
+        assert!(overrides.contains("?db.database=habbo\n") && overrides.contains("db.ssl.mode=disable\n") && !overrides.contains("db.params"));
     }
 
     #[test]

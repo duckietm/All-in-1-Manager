@@ -144,6 +144,7 @@ if ! id emulator >/dev/null 2>&1; then
 fi
 usermod -aG www-data emulator
 echo "  $(id emulator)"
+mkdir -p /var/www/emulator/Emulator
 chown -R emulator:www-data /var/www/emulator
 echo "  /var/www/emulator belongs to emulator:www-data"
 # setgid so log files created here belong to group www-data and the website can read them.

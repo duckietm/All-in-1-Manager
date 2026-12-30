@@ -12,7 +12,7 @@ use aio_core::{backup, DatabaseCredentials, ServerLayout};
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
-    atom_cms, crowdsec, emulator, emulator_assets, fail, fail2ban, firewall, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
+    atom_cms, crowdsec, emulator, fail, fail2ban, firewall, git_clone, gitea, harden, hotel_site, mariadb, octane, octane_cms, plus_import,
     server_status, server_tools, web_access, Server, ServerError,
 };
 
@@ -1037,117 +1037,66 @@ async fn update_system(job: &Job) -> Result<()> {
 }
 
 async fn update_emulator(job: &Job) -> Result<()> {
-    let repository = emulator::repository();
-    // The branch from the Settings page, so this tool follows the same choice as the clone step.
-    let branch = server_status::chosen_branch(&repository);
-    let message = format!(
-        "{}{}{}",
-        tf("git pull in {directory}", &[("directory", &repository)]),
-        branch
-            .as_ref()
-            .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
-            .unwrap_or_default(),
-        t(". When there is something new, the emulator is built again and restarted with the new version: everyone in the hotel is disconnected for a moment.")
-    );
-    if !job.confirm(t("Update the emulator?"), &message, t("Update the emulator")).await {
+    let server = job.server();
+    let state = emulator::inspect(server).await?;
+    if state.needs_migration() {
+        let run = job.start_run(&[n("Check the server")]);
+        run.done(t("Polaris"));
+        run.result(
+            ResultKind::Warning,
+            t("Polaris still runs this hotel"),
+            t("Migrate it to Octane-Emulator first: the window that opens after logging in, or the Emulator step of the installation."),
+        );
         return Ok(());
     }
-    let server = job.server();
-    let run = job.start_run(&[n("git pull"), n("New config.ini settings"), n("build.sh"), n("Start the new version")]);
+    if !state.program {
+        let run = job.start_run(&[n("Check the server")]);
+        run.done(t("not installed"));
+        run.result(ResultKind::Warning, t("The emulator is not installed"), t("Run the Emulator step of the installation first."));
+        return Ok(());
+    }
+    // The branch from the Settings page: main takes the release, dev is built on the server.
+    let source = crate::views::emulator::chosen_source();
+    let message = match source {
+        emulator::EmulatorSource::Release => t("Downloads the newest release of Octane-Emulator when there is one, checks its SHA-256 and starts it: everyone in the hotel is disconnected for a moment."),
+        emulator::EmulatorSource::Dev => t("Builds the newest commit of Octane-Emulator's dev branch on the server (Settings → Repository branches) and starts it: everyone in the hotel is disconnected for a moment."),
+    };
+    if !job.confirm(t("Update the emulator?"), message, t("Update the emulator")).await {
+        return Ok(());
+    }
+    let run = job.start_run(&[n("Get Octane-Emulator"), n("New config.ini settings"), n("Start the new version")]);
     let log = run.logger();
-    let (old_commit, old_version) = server_tools::emulator_version(server).await?;
-    let commit = git_clone::update(server, &repository, branch.as_deref(), &log).await?;
-    // New images or badge parts in the emulator's Assets/ go to gamedata (missing files only).
-    emulator_assets::install(server, &log).await?;
-    octane::refresh_gamedata_version_after(server, &log).await;
-    let (new_commit, _) = server_tools::emulator_version(server).await?;
-    run.done(&commit);
-    // Settings a newer config.ini.example brought, added to config.ini (the values there stay).
+    let old = state.source.clone().unwrap_or_default();
+    let installed = emulator::install(server, source, &log).await?;
+    run.done(&installed.version);
+    // Settings a newer config.example.ini brought, added to config.ini (the values there stay).
     let added = emulator::add_new_settings(server, &log).await?;
     run.done(&if added.is_empty() { t("none").to_string() } else { tf("{count} added", &[("count", &added.len().to_string())]) });
-    // Where the emulator finds the client's FigureData.json (a newer Polaris reads it): the layout's file. Written
-    // now, read at the restart below.
+    // Where the emulator finds the client's FigureData.json: the layout's file, read at the restart below.
     let figuredata = emulator::write_figuredata_path(server, &log).await?;
-
-    let old_commit_text = old_commit.clone().unwrap_or_default();
-    if new_commit == old_commit {
-        if let Some(old_version) = &old_version {
-            log(&format!("  No new commits: {old_version} stays."));
-            run.done(t("not needed"));
-            if added.is_empty() && figuredata {
-                // The emulator reads its settings when it starts.
-                server_tools::restart_emulator(server, &log).await?;
-                run.done(t("loaded"));
-                run.result(
-                    ResultKind::Success,
-                    t("The emulator is up to date"),
-                    &tf(
-                        "{version} ({commit}) is the newest version. The emulator now reads the client's FigureData.json from {path} and was restarted to read it.",
-                        &[("version", old_version), ("commit", &old_commit_text), ("path", &octane::gamedata_path("figuredata"))],
-                    ),
-                );
-                job.check_quietly().await;
-                return Ok(());
-            }
-            if !added.is_empty() {
-                // The emulator reads config.ini (and its settings) only when it starts.
-                server_tools::restart_emulator(server, &log).await?;
-                run.done(t("loaded"));
-                run.result(
-                    ResultKind::Success,
-                    t("New settings added to config.ini"),
-                    &tf(
-                        "{version} ({commit}) is the newest version; config.ini got {count} new setting(s) from config.ini.example ({keys}) and the emulator was restarted to read them.",
-                        &[("version", old_version), ("commit", &old_commit_text), ("count", &added.len().to_string()), ("keys", &added.join(", "))],
-                    ),
-                );
-                job.check_quietly().await;
-                return Ok(());
-            }
-            run.done(t("not needed"));
-            run.result(
-                ResultKind::Success,
-                t("The emulator is up to date"),
-                &tf(
-                    "{version} ({commit}) is the newest version; nothing was rebuilt or restarted.",
-                    &[("version", old_version), ("commit", &old_commit_text)],
-                ),
-            );
-            job.check_quietly().await;
-            return Ok(());
-        }
+    if !installed.changed && added.is_empty() && !figuredata {
+        run.done(t("not needed"));
+        run.result(
+            ResultKind::Success,
+            t("The emulator is up to date"),
+            &tf("{version} is the newest version; nothing was changed or restarted.", &[("version", &installed.version)]),
+        );
+        job.check_quietly().await;
+        return Ok(());
     }
-
-    server_tools::fix_emulator_owner(server, &log).await?;
-    let java_home = server_tools::java_home(server).await?;
-    let jar = emulator::build(server, &java_home, &log).await?;
-    let (_, new_version) = server_tools::emulator_version(server).await?;
-    run.done(&new_version.clone().unwrap_or_else(|| file_name(Path::new(&jar))));
-
-    // The start script runs the newest target/*-jar-with-dependencies.jar, so a new version needs no changes.
     server_tools::restart_emulator(server, &log).await?;
     run.done(t("loaded"));
-    let new_commit_text = new_commit.unwrap_or_default();
-    let new_version_text = new_version.clone().unwrap_or_default();
-    let message = if old_version == new_version {
-        tf(
-            "{version} was rebuilt with the new commits ({old} → {new}) and is running.",
-            &[("version", &new_version_text), ("old", &old_commit_text), ("new", &new_commit_text)],
-        )
+    let mut message = if installed.changed {
+        tf("{from} → {to} is running.", &[("from", old.trim_start_matches("release ")), ("to", &installed.version)])
     } else {
-        tf(
-            "{from} → {to} ({old} → {new}) is running.",
-            &[("from", old_version.as_deref().unwrap_or("?")), ("to", &new_version_text), ("old", &old_commit_text), ("new", &new_commit_text)],
-        )
+        tf("{version} is the newest version; it was restarted to read the new settings.", &[("version", &installed.version)])
     };
-    let message = if added.is_empty() {
-        message
-    } else {
-        format!(
+    if !added.is_empty() {
+        message = format!(
             "{message} {}",
-            tf("config.ini got {count} new setting(s) from config.ini.example: {keys}.", &[("count", &added.len().to_string()), ("keys", &added.join(", "))])
-        )
-    };
+            tf("config.ini got {count} new setting(s) from config.example.ini: {keys}.", &[("count", &added.len().to_string()), ("keys", &added.join(", "))])
+        );
+    }
     run.result(ResultKind::Success, t("The emulator is updated"), &message);
     job.check_quietly().await;
     Ok(())

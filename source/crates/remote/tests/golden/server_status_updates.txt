@@ -1,6 +1,25 @@
 === root
 out=$(mktemp -d)
 (
+src=$(head -1 /var/www/emulator/Emulator/octane-emulator.source 2>/dev/null)
+case "$src" in
+  "release "*)
+    have=${src#release }
+    latest=$(curl -fsSL --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' https://github.com/Octane-Emulator/Octane-Emulator/releases/latest 2>/dev/null)
+    tag=${latest##*/tag/}
+    case "$tag" in v[0-9]*) echo "repo0 release|release|$([ "$tag" = "$have" ] && echo 0 || echo 1)|$tag||Octane-Emulator $tag" ;; esac ;;
+  "dev "*)
+d=/var/www/emulator-source
+if [ -d "$d/.git" ]; then
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  want=dev
+  # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
+  ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
+  # Without a choice, or when the remote has no such branch, count against the branch it follows now.
+  if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
+  echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
+fi ;;
+  *)
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then
   timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
@@ -10,7 +29,8 @@ if [ -d "$d/.git" ]; then
   # Without a choice, or when the remote has no such branch, count against the branch it follows now.
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
-fi
+fi ;;
+esac
 ) > "$out/0" 2>/dev/null &
 (
 d=/var/www/Octane
@@ -68,6 +88,6 @@ cat "$out/3"
 cat "$out/4"
 rm -rf "$out"
 true
-result: Emulator (Polaris)|/var/www/emulator|main|Main|3|9f8e7d6  2026-10-31 08:00  Newest commit|no|Main
+result: Emulator (Octane-Emulator)|/var/www/emulator|main|Main|3|9f8e7d6  2026-10-31 08:00  Newest commit|no|Main
 result: Octane|/var/www/Octane|dev|-|0|-|no|dev
 result: Octane-Renderer|/var/www/Octane-Renderer|HEAD|main|0|-|yes|main

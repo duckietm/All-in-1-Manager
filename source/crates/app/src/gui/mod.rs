@@ -264,6 +264,8 @@ pub struct App {
     catalog_rip: views::catalog_rip::CatalogRipView,
     room_rip: views::room_rip::RoomRipView,
     dashboard: views::dashboard::Dashboard,
+    /// The move from Polaris to Octane-Emulator: while it is needed, everything else waits.
+    migrate: views::migrate::MigrateView,
     /// The connection was lost: the login opens again as soon as nothing runs any more.
     login_pending: bool,
     last_watch: f64,
@@ -320,6 +322,7 @@ impl App {
                     catalog_rip: views::catalog_rip::CatalogRipView::new(&shared),
                     room_rip: views::room_rip::RoomRipView::new(&shared),
             dashboard: views::dashboard::Dashboard::new(&shared),
+            migrate: views::migrate::MigrateView::default(),
             shared,
             login_pending: false,
             last_watch: 0.0,
@@ -334,7 +337,8 @@ impl App {
     }
 
     fn any_busy(&self) -> bool {
-        self.wizards.all().iter().any(|w| w.is_busy())
+        self.migrate.busy()
+            || self.wizards.all().iter().any(|w| w.is_busy())
             || self.tools.busy()
             || self.explorer.busy()
             || self.sql.busy()
@@ -431,6 +435,7 @@ impl App {
         self.history.session_changed(&shared);
         self.settings.session_changed(&shared);
         self.dashboard.session_changed(&shared);
+        self.migrate.session_changed(&shared);
         // A wizard on screen follows the new login (or the lack of one).
         let session = shared.session();
         if let Some(wizard) = self.wizards.get(self.page) {
@@ -1165,6 +1170,10 @@ impl eframe::App for App {
             self.page(ui, &palette);
         });
 
+        // Polaris still runs the hotel: the migration window covers everything until it is done.
+        if self.migrate.show(ctx, &palette, &self.shared) == Some(views::migrate::Action::Disconnect) {
+            self.disconnect();
+        }
         self.login.show(ctx, &self.shared);
         self.shared.dialogs.show(ctx);
         let mut screenshot = std::mem::replace(&mut self.screenshot, screenshot::Screenshot::from_env());

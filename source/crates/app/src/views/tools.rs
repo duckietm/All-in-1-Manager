@@ -105,7 +105,7 @@ impl Tool {
             Tool::RecoverSqlPassword => (n("Recover SQL password"), n("New MariaDB root password, saved in configuration"), Icon::Key),
             Tool::CheckUpdates => (n("Check for updates"), n("git fetch: what is new for the emulator, Octane and the CMS"), Icon::Download),
             Tool::UpdateSystem => (n("Update system"), n("apt update, upgrade and dist-upgrade"), Icon::Cog),
-            Tool::UpdateEmulator => (n("Update emulator"), n("git pull, build.sh, start the new version"), Icon::Server),
+            Tool::UpdateEmulator => (n("Update emulator"), n("newest release (or dev build), start the new version"), Icon::Server),
             Tool::UpdateOctane => (n("Update Octane"), n("Octane-Renderer first, then Octane: git pull, fresh yarn install, build"), Icon::Cube),
             Tool::RefreshClientCache => (n("Refresh client cache"), n("gamedata.version set to now: every client loads the gamedata again at its next start"), Icon::History),
             Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
@@ -965,7 +965,7 @@ mod tests {
         let updates = vec![update("Polaris", "/e", "main", None, 3), update("Octane", "/o", "main", Some("dev"), 2), update("AtomCMS", "/a", "main", None, 0)];
         let images = vec![image("Gitea", "1.22", true, Some("1.23"), None), image("CrowdSec", "1.6", false, None, Some("hub down"))];
         let captions = update_captions(&updates, &images, &dirs());
-        assert_eq!(captions[&Tool::UpdateEmulator], "3 new commit(s) · git pull, build.sh, start the new version");
+        assert_eq!(captions[&Tool::UpdateEmulator], "3 new commit(s) · newest release (or dev build), start the new version");
         assert_eq!(captions[&Tool::UpdateOctane], "to dev, 2 new · Octane-Renderer first, then Octane: git pull, fresh yarn install, build");
         assert_eq!(captions[&Tool::UpdateAtomCms], "up to date · git pull, composer install, migrations, theme build");
         assert_eq!(captions[&Tool::UpdateTraefik], "The newest traefik:v3 image (Docker Hub)");
@@ -973,7 +973,7 @@ mod tests {
         assert_eq!(captions[&Tool::UpdateCrowdSec], "1.6 · The newest image and detection rules; bans and enrollment stay");
 
         let none = update_captions(&[], &[], &dirs());
-        assert_eq!(none[&Tool::UpdateEmulator], "git pull, build.sh, start the new version");
+        assert_eq!(none[&Tool::UpdateEmulator], "newest release (or dev build), start the new version");
         assert_eq!(none[&Tool::UpdateGitea], "not installed · The newest Gitea (gitea/gitea:latest); the repositories stay");
     }
 

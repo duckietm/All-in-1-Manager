@@ -460,7 +460,7 @@ pub fn ws_proxy(outcome: super::ws_proxy::Outcome, steps: Steps) -> Box<dyn Fini
             (Some(host), true) if outcome.through_proxy => (
                 ResultKind::Success,
                 tf("The game connects through wss://{host}", &[("host", host)]),
-                t("Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.").to_string(),
+                t("Your proxy passes it to the emulator. Players get the new configuration when they reload the hotel.").to_string(),
             ),
             (Some(host), true) => (
                 ResultKind::Warning,

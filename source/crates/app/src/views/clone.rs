@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use aio_core::settings::{self, InstallerSettings, BRANCH_CHOICES};
 use aio_remote::git_clone::{self, CloneTargetKind};
-use aio_remote::{emulator, fail, octane, Server};
+use aio_remote::{fail, octane, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -16,16 +16,10 @@ use crate::gui::theme::Palette;
 use crate::gui::widgets::ResultKind;
 use crate::i18n::{n, t, tf};
 
-/// Polaris, Octane and Octane-Renderer, as ServerWizard.ServerSteps builds them.
+/// Octane and Octane-Renderer, as ServerWizard.ServerSteps builds them. The emulator is no clone: the Emulator step
+/// downloads Octane-Emulator's release (or builds its dev branch).
 pub fn steps() -> Vec<Arc<dyn InstallStep>> {
     vec![
-        Arc::new(CloneStep::new(
-            "Polaris",
-            n("Emulator"),
-            "duckietm/Polaris-Emulator",
-            emulator::repository,
-            n("The Polaris game server (emulator): Java sources, the database and the hotel assets."),
-        )),
         Arc::new(CloneStep::new("Octane", n("Client"), "duckietm/Octane", octane::octane, n("The Octane browser client: the hotel's user interface."))),
         Arc::new(CloneStep::new(
             "Renderer",
@@ -340,6 +334,6 @@ mod tests {
     fn steps_match_the_server_wizard() {
         let steps = steps();
         let titles: Vec<String> = steps.iter().map(|s| s.title()).collect();
-        assert_eq!(titles, ["Polaris", "Octane", "Renderer"]);
+        assert_eq!(titles, ["Octane", "Renderer"]);
     }
 }

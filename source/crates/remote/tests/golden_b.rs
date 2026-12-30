@@ -62,9 +62,26 @@ async fn emulator_scripts() {
     let recorder = Arc::new(Recorder::new());
     let mut credentials = DatabaseCredentials::new("127.0.0.1", 3306, "habbo", "root", "rootpw", "cms", "cmspw");
     credentials.emulator_password = "emu'pw".into();
-    emulator::configure(&*recorder, &credentials, "Europe/Rome", 2048, "/usr/lib/jvm/java-25-openjdk-amd64", &log).await.unwrap();
+    emulator::configure(&*recorder, Some(&credentials), Some("Europe/Rome"), &log).await.unwrap();
     let secrets = regex::Regex::new("(master_key|jwt\\.secret)=[A-Za-z0-9]{64}").unwrap();
     compare("emulator_configure", &secrets.replace_all(&recorder.text(), "$1=<random>"));
+    // A migration without saved passwords: config.ini keeps its database settings, only empty ones are filled.
+    let recorder = Arc::new(Recorder::new());
+    emulator::configure(&*recorder, None, None, &log).await.unwrap();
+    compare("emulator_configure_kept", &secrets.replace_all(&recorder.text(), "$1=<random>"));
+    check("emulator_install_release", output(0, "VERSION=v1.05\nCHANGED=yes\n"), |s| async move {
+        let installed = emulator::install(&*s, emulator::EmulatorSource::Release, &log).await?;
+        assert_eq!(installed, emulator::Installed { version: "v1.05".into(), changed: true });
+        Ok(())
+    })
+    .await;
+    check("emulator_install_dev", output(0, "VERSION=dev abc1234\nCHANGED=no\n"), |s| async move {
+        let installed = emulator::install(&*s, emulator::EmulatorSource::Dev, &log).await?;
+        assert_eq!(installed, emulator::Installed { version: "dev abc1234".into(), changed: false });
+        Ok(())
+    })
+    .await;
+    check("emulator_stop_polaris", None, |s| async move { emulator::stop_polaris(&*s, &log).await }).await;
 
     check("emulator_new_settings", output(0, "> config.ini: 1 new setting(s)\nADDED=db.pool.idle_timeout_ms \n"), |s| async move {
         assert_eq!(emulator::add_new_settings(&*s, &log).await?, vec!["db.pool.idle_timeout_ms"]);
@@ -98,9 +115,9 @@ async fn emulator_scripts() {
         Ok(())
     })
     .await;
-    check("emulator_start", output(0, "ERRORS=2\nSYSTEMD=yes\nJAR=/x.jar"), |s| async move {
+    check("emulator_start", output(0, "ERRORS=2\nSYSTEMD=yes\nPORT=2096\nVERSION=release v1.05"), |s| async move {
         let started = emulator::start(&*s, "*.example.com", &log).await?;
-        assert_eq!(started, emulator::EmulatorStartResult { jar: "/x.jar".into(), systemd: true, errors: 2 });
+        assert_eq!(started, emulator::EmulatorStartResult { version: "release v1.05".into(), systemd: true, errors: 2, port: "2096".into() });
         Ok(())
     })
     .await;

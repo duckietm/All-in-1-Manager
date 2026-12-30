@@ -24,7 +24,7 @@ pub enum Click {
 
 /// What a full server installation puts on the server.
 pub const COMPONENTS: [(&str, &str, &str, Icon, &str); 4] = [
-    ("Polaris Emulator", n("Java 25 game server with a MariaDB database"),"duckietm/Polaris-Emulator", Icon::Server, "#4F5FE6"),
+    ("Octane-Emulator", n("Game server (Rust) with a MariaDB database: its release, or the dev branch built on the server"), "Octane-Emulator/Octane-Emulator", Icon::Server, "#4F5FE6"),
     ("Octane", "React browser client (navigator, catalog, chat ...)", "duckietm/Octane", Icon::Cube, "#8B5CF6"),
     ("Octane Renderer", "Draws rooms, avatars and furniture for Octane", "duckietm/Octane-Renderer", Icon::Star, "#0E9F9E"),
     ("Octane CMS", n("The hotel's website (addon), Octane on /client"), "duckietm/Octane-CMS", Icon::Puzzle, "#DB2777"),
@@ -91,7 +91,7 @@ impl Dashboard {
             }
         }
         if theme::hotel() {
-            banner::hotel_banner(ui, palette, t("Your hotel, ready to go"), t("Set up Polaris, Octane, MariaDB, NGINX and Traefik on your own Ubuntu or Debian server, then run it from here."));
+            banner::hotel_banner(ui, palette, t("Your hotel, ready to go"), t("Set up Octane-Emulator, Octane, MariaDB, NGINX and Traefik on your own Ubuntu or Debian server, then run it from here."));
             ui.add_space(18.0);
         }
         if session.is_none()

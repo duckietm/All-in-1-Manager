@@ -5,7 +5,7 @@ machine over SSH:
 
 | Component | Repository |
 |-----------|------------|
-| Polaris Emulator (Java 25 game server + MariaDB) | <https://github.com/duckietm/Polaris-Emulator> |
+| Octane-Emulator (Rust game server + MariaDB) | <https://github.com/Octane-Emulator/Octane-Emulator> |
 | Octane (browser client) | <https://github.com/duckietm/Octane> |
 | Octane Renderer | <https://github.com/duckietm/Octane-Renderer> |
 | AtomCMS (addon, optional) | <https://github.com/ObjectRetros/atomcms> |
@@ -70,8 +70,8 @@ the file that has the key, else next to `socket.url`; its comments and layout st
 
 - **One program, nothing to install**: one `.exe` for Windows and one file for Linux, with fonts, translations and
   the client images inside. It updates itself when a new release is out.
-- **The whole server in one wizard**: SSH key, NGINX, PHP 8.5, MariaDB 12.3, Node.js, the Polaris / Octane clones,
-  the emulator as a service, Traefik with Let's Encrypt (and Cloudflare), the Octane client, hardening and SSH keys
+- **The whole server in one wizard**: SSH key, NGINX, PHP 8.5, MariaDB 12.3, Node.js, the Octane clones,
+  Octane-Emulator as a service (its release, or the dev branch built on the server), Traefik with Let's Encrypt (and Cloudflare), the Octane client, hardening and SSH keys
   only. Every step says what it will do first, and can be run again.
 - **Addons**: AtomCMS, Octane CMS or your own CMS, Gitea, Fail2Ban, CrowdSec, the default catalogue and a SQL Editor over the SSH
   tunnel.
@@ -427,11 +427,10 @@ The step uses and tests the tools it installs in `/usr/bin`, also when an older 
 as a warning with their paths, so typing `node` really runs Node.js 26 after you remove them; the installer
 does not delete them itself.
 
-### Steps 6–8 – Clone Polaris, Octane and Octane-Renderer
+### Steps 6–7 – Clone Octane and Octane-Renderer
 
 | Step | Repository | Folder on the server |
 |------|------------|----------------------|
-| Polaris | https://github.com/duckietm/Polaris-Emulator | `/var/www/emulator` |
 | Octane | https://github.com/duckietm/Octane | `/var/www/Octane` |
 | Renderer | https://github.com/duckietm/Octane-Renderer | `/var/www/Octane-Renderer` |
 
@@ -442,7 +441,8 @@ Every step has a **Branch** choice: **main** (stable, the version the hotel runs
 changes, not always stable). The choice is remembered per repository in `configuration/settings.json`, so the
 next installation starts with it, and **Settings → Repository branches** sets the same thing for all three
 without logging in to a server. The name is matched without case against the branches the repository really
-has, because Polaris writes it as `dev` and Octane and the Renderer as `Dev`.
+has, because Octane and the Renderer write it as `Dev`. The emulator is no clone any more: the next step downloads
+its release.
 
 - **Folder missing or empty**: `git clone --branch <the branch you picked>`.
 - **Folder already holds that repository** (`origin` matches, also as `git@github.com:...`): the step shows the
@@ -455,79 +455,75 @@ has, because Polaris writes it as `dev` and Octane and the Renderer as `Dev`.
 
 ![Clone](public/docs/screenshots/clone-intro.png)
 
-### Step 9 – Build and run the Polaris emulator
+### Step 8 – Install and run Octane-Emulator
 
-After the clones, **Next: Emulator** builds `/var/www/emulator/Emulator` and runs it as a service. On the intro
-page you choose:
+The hotel runs on [Octane-Emulator](https://github.com/Octane-Emulator/Octane-Emulator), the Rust rewrite of Polaris: the
+same protocol and the **same database**, so a hotel's tables, users, rooms and CMS stay as they are. **Next: Emulator**
+puts it in `/var/www/emulator/Emulator` and runs it as a service. On the intro page you choose:
 
-- **Timezone** for `config.ini` (`timezone` in `db.params`): a dropdown with every IANA timezone the server knows
-  (`timedatectl list-timezones`; this computer's list when the server has none), each with its current UTC
-  offset. Type the first letters to jump. Defaults to **Europe/Amsterdam**, or the timezone already in `config.ini`.
-- **Memory** (`-Xmx`): 1–16 GB, defaulting to 4 GB (less on small servers; the server's RAM is shown).
-- **Websocket whitelist** (`ws.whitelist`): hosts the client may connect from; add your hotel's domain
-  (`hotel.com,*.hotel.com`). Polaris's default is `*` (any site); the installer replaces it.
+- **Where the emulator comes from**:
+  - **The newest release (recommended)**: `octane-emulator-linux-x64` from the repository's newest
+    [release](https://github.com/Octane-Emulator/Octane-Emulator/releases), checked against its `.sha256`, with the
+    release's `config.example.ini`. Nothing is compiled on the server.
+  - **The dev branch, built on the server**: the `dev` branch is cloned to `/var/www/emulator-source` and built with
+    `cargo build --release` (Rust from rustup in `/opt/rust`, plus `build-essential` and `pkg-config`; the first build
+    takes 10 minutes or more, and a server with little memory may need a swap file).
+
+  The choice is the same as **Settings → Repository branches → Octane-Emulator**: **main** takes the release, **dev**
+  builds on the server. **Tools → Update emulator** follows it.
+- **Timezone** (`timezone` in `db.params`, read by the manager's own tools and the CMS), as before.
+- **Websocket whitelist** (`ws.whitelist` in `emulator_settings`): hosts the client may connect from.
 
 What it does:
 
-1. **JDK 25**: `openjdk-25-jdk-headless` (Ubuntu 22.04/24.04/26.04, Debian 13), or **Eclipse Temurin 25** from
-   Adoptium (key `3B04D753C9050D9A5D343F39843C48A565F8F04B` checked) where the distribution has no OpenJDK 25
-   (Debian 11/12). `pom.xml` requires JDK 25–26, so the scripts name that JDK explicitly; the server's default
-   `java` is not changed.
-2. **Account**: system user `emulator` (no login shell, home `/var/lib/emulator`), member of `www-data`. It owns
-   `/var/www/emulator` and the log folder `/var/log/emu` (`2750 emulator:www-data`, so logs are group-readable).
-3. **Build** with `/var/www/emulator/Emulator/build.sh`, run as `emulator`:
-   ```sh
-   ./build.sh               # mvn -B -ntp clean package -DskipTests -f pom.xml   (about 1 minute)
-   ./build.sh --with-tests  # also the 4000+ unit tests                          (about 4 minutes)
-   ```
-   `pom.xml` requires Maven 3.9.11+, which is newer than apt's `maven` (3.8.7 on Ubuntu 24.04). The installer
-   downloads the version the Maven Wrapper asks for (`.mvn/wrapper/maven-wrapper.properties`, now 3.10.0) to
-   `/opt/apache-maven-<version>` itself: from Maven Central, else `dlcdn.apache.org` / `archive.apache.org`, with
-   timeouts and an IPv4 retry, and checks the sha256 from that file. (`mvnw` downloads silently and without a
-   timeout, which could hang the step forever.) `build.sh` falls back to `./mvnw` when that folder is missing.
-   While Maven runs, the log shows a progress line every 30 seconds; the build is stopped after 30 minutes.
-   The first build downloads about 150 MB of libraries to `/var/lib/emulator/.m2`. The JAR is now called
-   `Polaris-<version>-jar-with-dependencies.jar`.
-4. **Database account, config.ini, service**:
+1. **Account**: system user `emulator` (no login shell), member of `www-data`. It owns `/var/www/emulator` and the log
+   folder `/var/log/emu` (`2750 emulator:www-data`).
+2. **The program**: `Emulator/octane-emulator`, and `Emulator/octane-emulator.source` saying where it came from
+   (`release v1.05` or `dev <commit>`). Nothing is downloaded or built when that version is there already.
+3. **Database account, config.ini, service**:
    - MariaDB account `emulator@localhost` with `ALL PRIVILEGES ON habbo.*` and a generated password, saved as
      `emulator_user` / `emulator_password` in `configuration/database/<server>/mariadb.txt` (sent over stdin).
-   - `Emulator/config.ini` (`640 emulator:www-data`) from the repository's `config.ini.example`: `db.*` for the
-     emulator account, `db.params=?characterEncoding=utf8&timezone=<your timezone>`, `db.ssl.mode=auto` and
-     generated secrets for `nitro.secure.master_key` and `login.remember.jwt.secret`. On a re-run only the
-     database settings change; the rest of your `config.ini` is kept (with a `.bak-<date>` copy).
-
-     MariaDB Connector/J dropped `serverTimezone` in 3.0.3 and reads it as an unknown option, so the timezone was
-     never passed on: `timezone` is the name that replaced it. `db.ssl.mode=auto` leaves TLS to the emulator, which
-     connects to a database on the same machine without it and asks for a verified certificate for any other host;
-     Connector/J 4 turns TLS on by default, so an emulator built with it needs this to reach `127.0.0.1`. A `useSSL`
-     or `sslMode` written into `db.params` by hand counts as your own choice and wins over `db.ssl.mode`, so the
-     installer no longer writes one. An emulator from before the key ignores it, as it does any unknown key.
-   - **New settings** of a newer emulator: every `key=value` that `config example/config.ini.example` has and your
-     `config.ini` lacks is added at the end of `config.ini`, with the example's value and the comment above it,
-     under `# Added by All-in-1 Manager from config.ini.example on <date>` (after a `.bak-<date>` copy). A setting
-     already in your `config.ini` is never changed, also when the example has another value, and your own extra
-     settings stay. **Tools → Update emulator** does the same after every `git pull`: with new settings but no new
-     commits it restarts the emulator so it reads them; the log lists each setting it added. A new setting whose
-     example value is `change-me` is pointed out: set it yourself and restart the emulator.
-   - Start script `Emulator/emulator`: runs the newest JAR in `target/` with JDK 25 and your memory, logs to
-     `/var/log/emu/emulator.log`, keeps the previous log as `emulator.log.<time>` (30 days).
+   - `Emulator/config.ini` (`640 emulator:www-data`) from `config.example.ini`, with the database filled in:
+     `db.hostname=127.0.0.1`, `db.port=3306`, `db.database=habbo`, `db.username` and `db.password` of the emulator
+     account, and **`db.ssl.mode=disable`** (the database is on the same machine). Generated secrets for
+     `nitro.secure.master_key` and `login.remember.jwt.secret`. The example's commented-out lines (`#db.ssl.mode=auto`)
+     are replaced where they are. On a re-run only the database settings change; the rest of your `config.ini` stays
+     (with a `.bak-<date>` copy).
+   - `mariadb-dump` (`mariadb-client`): the emulator copies the database with it before it migrates it.
+   - Start script `Emulator/emulator`: runs `octane-emulator`, logs to `/var/log/emu/emulator.log`, keeps the previous
+     log as `emulator.log.<time>` (30 days).
    - `/etc/systemd/system/emulator.service`: `User=emulator`, `SupplementaryGroups=www-data`, after and requiring
-     `mariadb.service`, `Restart=on-failure`, enabled at boot. `WorkingDirectory` is `Emulator/` (not `target/`),
-     so `config.ini` survives `mvn clean`.
-5. **Start**: the first start creates all database tables (Polaris migrations); then `console.mode = 0` and
-   `ws.whitelist` (and the old `websockets.whitelist`) are set in `emulator_settings`, and it restarts when they
-   changed. It waits for `Polaris has successfully loaded.` and checks port 3000 (opened in ufw when active).
-
-![Emulator](public/docs/screenshots/emulator-intro.png)
+     `mariadb.service`, `Restart=on-failure`, enabled at boot.
+4. **Start**: on its first start the emulator copies the database to `Emulator/backups/database`, then brings it up to
+   date with the same migrations as Polaris (a new, empty database gets all its tables). Then `ws.whitelist` is set in
+   `emulator_settings`, and it restarts when that changed. It waits for `the hotel is open` (30 minutes at most) and
+   checks that the websocket port (`ws.port`, 2096) listens.
 
 ```sh
 systemctl status emulator          # running?
 systemctl restart emulator         # after changing config.ini
 tail -f /var/log/emu/emulator.log  # follow the log
-cd /var/www/emulator/Emulator && sudo -u emulator ./build.sh && systemctl restart emulator   # rebuild
 ```
 
-### Step 10 – Web access: Docker and Traefik
+#### Migrating from Polaris
+
+A server that still runs Polaris (its start script runs a `*-jar-with-dependencies.jar`) is found as soon as you log in:
+a window **Migrate the emulator** opens, and the rest of the program waits until the migration has been done (or you
+disconnect). Choose the release or the dev branch, then **Migrate emulator**:
+
+1. Polaris is stopped. Its start script, `emulator.service` and `config.ini` are kept as `emulator.polaris`,
+   `emulator.service.polaris` and `config.ini.polaris` in `/var/www/emulator/Emulator`; the jar stays in `target/`.
+2. Octane-Emulator is installed and configured as above. The `config.ini` keeps its settings; the database ones are
+   set from the saved passwords (without them, from a server set up elsewhere, they stay as they are and only empty
+   ones are filled), with `db.ssl.mode=disable`.
+3. It starts: it copies the database, brings it up to date and opens the hotel. The whitelist the hotel had stays.
+
+The database and the CMS are not touched otherwise. The Emulator step of **Install New Server** does the same when it
+finds Polaris. To go back by hand: `systemctl stop emulator`, put the `*.polaris` files back, `systemctl daemon-reload`
+and start it (the database has been migrated by then: restore the copy in `backups/database` if Polaris refuses it).
+The **Development server** addon still builds Polaris for its own copy of the hotel.
+
+### Step 9 – Web access: Docker and Traefik
 
 The step asks three questions:
 
@@ -593,7 +589,7 @@ cd /opt/traefik && docker compose logs -f traefik        # Traefik log (certific
 cd /opt/traefik && docker compose pull && docker compose up -d   # update Traefik
 ```
 
-### Step 11 – Octane client
+### Step 10 – Octane client
 
 Uses the address from the web access step; nothing to fill in. For `https://example.com`:
 
@@ -704,7 +700,7 @@ nano /var/www/Octane/public/configuration/ui-config.json   # e.g. hotel.name
 /var/www/Octane/build.sh                                   # rebuild dist/ with it
 ```
 
-### Step 12 – Harden the server
+### Step 11 – Harden the server
 
 Nothing to fill in.
 
@@ -773,7 +769,7 @@ Nothing to fill in.
 5. **Log in again**: a new SSH login through the firewall proves you are not locked out (the current session stays
    open; if it fails, the step says so and `ufw disable` undoes it).
 
-### Step 13 – SSH login: keys only (optional)
+### Step 12 – SSH login: keys only (optional)
 
 After Harden. You choose: **Keep password login** (changes nothing, or allows passwords again), or **Turn password
 login off: only SSH keys can log in**. A warning says what that means: lose your key and the only way in is the
@@ -2356,7 +2352,8 @@ afterwards so the row shows the new version.
   profile's **Hotel database**. A hotel database a tool asked you to pick is saved in the profile in use and holds
   only until another profile comes in use. Deleting a profile puts its servers back on Default. Stored in `configuration/settings.json` under
   `LayoutProfiles` (name and paths) and `ServerLayouts` (server → profile); the settings backup includes them.
-- **Repository branches**: the branch for Polaris, Octane, Octane-Renderer and Octane CMS: **main** or **dev**. This is the
+- **Repository branches**: the branch for Octane-Emulator, Octane, Octane-Renderer and Octane CMS: **main** or **dev**
+  (for Octane-Emulator, **main** is its newest release and **dev** its dev branch built on the server). This is the
   one choice the whole program follows: the clone steps of Install New Server, **Tools → Update emulator** and
   **Tools → Update Octane**, and the update check that counts new commits. A clone that is on another branch is
   switched over (`git fetch` + `git checkout`) the next time it is updated, never silently: the clone step and the
@@ -2431,9 +2428,9 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Import Plus database** | a PlusEMU dump (such as Plus' fresh install) into the Polaris hotel database: the reverse of [plus-migrator](https://github.com/plus-emulator/plus-migrator). Choose **Furniture and catalog** or **Furniture only**. It uploads the `.sql` / `.sql.gz`, makes a safety backup (`<db>-before-plus-import-<time>.sql.gz`), stops the emulator, loads the dump into a staging database `plus_import` next to the hotel's, converts, drops the staging database and starts the emulator. See [Import Plus database](#import-plus-database) |
 | **Check multiheight** | compares every floor and wall furni in `items_base` that has a `multiheight` with the states of its `.hab` in `gamedata/furniture` (counted as the converter counts interaction modes: the first visualization with animations, its highest animation id + 1). It lists furni with **too many heights** (the last ones show no graphic, e.g. `0.8;2.0;3.0;4.0;5.0` for 4 states), a wrong `interaction_modes_count`, **too few heights** (states that cannot be reached; add the heights by hand, they are not in the `.hab`) and furni without a readable `.hab`. After a yes, too many heights are cut to one per state (the first heights stay) and `interaction_modes_count` is set to match, in one transaction that only changes rows still as they were read; then the emulator restarts. Needs Node.js on the server (installed with Octane) |
 | **Recover SQL password** | gives MariaDB's root a new random 32-character password (asks first) and saves it in `configuration/database/<server>/mariadb.txt`; a changed file is kept as `mariadb.txt.bak-<time>`. Changes `root@localhost` (its socket login stays) and `root@'%'` when it exists. When root cannot log in through the socket any more, MariaDB is restarted for a moment with `--skip-grant-tables --skip-networking` to change it and then started normally. Then it tests the new password over 127.0.0.1 and the socket. Without a saved file, the CMS and emulator accounts are read from AtomCMS' `.env` and the emulator's `config.ini`, so the new file is complete. The emulator and AtomCMS use their own accounts and are not affected |
-| **Check for updates** | `git fetch` of the emulator, Octane, Octane-Renderer, Octane CMS and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
+| **Check for updates** | Whether Octane-Emulator has a newer release (or, built from `dev`, new commits there), and a `git fetch` of Octane, Octane-Renderer, Octane CMS and AtomCMS, and per clone how many commits a `git pull` would bring in, with the newest one. The commits are counted against the branch chosen in **Settings → Repository branches**, not against the branch the clone happens to be on, so a clone still on `main` while `dev` is chosen reports what `dev` has and says `main → dev`. AtomCMS has no choice and is counted against its own branch. A fetch only fills the remote branches: no file on the server is changed and the hotel keeps running. The same check runs by itself right after you log in here, and again after an update, so **Update emulator** and **Update Octane** say `3 new commit(s)` or `up to date` before you press them |
 | **Update system** | `apt-get update`, `upgrade` and `dist-upgrade` (changed configuration files are kept); says when a reboot is needed. The dashboard's **Operating system** row shows the pending updates and runs this tool |
-| **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. It also points `items.figuredata.path` at the gamedata layout's FigureData.json (unless you set an `http(s)://` address there; see step 6 of the Octane step). No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings or that path changed |
+| **Update emulator** | Octane-Emulator's newest release (**main** in **Settings → Repository branches**), downloaded and checked against its SHA-256 when it is newer than the one installed, or the newest commit of its `dev` branch built on the server (**dev**); settings the new `config.example.ini` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made); then a restart, and the result shows old → new version. It also points `items.figuredata.path` at the gamedata layout's FigureData.json (unless you set an `http(s)://` address there; see step 6 of the Octane step). Nothing new: nothing is downloaded or built, and the emulator restarts only when `config.ini` got new settings or that path changed. While Polaris still runs the hotel it asks to migrate first |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules` and `yarn install` with the repository's `yarn.lock` (immutable: the versions CI tested), then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
 | **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack (also new fields inside a setting that is an object, such as a new `catalog.links` entry), updates a setting still at a default Octane has since changed (a value an older example had, found in Octane's git history; a value you chose stays), rewrites a comment Octane reworded (when yours is still one an older example had; comments you wrote stay), takes out a setting Octane dropped that you never changed (only one no code reads any more, by Octane's `configuration-keys.json`; older names the client still reads stay), does the same for `UITexts.jsonc` (new texts come in, texts and comments you never changed take Octane's new wording, texts Octane dropped that you never changed are taken out, in the language it was installed in) and for `client-mode.json` and, on the old layout, `renderer-config.json` and `ui-config.json` (changed defaults; a setting Octane dropped that you never changed and the code of Octane, and for the old layout's files also of Octane-Renderer, no longer names is taken out), and adds any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |

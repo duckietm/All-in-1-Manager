@@ -1,8 +1,17 @@
 === root
+src=$(head -1 /var/www/emulator/Emulator/octane-emulator.source 2>/dev/null)
+case "$src" in
+  "release "*)
+    echo "repo0 release|${src#release }|$(date -r /var/www/emulator/Emulator/octane-emulator '+%Y-%m-%d %H:%M' 2>/dev/null)|Octane-Emulator ${src#release }" ;;
+  "dev "*)
+    d=/var/www/emulator-source
+    echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)" ;;
+  *)
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then
   echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)"
-fi
+fi ;;
+esac
 d=/var/www/Octane
 if [ -d "$d/.git" ]; then
   echo "repo1 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)"
@@ -19,11 +28,12 @@ d=/var/www/atomcms
 if [ -d "$d/.git" ]; then
   echo "repo4 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)"
 fi
+src=$(head -1 /var/www/emulator/Emulator/octane-emulator.source 2>/dev/null)
 jar=$(ls -t /var/www/emulator/Emulator/target/Polaris-*-jar-with-dependencies.jar /var/www/emulator/Emulator/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-[ -n "$jar" ] && echo "jar $(basename "$jar" -jar-with-dependencies.jar)"
+if [ -n "$src" ]; then echo "jar ${src#release }"; elif [ -n "$jar" ]; then echo "jar $(basename "$jar" -jar-with-dependencies.jar)"; fi
 [ -f /var/www/Octane/package.json ] && echo "octane $(grep -m1 '"version"' /var/www/Octane/package.json | cut -d'"' -f4)"
 [ -f /var/www/Octane-Renderer/package.json ] && echo "renderer $(grep -m1 '"version"' /var/www/Octane-Renderer/package.json | cut -d'"' -f4)"
 [ -f /var/www/octane-cms/package.json ] && echo "octanecms $(grep -m1 '"version"' /var/www/octane-cms/package.json | cut -d'"' -f4)"
 true
-result: Emulator (Polaris)|/var/www/emulator|main|a1b2c3d|2026-10-30 21:15|Fix wired|with a pipe|Polaris-4.2.0
+result: Emulator (Octane-Emulator)|/var/www/emulator|main|a1b2c3d|2026-10-30 21:15|Fix wired|with a pipe|Polaris-4.2.0
 result: Octane|/var/www/Octane|dev|e4f5a6b|2026-10-29 10:00|Octane update|v1.6.3

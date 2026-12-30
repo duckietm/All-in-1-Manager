@@ -1,9 +1,11 @@
-//! Builds the Polaris emulator and runs it as the "emulator" account with its own database account. (EmulatorStep.cs)
+//! Installs Octane-Emulator (its release, or the dev branch built on the server) and runs it as the "emulator" account
+//! with its own database account. A server that still runs Polaris is migrated: [`setup`] with `migrate`. (EmulatorStep.cs)
 
 use std::sync::Arc;
 
+use aio_core::settings::InstallerSettings;
 use aio_core::{config_dir, credentials, layout::ROOT_ACCOUNT};
-use aio_remote::emulator::{self, EmulatorState};
+use aio_remote::emulator::{self, EmulatorSource, EmulatorState};
 use aio_remote::{fail, Server};
 use async_trait::async_trait;
 use eframe::egui::{self, RichText};
@@ -14,8 +16,6 @@ use crate::gui::step::{InstallStep, Intro, StepOutcome, StepUi};
 use crate::gui::theme::Palette;
 use crate::gui::widgets::ResultKind;
 use crate::i18n::{n, t, tf};
-
-const MEMORY_CHOICES_MB: [i32; 8] = [1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384];
 
 const DEFAULT_TIMEZONE: &str = "Europe/Amsterdam";
 
@@ -34,14 +34,15 @@ const FALLBACK_ZONES: &[&str] = &[
     "Pacific/Auckland", "Pacific/Honolulu", "UTC",
 ];
 
-/// The settings on the intro: timezone, memory and the websocket whitelist.
+/// The settings on the intro: where the program comes from, the timezone and the websocket whitelist.
 #[derive(Default)]
 struct Options {
+    source: EmulatorSource,
+    /// The choice was made by hand (else it follows what is installed).
+    source_chosen: bool,
     zones: Vec<String>,
     timezone: Option<String>,
-    memory_index: usize,
     whitelist: String,
-    ram_note: String,
     filter: String,
     popup_open: bool,
 }
@@ -51,7 +52,7 @@ pub struct EmulatorStep {
 }
 
 pub fn step() -> Arc<dyn InstallStep> {
-    Arc::new(EmulatorStep { options: Mutex::new(Options { memory_index: 3, ..Default::default() }) })
+    Arc::new(EmulatorStep { options: Mutex::new(Options::default()) })
 }
 
 /// The server's zones (what Java and MariaDB there accept), sorted; the fallback list when the server lists none.
@@ -75,12 +76,6 @@ fn matching_zones<'a>(zones: &'a [String], filter: &str) -> Vec<&'a String> {
         !lower.starts_with(&filter) && lower.contains(&filter)
     }));
     starts
-}
-
-/// The memory choice for what is configured, else 4 GB from 8 GB RAM, else half the RAM in whole GB (1 GB at least).
-fn memory_index(configured_mb: Option<i32>, ram_mb: i32) -> usize {
-    let memory = configured_mb.unwrap_or(if ram_mb >= 8192 { 4096 } else { (ram_mb / 2 / 1024 * 1024).max(1024) });
-    MEMORY_CHOICES_MB.iter().rposition(|&mb| mb <= memory).unwrap_or(0)
 }
 
 /// "localhost,127.0.0.1,<host>" without duplicates (ignoring case).
@@ -110,22 +105,134 @@ fn clean_whitelist(list: &str) -> String {
     list.split(',').map(str::trim).filter(|h| !h.is_empty()).collect::<Vec<_>>().join(",")
 }
 
-fn file_name(path: &str) -> &str {
-    path.rsplit(['/', '\\']).next().unwrap_or(path)
-}
-
-/// RAM in GB with at most one decimal ("0.#").
-fn format_gb(ram_mb: i32) -> String {
-    let gb = (ram_mb as f64 / 1024.0 * 10.0).round() / 10.0;
-    if gb.fract() == 0.0 {
-        format!("{gb:.0}")
-    } else {
-        format!("{gb:.1}")
+/// The whitelist a hotel has already (not "*"), else [`default_whitelist`].
+pub fn whitelist_for(state: &EmulatorState, host: &str) -> String {
+    match state.configured_whitelist.as_deref() {
+        Some(configured) if !configured.is_empty() && configured != "*" => configured.to_string(),
+        _ => default_whitelist(host),
     }
 }
 
+/// Where the emulator comes from, as Settings → Repository branches says: dev is built on the server, any other
+/// branch takes the release.
+pub fn chosen_source() -> EmulatorSource {
+    let branch = InstallerSettings::load().branch_for(emulator::OCTANE_EMULATOR);
+    if branch.eq_ignore_ascii_case(emulator::DEV_BRANCH) {
+        EmulatorSource::Dev
+    } else {
+        EmulatorSource::Release
+    }
+}
+
+/// Remembers the choice on the Settings page, so the Update emulator tool follows it.
+pub fn remember_source(source: EmulatorSource) {
+    let mut settings = InstallerSettings::load();
+    let branch = match source {
+        EmulatorSource::Release => aio_core::settings::DEFAULT_BRANCH,
+        EmulatorSource::Dev => emulator::DEV_BRANCH,
+    };
+    if settings.branch_for(emulator::OCTANE_EMULATOR) != branch {
+        settings.set_branch(emulator::OCTANE_EMULATOR, branch);
+        let _ = settings.save();
+    }
+}
+
+/// What [`setup`] does.
+pub struct Setup {
+    pub source: EmulatorSource,
+    /// None keeps the time zone config.ini has (a migration).
+    pub timezone: Option<String>,
+    pub whitelist: String,
+    /// Polaris runs now: stop it and keep its files first.
+    pub migrate: bool,
+}
+
+/// The steps of [`setup`], for its progress list.
+pub fn setup_checks() -> Vec<&'static str> {
+    vec![
+        n("Check the server"),
+        n("Stop Polaris, if it runs this hotel (its files are kept)"),
+        n("Create the emulator account and folder"),
+        n("Get Octane-Emulator"),
+        n("Database account, config.ini and service"),
+        n("Start the emulator"),
+    ]
+}
+
+/// Puts Octane-Emulator on the server and starts it: the emulator step, and the migration from Polaris. `done` marks
+/// each of [`setup_checks`] done. Returns what was started.
+pub async fn setup(server: &dyn Server, setup: &Setup, log: &(dyn Fn(&str) + Send + Sync), done: &(dyn Fn(&str) + Send + Sync)) -> anyhow::Result<emulator::EmulatorStartResult> {
+    let host = server.login().host.clone();
+    log("> Checking the server ...");
+    // The emulator's database password is saved before anything changes. A hotel set up elsewhere, without saved
+    // passwords, keeps the database settings of its config.ini.
+    let credentials = match config_dir::load_database_credentials(&host) {
+        Some(mut credentials) => {
+            if credentials.emulator_password.is_empty() {
+                credentials.emulator_password = credentials::new_password();
+                config_dir::save_database_credentials(&credentials)?;
+                log(&format!(
+                    "  Generated a password for the MariaDB account '{}', saved in {}",
+                    credentials.emulator_user,
+                    config_dir::database_credentials_path(&host).display()
+                ));
+            }
+            Some(credentials)
+        }
+        None if setup.migrate => {
+            log("  No saved MariaDB passwords for this server: config.ini keeps its database settings.");
+            None
+        }
+        None => fail!("There are no saved MariaDB passwords for this server. Run the MariaDB step first."),
+    };
+    remember_source(setup.source);
+    let source = match setup.source {
+        EmulatorSource::Release => t("the newest release"),
+        EmulatorSource::Dev => t("the dev branch, built on the server"),
+    };
+    log(&format!("  Octane-Emulator from {source}, whitelist {}", setup.whitelist));
+    done(source);
+
+    if setup.migrate {
+        emulator::stop_polaris(server, log).await?;
+        done(t("stopped"));
+    } else {
+        done(t("not needed"));
+    }
+    emulator::create_account(server, log).await?;
+    done(&format!("{} (www-data), {}", emulator::account(), emulator::log_directory()));
+    let installed = emulator::install(server, setup.source, log).await?;
+    done(&installed.version);
+    emulator::configure(server, credentials.as_ref(), setup.timezone.as_deref(), log).await?;
+    done(&format!("{}, config.ini, emulator.service", credentials.as_ref().map(|c| format!("{}@localhost", c.emulator_user)).unwrap_or_default()));
+    let started = emulator::start(server, &setup.whitelist, log).await?;
+    done(&tf("port {port} listening", &[("port", &started.port)]));
+    Ok(started)
+}
+
+/// The result line of [`setup`].
+pub fn started_message(started: &emulator::EmulatorStartResult) -> String {
+    let boot = if started.systemd {
+        t("It starts automatically at boot (emulator.service).")
+    } else {
+        t("This machine has no systemd: it was started once, not at boot.")
+    };
+    let errors = if started.errors > 0 {
+        tf(" ({errors} ERROR lines: worth a look).", &[("errors", &started.errors.to_string())])
+    } else {
+        ".".into()
+    };
+    format!(
+        "{}{errors}",
+        tf(
+            "Octane-Emulator {version} on port {port}. {boot} Log: {logs}/emulator.log",
+            &[("version", started.version.trim_start_matches("release ")), ("port", &started.port), ("boot", boot), ("logs", &emulator::log_directory())]
+        )
+    )
+}
+
 impl EmulatorStep {
-    // Defaults: what is configured already, else Europe/Amsterdam and memory that fits the server's RAM.
+    // Defaults: what is configured already, else Europe/Amsterdam; the source of what is installed, else the release.
     fn fill_options(&self, state: &EmulatorState, host: &str) {
         let mut o = self.options.lock();
         let wanted = o.timezone.clone().or_else(|| state.configured_timezone.clone()).unwrap_or_else(|| DEFAULT_TIMEZONE.into());
@@ -137,13 +244,11 @@ impl EmulatorStep {
             .or_else(|| o.zones.iter().find(|z| *z == DEFAULT_TIMEZONE))
             .or_else(|| o.zones.first())
             .cloned();
-        o.memory_index = memory_index(state.configured_memory_mb, state.ram_mb);
-        o.ram_note = if state.ram_mb > 0 { tf("server has {ram} GB RAM", &[("ram", &format_gb(state.ram_mb))]) } else { String::new() };
+        if !o.source_chosen {
+            o.source = chosen_source();
+        }
         if o.whitelist.trim().is_empty() {
-            o.whitelist = match state.configured_whitelist.as_deref() {
-                Some(configured) if !configured.is_empty() && configured != "*" => configured.to_string(),
-                _ => default_whitelist(host),
-            };
+            o.whitelist = whitelist_for(state, host);
         }
     }
 }
@@ -166,15 +271,15 @@ impl InstallStep for EmulatorStep {
     }
 
     fn caption(&self) -> String {
-        t("Build & service").into()
+        t("Octane-Emulator").into()
     }
 
     fn install_label(&self) -> String {
-        t("Build and start the emulator").into()
+        t("Install and start the emulator").into()
     }
 
     fn rerun_label(&self) -> String {
-        t("Rebuild and restart").into()
+        t("Update and restart").into()
     }
 
     fn intro(&self) -> Intro {
@@ -182,10 +287,12 @@ impl InstallStep for EmulatorStep {
         let (repository, logs) = (emulator::repository(), emulator::log_directory());
         Intro {
             icon: Icon::Cog,
-            heading: t("Build and run the Polaris emulator").into(),
-            description: tf("Builds {directory} and runs it as a service under its own account.", &[("directory", &emulator::directory())]),
+            heading: t("Install and run Octane-Emulator").into(),
+            description: tf(
+                "Octane-Emulator (Rust) in {directory}, run as a service under its own account. The newest release is downloaded; choose the dev branch below to build it on the server instead.",
+                &[("directory", &emulator::directory())],
+            ),
             bullets: vec![
-                t("Installs JDK 25 (OpenJDK, or Eclipse Temurin where the distribution has none) and builds with Emulator/build.sh.").into(),
                 if account == ROOT_ACCOUNT {
                     tf(
                         "Runs the emulator as root (Settings → Server layout; a normal account is safer); root owns {repository} and the log folder {logs}.",
@@ -197,28 +304,41 @@ impl InstallStep for EmulatorStep {
                         &[("account", &account), ("repository", &repository), ("logs", &logs)],
                     )
                 },
+                t("Downloads the newest release from github.com/Octane-Emulator/Octane-Emulator and checks its SHA-256, or builds the dev branch with Rust (10 minutes or more).").into(),
                 t("Creates a MariaDB account just for the emulator, with a generated password saved in the configuration folder.").into(),
-                t("Writes config.ini, the start script and emulator.service, starts it at boot, and waits until the emulator has loaded.").into(),
+                t("Writes config.ini with the database settings (db.ssl.mode=disable), the start script and emulator.service, starts it at boot, and waits until the hotel is open.").into(),
             ],
-            footnote: Some(t("The first start creates all database tables, which can take a minute.").into()),
+            footnote: Some(t("The first start creates all database tables; on a hotel's database it copies the database first, then brings it up to date.").into()),
         }
     }
 
     fn checks(&self) -> Vec<String> {
-        vec![
-            t("Check the server").into(),
-            t("Install JDK 25").into(),
-            t("Create the emulator account and log folder").into(),
-            t("Build the emulator (build.sh)").into(),
-            t("Database account, config.ini and service").into(),
-            t("Start the emulator").into(),
-        ]
+        setup_checks().into_iter().map(|c| t(c).to_string()).collect()
     }
 
     fn options(&self, ui: &mut egui::Ui, palette: &Palette) {
         let mut guard = self.options.lock();
         let o = &mut *guard;
         ui.add_space(8.0);
+        labelled(
+            ui,
+            palette,
+            t("Where the emulator comes from"),
+            |ui| {
+                ui.horizontal(|ui| {
+                    if ui.radio(o.source == EmulatorSource::Release, t("The newest release (recommended)")).clicked() {
+                        o.source = EmulatorSource::Release;
+                        o.source_chosen = true;
+                    }
+                    if ui.radio(o.source == EmulatorSource::Dev, t("The dev branch, built on the server")).clicked() {
+                        o.source = EmulatorSource::Dev;
+                        o.source_chosen = true;
+                    }
+                });
+            },
+            Some(t("The release is ready to run. The dev branch has the newest changes, and needs Rust and a build on the server.")),
+        );
+        ui.add_space(12.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             labelled(
@@ -271,28 +391,6 @@ impl InstallStep for EmulatorStep {
                 },
                 Some(t("Type the first letters to jump, e.g. Europe/Am")),
             );
-            labelled(
-                ui,
-                palette,
-                t("Emulator memory (-Xmx)"),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        let label = |mb: i32| format!("{} GB", mb / 1024);
-                        let index = o.memory_index.min(MEMORY_CHOICES_MB.len() - 1);
-                        egui::ComboBox::from_id_salt("emulator_memory").width(160.0).selected_text(label(MEMORY_CHOICES_MB[index])).show_ui(
-                            ui,
-                            |ui| {
-                                for (i, mb) in MEMORY_CHOICES_MB.iter().enumerate() {
-                                    ui.selectable_value(&mut o.memory_index, i, label(*mb));
-                                }
-                            },
-                        );
-                        ui.label(RichText::new(&o.ram_note).size(12.0).color(palette.subtle));
-                    });
-                },
-                None,
-            );
         });
         ui.add_space(12.0);
         labelled(
@@ -323,34 +421,34 @@ impl InstallStep for EmulatorStep {
         self.fill_options(&state, &server.login().host);
         ui.wake();
 
-        if !state.repository_present {
+        if state.needs_migration() {
             ui.detected(
                 ResultKind::Warning,
-                &tf("{repository} is not there", &[("repository", &emulator::repository())]),
-                t("Run the Polaris clone step first: the emulator is built from that folder."),
+                t("Polaris (Java) runs this hotel"),
+                t("This step stops Polaris and puts Octane-Emulator in its place, on the same database. Polaris' files are kept (*.polaris)."),
             );
             return Ok(false);
         }
         if state.is_complete() {
-            let jar = state.jar.as_deref().map(file_name).unwrap_or("");
+            let version = state.source.as_deref().unwrap_or("").trim_start_matches("release ");
             ui.detected(
                 ResultKind::Success,
-                t("The emulator is built and running"),
+                t("The emulator is installed and running"),
                 &format!(
                     "{} {}",
                     tf(
-                        "{jar} runs as 'emulator'{service}.",
-                        &[("jar", jar), ("service", if state.service_installed { " (emulator.service)" } else { "" })]
+                        "Octane-Emulator {version} runs as '{account}'{service}.",
+                        &[("version", version), ("account", &emulator::account()), ("service", if state.service_installed { " (emulator.service)" } else { "" })]
                     ),
-                    t("You can skip this step, or rebuild and restart it (e.g. after updating Polaris).")
+                    t("You can skip this step, or update and restart it.")
                 ),
             );
             return Ok(true);
         }
         ui.detected(
             ResultKind::Info,
-            if state.jar.is_none() { t("The emulator is not built yet") } else { t("The emulator is built, but not running") },
-            t("Choose the timezone, memory and whitelist below, then build and start it."),
+            if !state.program { t("The emulator is not installed yet") } else { t("The emulator is installed, but not running") },
+            t("Choose where it comes from, the timezone and the whitelist below, then install and start it."),
         );
         Ok(false)
     }
@@ -358,87 +456,20 @@ impl InstallStep for EmulatorStep {
     async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
         let log = ui.logger();
         let server = server.as_ref();
-        let host = server.login().host.clone();
-        let (timezone, whitelist, memory_mb) = {
+        let (source, timezone, whitelist) = {
             let o = self.options.lock();
-            (
-                o.timezone.clone().unwrap_or_default(),
-                clean_whitelist(&o.whitelist),
-                MEMORY_CHOICES_MB[o.memory_index.min(MEMORY_CHOICES_MB.len() - 1)],
-            )
+            (o.source, o.timezone.clone().unwrap_or_default(), clean_whitelist(&o.whitelist))
         };
-
-        // The emulator's database password is saved before anything changes.
-        log("> Checking the server ...");
         let state = emulator::inspect(server).await?;
-        if !state.repository_present {
-            fail!("{} has no Emulator/pom.xml. Run the Polaris clone step first.", emulator::repository());
-        }
-        let Some(mut credentials) = config_dir::load_database_credentials(&host) else {
-            fail!("There are no saved MariaDB passwords for this server. Run the MariaDB step first.");
-        };
-        if credentials.emulator_password.is_empty() {
-            credentials.emulator_password = credentials::new_password();
-            config_dir::save_database_credentials(&credentials)?;
-            log(&format!(
-                "  Generated a password for the MariaDB account '{}', saved in {}",
-                credentials.emulator_user,
-                config_dir::database_credentials_path(&host).display()
-            ));
-        }
-        log(&format!("  Timezone {timezone}, memory {} GB, whitelist {whitelist}", memory_mb / 1024));
-        ui.done(if state.jar.is_none() { t("first build") } else { t("rebuild") });
-
-        let java_home = emulator::install_java(server, &log).await?;
-        ui.done(&java_home);
-        emulator::create_account(server, &log).await?;
-        ui.done(&format!("{} (www-data), {}", emulator::account(), emulator::log_directory()));
-        let jar = emulator::build(server, &java_home, &log).await?;
-        ui.done(file_name(&jar));
-
-        emulator::configure(server, &credentials, &timezone, memory_mb, &java_home, &log).await?;
-        // A config.ini kept from an older emulator gets the settings its config.ini.example added since.
-        emulator::add_new_settings(server, &log).await?;
-        ui.done(&format!("{}@localhost, config.ini, emulator.service", credentials.emulator_user));
-
-        let started = emulator::start(server, &whitelist, &log).await?;
-        ui.done(t("port 3000 listening"));
-
-        let boot = if started.systemd {
-            t("It starts automatically at boot (emulator.service).")
-        } else {
-            t("This machine has no systemd: it was started once, not at boot.")
-        };
-        let errors = if started.errors > 0 {
-            tf(" ({errors} ERROR lines, mostly hotel content messages: worth a look).", &[("errors", &started.errors.to_string())])
-        } else {
-            ".".into()
-        };
-        Ok(ui.succeeded(
-            t("The emulator is running"),
-            &format!(
-                "{}{errors}",
-                tf(
-                    "{jar} on port 3000. {boot} Log: {logs}/emulator.log",
-                    &[("jar", file_name(&started.jar)), ("boot", boot), ("logs", &emulator::log_directory())]
-                )
-            ),
-        ))
+        let setup_choices = Setup { source, timezone: Some(timezone), whitelist, migrate: state.needs_migration() };
+        let done = |text: &str| ui.done(text);
+        let started = setup(server, &setup_choices, &log, &done).await?;
+        Ok(ui.succeeded(t("The emulator is running"), &started_message(&started)))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn memory_defaults() {
-        assert_eq!(MEMORY_CHOICES_MB[memory_index(None, 16384)], 4096);
-        assert_eq!(MEMORY_CHOICES_MB[memory_index(None, 4096)], 2048);
-        assert_eq!(MEMORY_CHOICES_MB[memory_index(None, 1500)], 1024);
-        assert_eq!(MEMORY_CHOICES_MB[memory_index(Some(5000), 0)], 4096);
-        assert_eq!(MEMORY_CHOICES_MB[memory_index(Some(512), 0)], 1024);
-    }
 
     #[test]
     fn whitelist() {
@@ -457,7 +488,5 @@ mod tests {
         assert!(zones.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(matching_zones(&zones, "europe/am")[0], "Europe/Amsterdam");
         assert_eq!(matching_zones(&zones, "york")[0], "America/New_York");
-        assert_eq!(format_gb(8192), "8");
-        assert_eq!(format_gb(3900), "3.8");
     }
 }

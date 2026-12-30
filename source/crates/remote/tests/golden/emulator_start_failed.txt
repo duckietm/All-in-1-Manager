@@ -145,10 +145,10 @@ d=/var/www/emulator/Emulator
 log=/var/log/emu/emulator.log
 db=$(grep -E '^db.database=' "$d/config.ini" | cut -d= -f2)
 
-emulator_running() { if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u emulator -f 'jar-with-dependencies' >/dev/null; fi; }
+emulator_running() { if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u emulator -x octane-emulator >/dev/null || pgrep -u emulator -f 'jar-with-dependencies' >/dev/null; fi; }
 stop_emulator() {
   # pkill fails when nothing runs, which would end the script under set -e.
-  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u emulator -f 'jar-with-dependencies' || true; fi
+  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u emulator -f 'jar-with-dependencies' || true; pkill -u emulator -x octane-emulator || true; fi
   for i in $(seq 1 30); do emulator_running || return 0; sleep 1; done
   fail "The emulator did not stop within 30 seconds."
 }
@@ -163,26 +163,27 @@ start_emulator() {
   fi
 }
 wait_loaded() {
-  for i in $(seq 1 300); do
+  # Octane-Emulator copies and migrates the database before it opens, which takes a while on a big hotel.
+  for i in $(seq 1 900); do
     sleep 2
-    if grep -q 'successfully loaded' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
-    if grep -q 'startup was aborted' "$log" 2>/dev/null || ! emulator_running; then
+    if grep -qE 'successfully loaded|the hotel is open' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
+    if grep -qE 'startup was aborted|the hotel is not open' "$log" 2>/dev/null || ! emulator_running; then
       [ $i -gt 3 ] || continue
       echo "  --- last lines of $log ---"; tail -25 "$log" 2>/dev/null | sed 's/^/  /'
       fail "The emulator stopped during startup. See $log."
     fi
   done
-  fail "The emulator did not finish loading within 10 minutes. See $log."
+  fail "The emulator did not finish loading within 30 minutes. See $log."
 }
 
-echo "> Starting the emulator (the first start creates the database tables)"
+echo "> Starting the emulator (it copies the database, then brings it up to date; a new one gets all its tables)"
 start_emulator
 wait_loaded
 
-echo "> emulator_settings: console.mode = 0, ws.whitelist"
-before=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('console.mode', 'ws.whitelist', 'websockets.whitelist')")
+echo "> emulator_settings: ws.whitelist"
+before=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'websockets.whitelist')")
 mariadb "$db" < "$sql"
-after=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('console.mode', 'ws.whitelist', 'websockets.whitelist')")
+after=$(mariadb -N "$db" -e "SELECT GROUP_CONCAT(\`key\`, '=', \`value\` ORDER BY \`key\`) FROM emulator_settings WHERE \`key\` IN ('ws.whitelist', 'websockets.whitelist')")
 echo "  $after"
 if [ "$before" != "$after" ]; then
   echo "> Restarting the emulator to use the new settings"
@@ -190,14 +191,17 @@ if [ "$before" != "$after" ]; then
   wait_loaded
 fi
 
-grep -E 'Started (Game|RCON) Server' "$log" | sed 's/^.*| /  /'
-ss -ltn 2>/dev/null | grep -q ':3000 ' || fail "The emulator is running, but nothing listens on port 3000."
-ufw_allow 3000/tcp
+grep -F 'the hotel is open' "$log" | tail -1 | sed 's/^/  /'
+# The websocket port: the hotel's own setting goes first, as the emulator reads it.
+port=$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.port'" 2>/dev/null | tr -d '[:space:]')
+[ -n "$port" ] || port=$(grep -sE '^ws.port=' "$d/config.ini" | cut -d= -f2 | tr -d '[:space:]')
+port=${port:-2096}
+ss -ltn 2>/dev/null | grep -q ":$port " || fail "The emulator is running, but nothing listens on port $port."
 echo "ERRORS=$(grep -c ' ERROR ' "$log")"
 echo "SYSTEMD=$([ -d /run/systemd/system ] && echo yes)"
-echo "JAR=$d/$(cd "$d" && ls -t target/Polaris-*-jar-with-dependencies.jar target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)"
+echo "PORT=$port"
+echo "VERSION=$(head -1 "$d/octane-emulator.source" 2>/dev/null)"
 --- stdin
-UPDATE emulator_settings SET `value` = '0' WHERE `key` = 'console.mode';
 UPDATE emulator_settings SET `value` = '*.example.com' WHERE `key` IN ('ws.whitelist', 'websockets.whitelist');
 INSERT INTO emulator_settings (`key`, `value`) SELECT 'ws.whitelist', '*.example.com' FROM DUAL
   WHERE NOT EXISTS (SELECT 1 FROM emulator_settings WHERE `key` = 'ws.whitelist');

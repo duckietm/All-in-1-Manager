@@ -170,7 +170,7 @@ df -P -B1 -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | 
 who 2>/dev/null | awk '{ from = ""; if (match($0, /\(.*\)/)) from = substr($0, RSTART + 1, RLENGTH - 2); print "user", $1, $2, $3 "_" $4, from }'
 db=$(grep -sE '^db.database=' {{Directory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
 [ -n "$db" ] && echo "players $(mariadb -N "$db" -e "SELECT COUNT(*) FROM users WHERE online = '1'" 2>/dev/null)"
-if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator && echo "emulator yes"; else pgrep -f jar-with-dependencies >/dev/null && echo "emulator yes"; fi
+if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator && echo "emulator yes"; else { pgrep -x octane-emulator || pgrep -f jar-with-dependencies; } >/dev/null && echo "emulator yes"; fi
 true"#;
 
 /// The command [`sample`] runs.
@@ -258,7 +258,8 @@ pub fn parse_sample(output: &str, at: DateTime<Utc>) -> StatusSample {
 /// comes from. AtomCMS has none: its step offers no branch choice, so it follows its own branch.
 fn repositories() -> Vec<(&'static str, String, Option<&'static str>)> {
     let mut list = vec![
-        ("Emulator (Polaris)", emulator::repository(), Some("duckietm/Polaris-Emulator")),
+        // Its release, or its dev branch built in emulator::source_directory (the first row has blocks of its own).
+        ("Emulator (Octane-Emulator)", emulator::repository(), Some(emulator::OCTANE_EMULATOR)),
         ("Octane", octane::octane(), Some("duckietm/Octane")),
         ("Octane-Renderer", octane::renderer(), Some("duckietm/Octane-Renderer")),
         // An addon: without its clone the scripts print nothing for it, and the dashboard leaves its row out.
@@ -287,9 +288,37 @@ if [ -d "$d/.git" ]; then
   echo "repo{{i}} $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)"
 fi"#;
 
+/// The emulator's row: the release it runs, the dev branch it was built from, or (not migrated yet) the Polaris clone.
+const EMULATOR_VERSION_BLOCK: &str = r#"src=$(head -1 {{Emulator}}/{{SourceFile}} 2>/dev/null)
+case "$src" in
+  "release "*)
+    echo "repo0 release|${src#release }|$(date -r {{Emulator}}/{{Program}} '+%Y-%m-%d %H:%M' 2>/dev/null)|Octane-Emulator ${src#release }" ;;
+  "dev "*)
+    d={{Source}}
+    echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)" ;;
+  *)
+{{Polaris}} ;;
+esac"#;
+
+/// The emulator's row of [`updates`]: the newest release against the one installed (1 behind when they differ), the
+/// dev branch's new commits, or the Polaris clone's.
+const EMULATOR_UPDATE_BLOCK: &str = r#"src=$(head -1 {{Emulator}}/{{SourceFile}} 2>/dev/null)
+case "$src" in
+  "release "*)
+    have=${src#release }
+    latest=$(curl -fsSL --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' https://github.com/{{Releases}}/releases/latest 2>/dev/null)
+    tag=${latest##*/tag/}
+    case "$tag" in v[0-9]*) echo "repo0 release|release|$([ "$tag" = "$have" ] && echo 0 || echo 1)|$tag||Octane-Emulator $tag" ;; esac ;;
+  "dev "*)
+{{Dev}} ;;
+  *)
+{{Polaris}} ;;
+esac"#;
+
 const VERSION_BUILDS: &str = r#"
+src=$(head -1 {{Directory}}/{{SourceFile}} 2>/dev/null)
 jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory}}/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-[ -n "$jar" ] && echo "jar $(basename "$jar" -jar-with-dependencies.jar)"
+if [ -n "$src" ]; then echo "jar ${src#release }"; elif [ -n "$jar" ]; then echo "jar $(basename "$jar" -jar-with-dependencies.jar)"; fi
 [ -f {{Octane}}/package.json ] && echo "octane $(grep -m1 '"version"' {{Octane}}/package.json | cut -d'"' -f4)"
 [ -f {{Renderer}}/package.json ] && echo "renderer $(grep -m1 '"version"' {{Renderer}}/package.json | cut -d'"' -f4)"
 [ -f {{OctaneCms}}/package.json ] && echo "octanecms $(grep -m1 '"version"' {{OctaneCms}}/package.json | cut -d'"' -f4)"
@@ -300,12 +329,34 @@ pub fn versions_script() -> String {
     let blocks: Vec<String> = repositories()
         .iter()
         .enumerate()
-        .map(|(i, r)| fill(VERSION_BLOCK, &[("Directory", &r.1), ("i", &i.to_string())]))
+        .map(|(i, r)| {
+            let block = fill(VERSION_BLOCK, &[("Directory", &r.1), ("i", &i.to_string())]);
+            if i == 0 {
+                fill(
+                    EMULATOR_VERSION_BLOCK,
+                    &[
+                        ("Emulator", &emulator::directory()),
+                        ("SourceFile", emulator::SOURCE_FILE),
+                        ("Program", emulator::PROGRAM),
+                        ("Source", &emulator::source_directory()),
+                        ("Polaris", &block),
+                    ],
+                )
+            } else {
+                block
+            }
+        })
         .collect();
     blocks.join("\n")
         + &fill(
             VERSION_BUILDS,
-            &[("Directory", &emulator::directory()), ("Octane", &octane::octane()), ("Renderer", &octane::renderer()), ("OctaneCms", octane_cms::directory())],
+            &[
+                ("Directory", &emulator::directory()),
+                ("SourceFile", emulator::SOURCE_FILE),
+                ("Octane", &octane::octane()),
+                ("Renderer", &octane::renderer()),
+                ("OctaneCms", octane_cms::directory()),
+            ],
         )
 }
 
@@ -368,7 +419,22 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
         .enumerate()
         .map(|(i, r)| {
             let want = shell_quote(&r.2.map(|github| settings.branch_for(github)).unwrap_or_default());
-            fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)])
+            let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)]);
+            if i == 0 {
+                let dev = fill(UPDATE_BLOCK, &[("Directory", &emulator::source_directory()), ("i", "0"), ("want", emulator::DEV_BRANCH)]);
+                fill(
+                    EMULATOR_UPDATE_BLOCK,
+                    &[
+                        ("Emulator", &emulator::directory()),
+                        ("SourceFile", emulator::SOURCE_FILE),
+                        ("Releases", emulator::OCTANE_EMULATOR),
+                        ("Dev", &dev),
+                        ("Polaris", &block),
+                    ],
+                )
+            } else {
+                block
+            }
         })
         .collect();
     in_parallel(&blocks) + "true\n"
@@ -756,7 +822,7 @@ octanecms 0.9.1\n";
         assert_eq!(versions[2].name, "Octane CMS");
         assert_eq!(versions[2].directory, "/var/www/octane-cms");
         assert_eq!(versions[2].build.as_deref(), Some("v0.9.1"));
-        assert_eq!(versions[0].name, "Emulator (Polaris)");
+        assert_eq!(versions[0].name, "Emulator (Octane-Emulator)");
         assert_eq!(versions[0].branch.as_deref(), Some("main"));
         assert_eq!(versions[0].commit.as_deref(), Some("a1b2c3d"));
         assert_eq!(versions[0].date.as_deref(), Some("2026-10-30 21:15"));
@@ -764,6 +830,32 @@ octanecms 0.9.1\n";
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
         assert_eq!(versions[1].name, "Octane");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the blocks run on the Linux server; Windows' bash is the WSL launcher")]
+    fn the_emulator_row_shows_the_release_it_runs() {
+        let dir = std::env::temp_dir().join(format!("aio-emulator-row-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(emulator::SOURCE_FILE), "release v1.05\n").unwrap();
+        std::fs::write(dir.join(emulator::PROGRAM), "").unwrap();
+        let script = fill(
+            EMULATOR_VERSION_BLOCK,
+            &[
+                ("Emulator", dir.to_str().unwrap()),
+                ("SourceFile", emulator::SOURCE_FILE),
+                ("Program", emulator::PROGRAM),
+                ("Source", "/nowhere"),
+                ("Polaris", "echo polaris"),
+            ],
+        );
+        let output = String::from_utf8(std::process::Command::new("bash").arg("-c").arg(&script).output().unwrap().stdout).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let versions = parse_versions(&format!("{output}jar v1.05\n"));
+        assert_eq!(versions[0].branch.as_deref(), Some("release"));
+        assert_eq!(versions[0].commit.as_deref(), Some("v1.05"));
+        assert_eq!(versions[0].subject.as_deref(), Some("Octane-Emulator v1.05"));
+        assert_eq!(versions[0].build.as_deref(), Some("v1.05"));
     }
 
     /// Runs the blocks with bash, as the Linux server does. Windows' `bash` is the WSL launcher, which without a

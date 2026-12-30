@@ -156,10 +156,10 @@ if [ "$current" = 'websockets.whitelist=*,ws.ip.header=X-Forwarded-For,ws.ip.hea
   exit 0
 fi
 
-emulator_running() { if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u emulator -f 'jar-with-dependencies' >/dev/null; fi; }
+emulator_running() { if [ -d /run/systemd/system ]; then systemctl is-active --quiet emulator; else pgrep -u emulator -x octane-emulator >/dev/null || pgrep -u emulator -f 'jar-with-dependencies' >/dev/null; fi; }
 stop_emulator() {
   # pkill fails when nothing runs, which would end the script under set -e.
-  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u emulator -f 'jar-with-dependencies' || true; fi
+  if [ -d /run/systemd/system ]; then systemctl stop emulator; else pkill -u emulator -f 'jar-with-dependencies' || true; pkill -u emulator -x octane-emulator || true; fi
   for i in $(seq 1 30); do emulator_running || return 0; sleep 1; done
   fail "The emulator did not stop within 30 seconds."
 }
@@ -174,16 +174,17 @@ start_emulator() {
   fi
 }
 wait_loaded() {
-  for i in $(seq 1 300); do
+  # Octane-Emulator copies and migrates the database before it opens, which takes a while on a big hotel.
+  for i in $(seq 1 900); do
     sleep 2
-    if grep -q 'successfully loaded' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
-    if grep -q 'startup was aborted' "$log" 2>/dev/null || ! emulator_running; then
+    if grep -qE 'successfully loaded|the hotel is open' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; return 0; fi
+    if grep -qE 'startup was aborted|the hotel is not open' "$log" 2>/dev/null || ! emulator_running; then
       [ $i -gt 3 ] || continue
       echo "  --- last lines of $log ---"; tail -25 "$log" 2>/dev/null | sed 's/^/  /'
       fail "The emulator stopped during startup. See $log."
     fi
   done
-  fail "The emulator did not finish loading within 10 minutes. See $log."
+  fail "The emulator did not finish loading within 30 minutes. See $log."
 }
 was_running=
 if emulator_running; then

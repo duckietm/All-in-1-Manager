@@ -138,9 +138,10 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 ini=/var/www/emulator/Emulator/config.ini
-example="/var/www/emulator/config example/config.ini.example"
+example="/var/www/emulator/Emulator/config.example.ini"
+[ -f "$example" ] || example="/var/www/emulator/config example/config.ini.example"
 if [ ! -f "$ini" ] || [ ! -f "$example" ]; then
-  echo "> config.ini: no config.ini or config.ini.example to compare, nothing added"
+  echo "> config.ini: no config.ini or config.example.ini to compare, nothing added"
   exit 0
 fi
 work=$(mktemp -d)
@@ -158,12 +159,12 @@ awk -v keys="$work/keys" '
     comment = "" }
 ' "$ini" "$example" > "$work/new"
 if [ ! -s "$work/keys" ]; then
-  echo "> config.ini: has every setting of config.ini.example"
+  echo "> config.ini: has every setting of config.example.ini"
   exit 0
 fi
 cp -p "$ini" "$ini.bak-$(date +%Y%m%d-%H%M%S)"
-{ printf '\n# Added by All-in-1 Manager from config.ini.example on %s\n' "$(date +%Y-%m-%d)"; cat "$work/new"; } >> "$ini"
-echo "> config.ini: $(wc -l < "$work/keys") new setting(s) from config.ini.example added with the example's value (a backup was made):"
+{ printf '\n# Added by All-in-1 Manager from config.example.ini on %s\n' "$(date +%Y-%m-%d)"; cat "$work/new"; } >> "$ini"
+echo "> config.ini: $(wc -l < "$work/keys") new setting(s) from config.example.ini added with the example's value (a backup was made):"
 grep -vE '^[[:space:]]*[#;]' "$work/new" | sed 's/^/  /'
 grep -qi 'change-me' "$work/new" && echo "  A new setting has a change-me value: set it in $ini and restart the emulator."
 echo "ADDED=$(tr '\n' ' ' < "$work/keys")"

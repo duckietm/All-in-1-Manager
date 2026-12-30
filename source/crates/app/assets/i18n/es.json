@@ -717,6 +717,7 @@
   "Copy the hotel's database and furnidata again (replaces the development database)": "Copiar de nuevo la base de datos y la furnidata del hotel (reemplaza la base de datos de desarrollo)",
   "Copy the installation key below, open {url} and paste it in AtomCMS' web installer. The paths are already filled in.": "Copia la clave de instalación de abajo, abre {url} y pégala en el instalador web de AtomCMS. Las rutas ya están rellenadas.",
   "Copy the missing files": "Copiar los archivos que faltan",
+  "Copy the {count} habbicon offers to a page ...": "Copiar las {count} ofertas de habbicon a una página ...",
   "Copy them now; nothing in gamedata is replaced.": "Cópialos ahora; no se sustituye nada en gamedata.",
   "Copy to a page ...": "Copiar a una página ...",
   "Copy value": "Copiar valor",

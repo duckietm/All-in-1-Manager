@@ -717,6 +717,7 @@
   "Copy the hotel's database and furnidata again (replaces the development database)": "Kopioi hotellin tietokanta ja furnidata uudelleen (korvaa kehitystietokannan)",
   "Copy the installation key below, open {url} and paste it in AtomCMS' web installer. The paths are already filled in.": "Kopioi alla oleva asennusavain, avaa {url} ja liitä se AtomCMS:n verkkoasennusohjelmaan. Polut on jo täytetty.",
   "Copy the missing files": "Kopioi puuttuvat tiedostot",
+  "Copy the {count} habbicon offers to a page ...": "Kopioi {count} habbicon-tarjousta sivulle ...",
   "Copy them now; nothing in gamedata is replaced.": "Kopioi ne nyt; mitään gamedatassa ei korvata.",
   "Copy to a page ...": "Kopioi sivulle ...",
   "Copy value": "Kopioi arvo",

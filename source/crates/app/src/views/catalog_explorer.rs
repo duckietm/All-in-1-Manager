@@ -2770,6 +2770,10 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                     actions.push(Action::OpenMoveOffers { ids: habbicons.clone(), page: page_id, copy: false });
                     ui.close_menu();
                 }
+                if !habbicons.is_empty() && ui.button(tf("Copy the {count} habbicon offers to a page ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::OpenMoveOffers { ids: habbicons.clone(), page: page_id, copy: true });
+                    ui.close_menu();
+                }
                 if chat_style && !habbicons.is_empty() && ui.button(tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
                     actions.push(Action::DeleteOffers { ids: habbicons.clone(), page: page_id });
                     ui.close_menu();
@@ -3550,6 +3554,7 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
         if !habbicons.is_empty() {
             pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons.clone(), page: id });
             pick(ui, &tf("Move the {count} habbicon offers to another page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: false });
+            pick(ui, &tf("Copy the {count} habbicon offers to a page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: true });
             pick(ui, &tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::DeleteOffers { ids: habbicons, page: id });
         }
     }

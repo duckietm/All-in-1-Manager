@@ -4561,5 +4561,6 @@
   "▶ Run (F9)",
   "◀ Earlier",
   "◀ Previous",
-  "✓ Key found: {key}…"
+  "✓ Key found: {key}…",
+  "Copy the {count} habbicon offers to a page ..."
 ]

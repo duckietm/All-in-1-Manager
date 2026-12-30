@@ -717,6 +717,7 @@
   "Copy the hotel's database and furnidata again (replaces the development database)": "De database en furnidata van het hotel opnieuw kopiëren (vervangt de ontwikkeldatabase)",
   "Copy the installation key below, open {url} and paste it in AtomCMS' web installer. The paths are already filled in.": "Kopieer de installatiesleutel hieronder, open {url} en plak hem in de webinstaller van AtomCMS. De paden zijn al ingevuld.",
   "Copy the missing files": "De ontbrekende bestanden kopiëren",
+  "Copy the {count} habbicon offers to a page ...": "De {count} habbicon-aanbiedingen naar een pagina kopiëren ...",
   "Copy them now; nothing in gamedata is replaced.": "Kopieer ze nu; niets in gamedata wordt vervangen.",
   "Copy to a page ...": "Naar een pagina kopiëren ...",
   "Copy value": "Waarde kopiëren",

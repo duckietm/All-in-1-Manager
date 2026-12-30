@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const REPOSITORY: &str = "duckietm/All-in-1-Manager";
+pub const REPOSITORY: &str = "Octane-Emulator/All-in-1-Manager";
 const TAG_PREFIX: &str = "rust-v";
 
 #[cfg(windows)]

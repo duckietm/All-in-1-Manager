@@ -90,7 +90,7 @@ the file that has the key, else next to `socket.url`; its comments and layout st
 ## Quick start
 
 1. Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or, for a Mac,
-   `all-in-1-manager-macos.zip` from the [releases](https://github.com/duckietm/All-in-1-Manager/releases) and start
+   `all-in-1-manager-macos.zip` from the [releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases) and start
    it (on Linux: `chmod +x` first; on a Mac see [macOS](#macos) the first time).
 2. Log in to your server: its address, `root` (or a user with sudo) and the password or an SSH key.
    The login remembers the last server and the user of each server. With a password, **Remember the password on
@@ -142,7 +142,7 @@ replacing the app keeps them; **Settings** can put `Habbo_Assets` anywhere else.
 **On your computer** (Windows 10/11 x64, Linux x64 or macOS 11+ on Apple silicon or Intel): nothing. The installer
 is one file (on a Mac one app), with everything it needs inside (fonts, the client images for Deploy Assets).
 Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or `all-in-1-manager-macos.zip` from the
-[releases](https://github.com/duckietm/All-in-1-Manager/releases), or [build it](#building). On Linux it needs a
+[releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases), or [build it](#building). On Linux it needs a
 desktop (X11 or Wayland) and OpenGL. On a Mac see [macOS](#macos) for the first start.
 
 **The server**: a fresh Ubuntu Server (22.04 or newer) or Debian (12 or newer) machine you can reach over SSH as
@@ -1776,7 +1776,15 @@ page (the other offers stay); on one offer it sorts the whole page. Undo puts th
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
-`c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
+`c_images/catalogue` the same way, for the page tree and the tabs. A habbicon offer (`habbicon_id` above 0) shows its habbicon, cut from Octane's
+`public/habbicons/default/habbicons_spritesheet.png` where `habbicons.json` places it, and its name in the tooltip, the info box and the offer editor (which shows the habbicon of the `habbicon_id` typed); it sorts by that name, and its `item_ids` may be empty or `0`. **New habbicon offer ...** (right-click a page's empty grid or the page) opens the
+habbicons of `habbicons.json` with a price and a search: a click adds an offer named after the habbicon, `item_ids` `0`
+and its `habbicon_id`, at the end of the page (one sold already is marked with its offer). **Change price, amount and HC of the N habbicon offers ...** (the same menus) opens the
+bulk change for every habbicon offer of the page at once. **Move the N habbicon offers to another page ...** opens the page picker for all of
+them. **Copy the N habbicon offers to a page ...** does the same as a copy (each copy sells
+the same habbicon). **Sort the N habbicon offers** by name (A to Z or Z to A, by their habbicon's name) or by
+price (cheapest or most expensive first) orders them in the places they have. **Delete the N habbicon offers ...** deletes them all (asks first). Undo of a delete
+sells the same habbicon again, and a copy of a habbicon offer (copy, paste, Ctrl+drag) sells it too. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
 (`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
 (`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the
 chat bubbles a new offer can sell: the client's purchasable built-in styles and the hotel's own `chat_bubbles`, not the
@@ -2428,7 +2436,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. It also points `items.figuredata.path` at the gamedata layout's FigureData.json (unless you set an `http(s)://` address there; see step 6 of the Octane step). No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings or that path changed |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules` and `yarn install` with the repository's `yarn.lock` (immutable: the versions CI tested), then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
-| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack (also new fields inside a setting that is an object, such as a new `catalog.links` entry), updates a setting still at a default Octane has since changed (a value an older example had, found in Octane's git history; a value you chose stays), rewrites a comment Octane reworded (when yours is still one an older example had; comments you wrote stay), does the same for `UITexts.jsonc` (new texts come in, texts and comments you never changed take Octane's new wording, texts Octane dropped that you never changed are taken out, in the language it was installed in) and for the values of `client-mode.json`, and adds any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
+| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack (also new fields inside a setting that is an object, such as a new `catalog.links` entry), updates a setting still at a default Octane has since changed (a value an older example had, found in Octane's git history; a value you chose stays), rewrites a comment Octane reworded (when yours is still one an older example had; comments you wrote stay), takes out a setting Octane dropped that you never changed (only one no code reads any more, by Octane's `configuration-keys.json`; older names the client still reads stay), does the same for `UITexts.jsonc` (new texts come in, texts and comments you never changed take Octane's new wording, texts Octane dropped that you never changed are taken out, in the language it was installed in) and for `client-mode.json` and, on the old layout, `renderer-config.json` and `ui-config.json` (changed defaults; a setting Octane dropped that you never changed and the code of Octane, and for the old layout's files also of Octane-Renderer, no longer names is taken out), and adds any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
 | **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm install`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
@@ -2491,13 +2499,16 @@ recorded.
 
 ## Updating the installer itself
 
+**Moved to Octane-Emulator.** The repository is now `Octane-Emulator/All-in-1-Manager` (it was
+`duckietm/All-in-1-Manager`); GitHub sends the old address on to the new one, so older versions still find updates.
+
 **Renamed from All-in-1 Installer.** The repository was `duckietm/All-in-1-installer` and the program
 `all-in-1-installer`. Releases carry only the new names (`all-in-1-manager-windows-x64.exe` / `-linux-x64`), so a
 version from before the rename no longer finds an update: download the All-in-1 Manager by hand once. Its settings stay: the `configuration`
 folder next to the program, or `All-in-1 Installer\configuration` in the user's data folder while that one exists;
 files the installer wrote on a server are recognised by both names, and the old history files are still read.
 
-The program checks at startup whether a newer release of <https://github.com/duckietm/All-in-1-Manager> is out
+The program checks at startup whether a newer release of <https://github.com/Octane-Emulator/All-in-1-Manager> is out
 (releases tagged `rust-v<version>`). When there is one, it says what is new and offers **Update and restart**: the
 release file is downloaded next to the running program, the running one is renamed to `<name>.old`, the new one takes
 its place under the same name, and the program starts again. **Later** keeps the version you have; the question comes

@@ -1,10 +1,16 @@
 === root
-pid=$(pgrep -u emulator -x java | head -1)
+# The hotel's emulator, not the development server's (same account and program): the one that runs in its folder.
+pid=
+for p in $(pgrep -u emulator -x 'octane-emulator|java'); do
+  [ -n "$pid" ] || pid=$p
+  if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = '/var/www/emulator/Emulator' ]; then pid=$p; break; fi
+done
 echo "clk $(getconf CLK_TCK)"
 echo "cores $(nproc)"
 echo "machine $(head -1 /proc/stat | awk '{ s = 0; for (i = 2; i <= 9; i++) s += $i; print s }')"
 if [ -n "$pid" ] && [ -d /proc/$pid ]; then
   echo "pid $pid"
+  [ "$(cat /proc/$pid/comm 2>/dev/null)" = java ] || echo "kind rust"
   # comm can hold spaces and brackets, so count fields from after the last ')'.
   awk '{ sub(/.*\) /, ""); print "proc", $12 + $13, $20 }' /proc/$pid/stat
   echo "rss $(awk '/^VmRSS:/ {print $2 * 1024}' /proc/$pid/status)"

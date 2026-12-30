@@ -1,5 +1,5 @@
-//! Emulator & wired (EmulatorMonitorView.cs): a live view of the emulator's CPU, memory and wired threads, plus the
-//! rooms from the log's slow-wired warnings. Samples every two seconds, only while it is on screen.
+//! Emulator & wired (EmulatorMonitorView.cs): a live view of the emulator's CPU, memory and wired threads (Octane-
+//! Emulator's room shards, or Polaris' WiredTick threads), plus the rooms from the log's slow-room warnings. Samples every two seconds, only while it is on screen.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -60,6 +60,8 @@ struct Figures {
     log_summary: String,
     rooms: Vec<SlowWiredRoom>,
     recent: Vec<String>,
+    /// The emulator is Octane-Emulator (Rust): room shards instead of wired threads, no JVM.
+    rust: bool,
 }
 
 impl Default for Figures {
@@ -81,6 +83,7 @@ impl Default for Figures {
             log_summary: String::new(),
             rooms: Vec::new(),
             recent: Vec::new(),
+            rust: true,
         }
     }
 }
@@ -174,7 +177,7 @@ async fn sample_once(state: &Arc<Mutex<State>>, server: &Arc<dyn Server>, genera
     let sample = emulator_monitor::sample(server.as_ref()).await?;
     let need_names = {
         let s = state.lock();
-        sample.running() && (sample.pid != s.names_pid || sample.threads.iter().any(|t| !s.names.contains_key(&t.id)))
+        sample.running() && !sample.rust && (sample.pid != s.names_pid || sample.threads.iter().any(|t| !s.names.contains_key(&t.id)))
     };
     if need_names {
         let mut names = emulator_monitor::thread_names(server.as_ref(), sample.pid).await?;
@@ -223,19 +226,28 @@ async fn read_log_into(state: &Arc<Mutex<State>>, server: &Arc<dyn Server>, gene
     match result {
         Err(e) => f.log_summary = tf("Could not read the log: {message}", &[("message", &e.to_string())]),
         Ok(summary) => {
-            f.log_summary = log_summary_text(summary.slow_tasks, summary.rooms.len(), summary.dropped_warnings);
+            f.log_summary = log_summary_text(f.rust, summary.slow_tasks, summary.rooms.len(), summary.dropped_warnings);
             f.rooms = summary.rooms.into_iter().take(15).collect();
             f.recent = summary.recent;
         }
     }
 }
 
-fn log_summary_text(slow_tasks: i32, rooms: usize, dropped: i32) -> String {
+fn log_summary_text(rust: bool, slow_tasks: i32, rooms: usize, dropped: i32) -> String {
+    let values = [("slow", slow_tasks.to_string()), ("rooms", rooms.to_string()), ("dropped", dropped.to_string())];
+    let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    if rust {
+        return if slow_tasks == 0 && dropped == 0 {
+            t("No slow room cycles since the emulator started: every room, its wired included, finished in time.").into()
+        } else if dropped > 0 {
+            tf("{slow} slow room cycles in {rooms} rooms, and {dropped} times a room shard fell behind and dropped cycles.", &values)
+        } else {
+            tf("{slow} slow room cycles in {rooms} rooms.", &values)
+        };
+    }
     if slow_tasks == 0 && dropped == 0 {
         return t("No slow wired tasks since the emulator started: every room's wired finished in time.").into();
     }
-    let values = [("slow", slow_tasks.to_string()), ("rooms", rooms.to_string()), ("dropped", dropped.to_string())];
-    let values: Vec<(&str, &str)> = values.iter().map(|(k, v)| (*k, v.as_str())).collect();
     if dropped > 0 {
         tf(
             "{slow} slow wired tasks in {rooms} rooms, and {dropped} times a room had so many wired tasks waiting that new ones were dropped.",
@@ -250,7 +262,7 @@ fn log_summary_text(slow_tasks: i32, rooms: usize, dropped: i32) -> String {
 fn wired_order(thread: &JvmThread) -> (u8, i32) {
     let rank = if thread.name.starts_with("WiredTickCoordi") {
         0
-    } else if thread.name.starts_with("WiredTickShard") {
+    } else if thread.name.starts_with("WiredTickShard") || thread.name.starts_with("room-shard") {
         1
     } else {
         2
@@ -284,6 +296,7 @@ fn show_sample(s: &mut State, sample: EmulatorSample) {
         s.previous = None;
         return;
     }
+    f.rust = sample.rust;
 
     f.mem = bytes(sample.rss_bytes);
     f.mem_detail = if sample.max_heap_bytes > 0 {
@@ -309,7 +322,7 @@ fn show_sample(s: &mut State, sample: EmulatorSample) {
     let per_thread = sample.thread_cpu(previous);
     let cpu = |t: &JvmThread| per_thread.get(&t.id).copied().unwrap_or(0.0);
 
-    let mut wired: Vec<&JvmThread> = sample.threads.iter().filter(|t| emulator_monitor::group(&t.name) == "Wired").collect();
+    let mut wired: Vec<&JvmThread> = sample.threads.iter().filter(|t| emulator_monitor::is_wired(&t.name)).collect();
     wired.sort_by_key(|t| wired_order(t));
     let wired_cpu: f64 = wired.iter().map(|t| cpu(t)).sum();
 
@@ -390,8 +403,8 @@ impl View for EmulatorMonitorView {
             ui.add_space(6.0);
             ui.columns(4, |c| {
                 tile(&mut c[0], palette, t("Emulator CPU"), Icon::Server, emu_color(), &f.cpu, &f.cpu_detail);
-                tile(&mut c[1], palette, t("Wired CPU"), Icon::Cog, wired_color(), &f.wired, &f.wired_detail);
-                tile(&mut c[2], palette, t("Memory (JVM)"), Icon::Database, theme::hex("#8B5CF6"), &f.mem, &f.mem_detail);
+                tile(&mut c[1], palette, if f.rust { t("Rooms & wired CPU") } else { t("Wired CPU") }, Icon::Cog, wired_color(), &f.wired, &f.wired_detail);
+                tile(&mut c[2], palette, if f.rust { t("Memory") } else { t("Memory (JVM)") }, Icon::Database, theme::hex("#8B5CF6"), &f.mem, &f.mem_detail);
                 tile(&mut c[3], palette, t("Threads"), Icon::History, theme::hex("#0E9F9E"), &f.threads, &f.threads_detail);
             });
             ui.add_space(14.0);
@@ -399,7 +412,7 @@ impl View for EmulatorMonitorView {
                 ui,
                 palette,
                 t("CPU (% of one core)"),
-                |ui| legend(ui, palette, &[(t("Emulator"), emu_color()), (t("Wired"), wired_color())]),
+                |ui| legend(ui, palette, &[(t("Emulator"), emu_color()), (if f.rust { t("Rooms & wired") } else { t("Wired") }, wired_color())]),
                 |ui| {
                     s.chart.show(ui, 160.0, palette.card_border);
                     ui.label(RichText::new(&f.chart_scale).size(11.5).color(palette.subtle));
@@ -407,17 +420,22 @@ impl View for EmulatorMonitorView {
             );
             ui.add_space(14.0);
             ui.columns(2, |c| {
-                panel(&mut c[0], palette, t("Wired threads"), |_| {}, |ui| {
+                panel(&mut c[0], palette, if f.rust { t("Room shards") } else { t("Wired threads") }, |_| {}, |ui| {
+                    let about = if f.rust {
+                        t("Octane-Emulator runs every room, its wired included, on a room shard: each shard cycles its rooms in turn.")
+                    } else {
+                        t("The wired engine: a coordinator every 50 ms, shards that run the rooms' wired, and a worker for heavy rooms.")
+                    };
                     ui.add(
                         egui::Label::new(
-                            RichText::new(t("The wired engine: a coordinator every 50 ms, shards that run the rooms' wired, and a worker for heavy rooms."))
+                            RichText::new(about)
                                 .size(11.5)
                                 .color(palette.subtle),
                         )
                         .wrap(),
                     );
                     ui.add_space(4.0);
-                    wired_threads(ui, palette, f.wired_rows.as_deref());
+                    wired_threads(ui, palette, f.wired_rows.as_deref(), f.rust);
                 });
                 panel(&mut c[1], palette, t("Where the emulator's CPU goes"), |_| {}, |ui| groups(ui, palette, &f.groups));
             });
@@ -425,7 +443,7 @@ impl View for EmulatorMonitorView {
             panel(
                 ui,
                 palette,
-                t("Rooms with slow wired (emulator log, since the last start)"),
+                if f.rust { t("Rooms with slow cycles (emulator log, since the last start)") } else { t("Rooms with slow wired (emulator log, since the last start)") },
                 |ui| read_log = ui.add(widgets::secondary_button(t("Read the log now"))).clicked(),
                 |ui| rooms(ui, palette, f),
             );
@@ -458,10 +476,11 @@ impl View for EmulatorMonitorView {
 /// A grid row's bar column: the bar fills the space the other columns leave.
 const BAR_WIDTH: f32 = 140.0;
 
-fn wired_threads(ui: &mut egui::Ui, palette: &Palette, rows: Option<&[WiredRow]>) {
+fn wired_threads(ui: &mut egui::Ui, palette: &Palette, rows: Option<&[WiredRow]>, rust: bool) {
     let Some(rows) = rows else { return };
     if rows.is_empty() {
-        ui.label(RichText::new(t("No wired threads: this emulator version has no WiredTickService.")).size(12.5).color(palette.muted));
+        let none = if rust { t("No room shards found in the emulator's threads.") } else { t("No wired threads: this emulator version has no WiredTickService.") };
+        ui.label(RichText::new(none).size(12.5).color(palette.muted));
         return;
     }
     egui::Grid::new("emulator_wired_threads").spacing(egui::vec2(14.0, 7.0)).show(ui, |ui| {
@@ -538,10 +557,12 @@ mod tests {
 
     #[test]
     fn log_summaries() {
-        assert_eq!(log_summary_text(0, 0, 0), "No slow wired tasks since the emulator started: every room's wired finished in time.");
-        assert_eq!(log_summary_text(4, 2, 0), "4 slow wired tasks in 2 rooms.");
+        assert_eq!(log_summary_text(false, 0, 0, 0), "No slow wired tasks since the emulator started: every room's wired finished in time.");
+        assert_eq!(log_summary_text(false, 4, 2, 0), "4 slow wired tasks in 2 rooms.");
+        assert_eq!(log_summary_text(true, 4, 2, 0), "4 slow room cycles in 2 rooms.");
+        assert_eq!(log_summary_text(true, 4, 2, 1), "4 slow room cycles in 2 rooms, and 1 times a room shard fell behind and dropped cycles.");
         assert_eq!(
-            log_summary_text(4, 2, 3),
+            log_summary_text(false, 4, 2, 3),
             "4 slow wired tasks in 2 rooms, and 3 times a room had so many wired tasks waiting that new ones were dropped."
         );
     }
@@ -570,7 +591,8 @@ mod tests {
             rss_bytes: 1 << 30,
             max_heap_bytes: 0,
             started_seconds_ago: 60,
-            threads: vec![JvmThread { id: 1, name: "WiredTickCoordi".into(), state: 'R', ticks }],
+            threads: vec![JvmThread { id: 1, name: "room-shard-0".into(), state: 'R', ticks }],
+            rust: true,
         };
         show_sample(&mut state, sample(10, 0, 0));
         assert_eq!(state.figures.cpu, "…");

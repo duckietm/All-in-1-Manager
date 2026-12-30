@@ -1,5 +1,7 @@
-//! Read-only insight into the emulator, from per-thread CPU of its JVM in /proc and the slow-wired warnings in its log.
-//! The wired engine runs on WiredTickCoordinator, WiredTickShard-N and WiredTickHeavy-N. (EmulatorMonitor.cs)
+//! Read-only insight into the emulator, from per-thread CPU of its process in /proc and the slow-room warnings in its
+//! log. Octane-Emulator runs every room, its wired included, on room-shard-N threads and warns "slow room cycle"; a
+//! Polaris JVM runs wired on WiredTickCoordinator, WiredTickShard-N and WiredTickHeavy-N and warns "Slow wired task".
+//! (EmulatorMonitor.cs)
 
 use std::collections::HashMap;
 
@@ -32,6 +34,8 @@ pub struct EmulatorSample {
     pub max_heap_bytes: i64,
     pub started_seconds_ago: i64,
     pub threads: Vec<JvmThread>,
+    /// The process is Octane-Emulator (Rust), not a Polaris JVM: no heap limit and no thread dump.
+    pub rust: bool,
 }
 
 impl EmulatorSample {
@@ -92,9 +96,13 @@ pub fn group(thread: &str) -> &'static str {
         "Wired"
     } else if thread.starts_with("HabExec") {
         "Game logic (HabExec)"
-    } else if thread.starts_with("Game") || thread.starts_with("Ws") {
+    } else if thread.starts_with("room-shard") {
+        "Rooms and wired"
+    } else if thread == "hotel" {
+        "Game logic (hotel)"
+    } else if thread.starts_with("Game") || thread.starts_with("Ws") || thread.starts_with("tokio") {
         "Game connections"
-    } else if thread.starts_with("Polaris-JDBC") || thread.contains("Hikari") {
+    } else if thread.starts_with("Polaris-JDBC") || thread.contains("Hikari") || thread.starts_with("clerk-") || thread == "database-pool" {
         "Database"
     } else if thread.starts_with("GC ") || thread.starts_with("G1 ") || thread == "VM Thread" {
         "Garbage collector"
@@ -104,14 +112,23 @@ pub fn group(thread: &str) -> &'static str {
         "Logging"
     } else if thread.starts_with("RCON") {
         "RCON"
+    } else if ["studio", "painter", "pictures"].contains(&thread) || thread.starts_with("darkroom-") {
+        "Images"
     } else {
         "Other"
     }
 }
 
+/// Whether the thread runs wired: Polaris' WiredTick threads, or Octane-Emulator's room shards (which run whole rooms).
+pub fn is_wired(thread: &str) -> bool {
+    thread.starts_with("WiredTick") || thread.starts_with("room-shard")
+}
+
 /// Readable name of a wired thread.
 pub fn wired_name(thread: &str) -> String {
-    if thread.starts_with("WiredTickCoordi") {
+    if let Some(rest) = thread.strip_prefix("room-shard-") {
+        format!("Room shard {rest}")
+    } else if thread.starts_with("WiredTickCoordi") {
         "Coordinator".into()
     } else if let Some(rest) = thread.strip_prefix("WiredTickShard-") {
         if rest.is_empty() { "Shard".into() } else { format!("Shard {rest}") }
@@ -122,12 +139,18 @@ pub fn wired_name(thread: &str) -> String {
     }
 }
 
-pub const SAMPLE_SCRIPT: &str = r#"pid=$(pgrep -u emulator -x java | head -1)
+const SAMPLE_SCRIPT: &str = r#"# The hotel's emulator, not the development server's (same account and program): the one that runs in its folder.
+pid=
+for p in $(pgrep -u {{Account}} -x 'octane-emulator|java'); do
+  [ -n "$pid" ] || pid=$p
+  if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = {{Directory}} ]; then pid=$p; break; fi
+done
 echo "clk $(getconf CLK_TCK)"
 echo "cores $(nproc)"
 echo "machine $(head -1 /proc/stat | awk '{ s = 0; for (i = 2; i <= 9; i++) s += $i; print s }')"
 if [ -n "$pid" ] && [ -d /proc/$pid ]; then
   echo "pid $pid"
+  [ "$(cat /proc/$pid/comm 2>/dev/null)" = java ] || echo "kind rust"
   # comm can hold spaces and brackets, so count fields from after the last ')'.
   awk '{ sub(/.*\) /, ""); print "proc", $12 + $13, $20 }' /proc/$pid/stat
   echo "rss $(awk '/^VmRSS:/ {print $2 * 1024}' /proc/$pid/status)"
@@ -144,8 +167,13 @@ if [ -n "$pid" ] && [ -d /proc/$pid ]; then
 fi
 true"#;
 
+/// The command [`sample`] runs.
+pub fn sample_script() -> String {
+    fill(SAMPLE_SCRIPT, &[("Account", &emulator::account()), ("Directory", &crate::server::shell_quote(&emulator::directory()))])
+}
+
 pub async fn sample(server: &dyn Server) -> Result<EmulatorSample> {
-    let result = server.run_as_root(SAMPLE_SCRIPT).await?;
+    let result = server.run_as_root(&sample_script()).await?;
     Ok(parse_sample(&result.output, Utc::now()))
 }
 
@@ -154,6 +182,7 @@ pub fn parse_sample(output: &str, at: DateTime<Utc>) -> EmulatorSample {
     let (mut pid, mut clk, mut cores) = (0i32, 100i32, 1i32);
     let (mut machine, mut process, mut rss, mut max_heap, mut start_ticks, mut boot) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
     let mut threads = Vec::new();
+    let mut rust = false;
     for line in output.split('\n').filter(|l| !l.is_empty()) {
         let f: Vec<&str> = line.trim().split(' ').filter(|p| !p.is_empty()).collect();
         if f.len() < 2 {
@@ -171,6 +200,7 @@ pub fn parse_sample(output: &str, at: DateTime<Utc>) -> EmulatorSample {
             "rss" => rss = long(f[1]),
             "xmx" if f.len() > 2 => max_heap = long(f[1]).wrapping_mul(if matches!(f[2], "g" | "G") { 1 << 30 } else { 1 << 20 }),
             "boot" => boot = long(f[1]),
+            "kind" => rust = f[1] == "rust",
             "t" if f.len() > 4 => threads.push(JvmThread {
                 id: long(f[1]) as i32,
                 name: f[4..].join(" "),
@@ -192,6 +222,7 @@ pub fn parse_sample(output: &str, at: DateTime<Utc>) -> EmulatorSample {
         max_heap_bytes: max_heap,
         started_seconds_ago: started_ago,
         threads,
+        rust,
     }
 }
 
@@ -229,15 +260,21 @@ pub fn parse_thread_names(output: &str) -> HashMap<i32, String> {
 const WIRED_LOG: &str = r#"log={{LogDirectory}}/emulator.log
 [ -f "$log" ] || exit 0
 tmp=$(mktemp)
-grep -E 'Slow wired task|wired tasks waiting' "$log" 2>/dev/null | tail -n 5000 > "$tmp" || true
-awk '/Slow wired task/ {
-       match($0, /shard=[0-9]+/); shard = substr($0, RSTART + 6, RLENGTH - 6)
+# Polaris: "Slow wired task: shard=1, room=99, took=300ms" and "Room 99 has 64 wired tasks waiting".
+# Octane-Emulator: "slow room cycle worker=1 room=99 took_ms=300" and "shard fell behind and dropped cycles".
+grep -E 'Slow wired task|wired tasks waiting|slow room cycle|fell behind and dropped cycles' "$log" 2>/dev/null | tail -n 5000 > "$tmp" || true
+awk '/Slow wired task|slow room cycle/ {
+       if (match($0, /shard=[0-9]+/)) shard = substr($0, RSTART + 6, RLENGTH - 6)
+       else if (match($0, /worker=[0-9]+/)) shard = substr($0, RSTART + 7, RLENGTH - 7)
+       else shard = ""
        match($0, /room=[0-9]+/); room = substr($0, RSTART + 5, RLENGTH - 5)
-       match($0, /took=[0-9]+/); took = substr($0, RSTART + 5, RLENGTH - 5) + 0
+       if (match($0, /took=[0-9]+/)) took = substr($0, RSTART + 5, RLENGTH - 5) + 0
+       else if (match($0, /took_ms=[0-9]+/)) took = substr($0, RSTART + 8, RLENGTH - 8) + 0
+       else took = 0
        n[room]++; sum[room] += took; if (took > max[room]) max[room] = took; last[room] = $1
        if (index(shards[room], "," shard ",") == 0) shards[room] = shards[room] "," shard ","
        total++ }
-     /wired tasks waiting/ { dropped++ }
+     /wired tasks waiting|fell behind and dropped cycles/ { dropped++ }
      END { for (r in n) { s = shards[r]; gsub(/,+/, ",", s); gsub(/^,|,$/, "", s); print "room", r, n[r], max[r], sum[r], last[r], s }
            print "totals", total + 0, dropped + 0 }' "$tmp"
 tail -n 8 "$tmp" | sed 's/^/recent /'
@@ -253,8 +290,9 @@ pub fn wired_log_script() -> String {
     fill(WIRED_LOG, &[("LogDirectory", &emulator::log_directory()), ("Directory", &emulator::directory())])
 }
 
-/// "Slow wired task: shard=, room=, took=ms" and "Room N has N wired tasks waiting" from the current emulator log, per
-/// room, with the room names from the database.
+/// "slow room cycle worker= room= took_ms=" and "shard fell behind and dropped cycles" of Octane-Emulator, or "Slow
+/// wired task: shard=, room=, took=ms" and "Room N has N wired tasks waiting" of Polaris, from the current emulator log,
+/// per room, with the room names from the database.
 pub async fn wired_log(server: &dyn Server) -> Result<WiredLogSummary> {
     let result = server.run_as_root(&wired_log_script()).await?;
     Ok(parse_wired_log(&result.output))
@@ -356,6 +394,10 @@ t 4260 S 700 C2 CompilerThre\n";
         assert_eq!(s.threads.len(), 4);
         assert_eq!(s.threads[1], JvmThread { id: 4250, name: "WiredTickCoordi".into(), state: 'R', ticks: 5400 });
         assert_eq!(s.threads[3].name, "C2 CompilerThre");
+        assert!(!s.rust);
+        let rust = parse_sample("pid 7\nkind rust\nt 8 S 3 room-shard-0\n", at(0));
+        assert!(rust.rust);
+        assert_eq!(rust.max_heap_bytes, 0);
     }
 
     #[test]
@@ -404,6 +446,14 @@ t 4260 S 700 C2 CompilerThre\n";
         assert_eq!(wired_name("WiredTickHeavy-0"), "Heavy rooms 0");
         assert_eq!(wired_name("WiredTickHeavy-"), "Heavy rooms");
         assert_eq!(wired_name("Other"), "Other");
+        assert_eq!(group("room-shard-2"), "Rooms and wired");
+        assert_eq!(group("hotel"), "Game logic (hotel)");
+        assert_eq!(group("tokio-runtime-w"), "Game connections");
+        assert_eq!(group("clerk-3"), "Database");
+        assert_eq!(group("darkroom-0"), "Images");
+        assert_eq!(group("gamedata"), "Other");
+        assert!(is_wired("room-shard-0") && is_wired("WiredTickShard-") && !is_wired("hotel"));
+        assert_eq!(wired_name("room-shard-3"), "Room shard 3");
     }
 
     #[test]

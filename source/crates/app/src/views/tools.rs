@@ -54,6 +54,8 @@ enum Tool {
     RestartTraefik,
     RestartAll,
     CleanupEmulator,
+    CameraUpload,
+    CameraServer,
     FixVisitorIps,
     FirewallRules,
     EnableFirewall,
@@ -93,6 +95,8 @@ impl Tool {
             Tool::RestartTraefik => (n("Restart Traefik"), n("The Docker container on 80/443"), Icon::Swap),
             Tool::RestartAll => (n("Restart all"), n("MariaDB, emulator, NGINX, Traefik"), Icon::Play),
             Tool::CleanupEmulator => (n("Clean up emulator folder"), n("Polaris' leftovers and other stray files out, packed in an archive in /root first"), Icon::Folder),
+            Tool::CameraUpload => (n("Camera: browser draws"), n("Photos drawn in the player's browser and uploaded (camera.render.mode upload)"), Icon::Image),
+            Tool::CameraServer => (n("Camera: server draws"), n("The emulator draws photos from the room, with the gamedata's bundles (camera.render.mode server)"), Icon::Server),
             Tool::FixVisitorIps => (n("Fix visitor IPs"), n("The players' real IP behind Cloudflare: Traefik, NGINX and Polaris"), Icon::Globe),
             Tool::FirewallRules => (n("Firewall rules"), n("See, add and remove ufw rules (ports, addresses); SSH stays open for you"), Icon::Shield),
             Tool::EnableFirewall => (n("Enable firewall"), n("ufw on: SSH, 80 and 443 only (the Harden step's rules)"), Icon::Shield),
@@ -141,10 +145,11 @@ impl Tool {
 }
 
 /// The sections of the page, in order.
-const SECTIONS: [(&str, &[Tool]); 8] = [
+const SECTIONS: [(&str, &[Tool]); 9] = [
     (n("Status"), &[Tool::HealthCheck, Tool::ServerStatus, Tool::EmulatorMonitor, Tool::Terminal]),
     (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll, Tool::CleanupEmulator]),
     (n("Visitors"), &[Tool::FixVisitorIps]),
+    (n("Camera"), &[Tool::CameraUpload, Tool::CameraServer]),
     (n("Firewall"), &[Tool::FirewallRules, Tool::EnableFirewall, Tool::DisableFirewall]),
     (n("Fail2Ban"), &[Tool::Fail2Ban]),
     (n("CrowdSec"), &[Tool::CrowdSec]),

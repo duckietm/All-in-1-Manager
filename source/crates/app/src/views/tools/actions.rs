@@ -9,6 +9,7 @@ use std::sync::Arc;
 use aio_core::config_dir;
 use aio_core::layout::AtomCmsPresence;
 use aio_core::{backup, DatabaseCredentials, ServerLayout};
+use aio_remote::camera::CameraMode;
 use aio_remote::fail2ban::Fail2BanSettings;
 use aio_remote::plus_import::PlusImportMode;
 use aio_remote::{
@@ -125,6 +126,8 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::RestartTraefik => restart_traefik(job).await,
         Tool::RestartAll => restart_all(job).await,
         Tool::CleanupEmulator => cleanup_emulator(job).await,
+        Tool::CameraUpload => camera(job, CameraMode::Upload).await,
+        Tool::CameraServer => camera(job, CameraMode::Server).await,
         Tool::FixVisitorIps => fix_visitor_ips(job).await,
         Tool::FirewallRules => firewall_rules(job).await,
         Tool::EnableFirewall => enable_firewall(job).await,
@@ -1097,6 +1100,74 @@ async fn cleanup_emulator(job: &Job) -> Result<()> {
             &[("count", &done.items.len().to_string()), ("size", &crate::views::doctor::size_text(done.total_kb)), ("folder", &folder), ("archive", &archive)],
         ),
     );
+    Ok(())
+}
+
+/// Who draws the photos: Octane UI's camera.render.mode and the emulator's, together (each refuses what the other
+/// mode sends), with the asset paths the emulator draws with for "server".
+async fn camera(job: &Job, mode: CameraMode) -> Result<()> {
+    let server = job.server();
+    let found = aio_remote::camera::probe(server).await?;
+    let stopped = |run: &StepUi, done: &str, title: &str, text: &str| {
+        run.done(done);
+        run.result(ResultKind::Warning, title, text);
+    };
+    match found.stopped.as_deref() {
+        Some("polaris") => {
+            let run = job.start_run(&[n("Check the server")]);
+            stopped(&run, t("Polaris"), t("Polaris still runs this hotel"), t("Migrate it to Octane-Emulator first: the window that opens after logging in, or the Emulator step of the installation."));
+            return Ok(());
+        }
+        Some(_) => {
+            let run = job.start_run(&[n("Check the server")]);
+            stopped(&run, t("not installed"), t("The emulator is not installed"), t("Run the Emulator step of the installation first."));
+            return Ok(());
+        }
+        None => {}
+    }
+    let paths = |list: &[(String, String)]| list.iter().map(|(key, path)| format!("•  {key} = {path}")).collect::<Vec<_>>().join("\n");
+    if mode == CameraMode::Server && !found.can_draw() {
+        let run = job.start_run(&[n("Check the server")]);
+        stopped(
+            &run,
+            t("no bundles"),
+            t("The gamedata has nothing to draw photos with"),
+            &tf("The emulator draws photos with the bundles the client loads, and none are there:\n{list}\n\nSend them with Assets → Deploy Assets first, then try again.", &[("list", &paths(&found.missing))]),
+        );
+        return Ok(());
+    }
+    let message = match mode {
+        CameraMode::Upload => t("The player's browser draws each photo and uploads the picture. Octane UI's configuration (live at the players' next reload) and the emulator's camera.render.mode both become upload. The emulator is stopped while its setting changes: everyone in the hotel is disconnected for a moment.").to_string(),
+        CameraMode::Server => {
+            let mut text = tf(
+                "The emulator draws each photo from the room's scene, as the official client expects. Octane UI's configuration and the emulator's camera.render.mode both become server, and the emulator gets the folders of the gamedata to draw with:\n{list}",
+                &[("list", &paths(&found.settings))],
+            );
+            if !found.missing.is_empty() {
+                text.push_str(&format!("\n\n{}\n{}", t("Not on the server, left as they are (photos lack what is in them):"), paths(&found.missing)));
+            }
+            text.push_str(&format!("\n\n{}", t("The emulator is stopped while its settings change: everyone in the hotel is disconnected for a moment.")));
+            text
+        }
+    };
+    let (heading, go) = match mode {
+        CameraMode::Upload => (t("Let the browser draw photos?"), t("Browser draws")),
+        CameraMode::Server => (t("Let the server draw photos?"), t("Server draws")),
+    };
+    if !job.confirm(heading, &message, go).await {
+        return Ok(());
+    }
+    let run = job.start_run(&[n("Octane UI configuration"), n("Emulator settings")]);
+    let log = run.logger();
+    let files = aio_remote::camera::set_client(server, mode, &log).await?;
+    run.done(&if files.is_empty() { t("already set").to_string() } else { files.join(", ") });
+    let changed = aio_remote::camera::set_emulator(server, mode, &found, &log).await?;
+    run.done(if changed { t("set, emulator restarted") } else { t("already set") });
+    let (title, text) = match mode {
+        CameraMode::Upload => (t("The browser draws photos"), t("Players get the new setting when they reload the hotel. The emulator takes uploaded photos only.")),
+        CameraMode::Server => (t("The server draws photos"), t("Players get the new setting when they reload the hotel. The emulator draws their photos from the room; when one comes out empty, its log says which bundle it missed.")),
+    };
+    run.result(ResultKind::Success, title, text);
     Ok(())
 }
 

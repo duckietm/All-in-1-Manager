@@ -51,6 +51,7 @@ pub mod item_fix;
 pub mod harden;
 pub mod hotel_site;
 pub mod bundle_admin;
+pub mod camera;
 pub mod client_config;
 pub mod clothing_sync;
 pub mod club_admin;

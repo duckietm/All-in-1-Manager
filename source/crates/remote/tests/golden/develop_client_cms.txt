@@ -666,6 +666,8 @@ const urls = {
     'ui-config': {
         'camera.url': `${site}/gamedata/camera`,
         'thumbnails.url': `${site}/gamedata/camera/thumb/%thumbnail%.png`,
+        // The default for a new client (the emulator needs camera.render.assets.* for "server"); the Camera tool
+        // switches it, and an update keeps what is set.
         'camera.render.mode': 'upload'
     },
     'client-mode': {
@@ -862,6 +864,7 @@ const oneFile = (name, configs) => {
         }
     }
     for (const [key, value] of Object.entries({ ...(created ? defaults[name] : {}), ...urls[name] })) {
+        if (key === 'camera.render.mode' && !created && key in config) continue;
         if (config[key] !== value) { changes.push(`${key} = ${JSON.stringify(value)}`); config[key] = value; }
     }
     if (layout) changes.push(`keys put in the order of ${path.basename(example)}`);
@@ -1400,6 +1403,8 @@ const layered = async () => {
     for (const [key, value] of Object.entries(wanted)) {
         if (!known(key)) continue;
         const holder = [...files].reverse().find(file => Object.prototype.hasOwnProperty.call(values.get(file), key));
+        // Who draws the photos is the Camera tool's choice: only a file made from its example just now gets the default.
+        if (key === 'camera.render.mode' && holder && (split || !created.has(holder))) continue;
         const target = holder ?? (files.includes(fileOfKey(key)) ? fileOfKey(key) : files.find(f => f.endsWith('server.jsonc')) ?? files[0]);
         if (values.get(target)[key] === value) continue;
         texts.set(target, setJsonc(texts.get(target), key, value));

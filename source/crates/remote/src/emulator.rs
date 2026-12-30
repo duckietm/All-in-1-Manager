@@ -401,6 +401,155 @@ esac
 echo "polaris=$(grep -qs 'jar-with-dependencies' "$d/emulator" && echo yes)"
 echo "zones=$( (timedatectl list-timezones 2>/dev/null || (cd /usr/share/zoneinfo && find [A-Z]* -type f | grep -vE '^(posix|right|Etc/)' | sort)) | tr '\n' ' ')""#;
 
+/// Lists (or, with apply=yes, packs into one archive and removes) what does not belong in the emulator's folders: in
+/// the program's folder everything but what the manager put there and what Octane-Emulator writes beside config.ini
+/// (and folders config.ini or emulator_settings name relative to it); in the folder above it, when that is still
+/// Polaris' git clone, everything but the program's folder. Prints ITEM=<path>\t<KB> per item.
+const CLEANUP: &str = r#"r={{Repository}}
+d={{Directory}}
+apply={{apply}}
+[ -x "$d/{{Program}}" ] || { echo "STOP=no-program"; exit 0; }
+grep -qs 'jar-with-dependencies' "$d/emulator" && { echo "STOP=polaris"; exit 0; }
+# What the manager puts beside the program, and what Octane-Emulator writes there (database copies, the audit).
+keep=" {{Program}} config.ini config.example.ini {{SourceFile}} {{SchemaFolder}} {{AssetsFolder}} emulator backups logging "
+# Folders the settings name relative to the program's folder (db.migrations.backup.directory=backups/database).
+paths=$(grep -E '^[a-z][a-z0-9._-]*(path|dir|directory|folder|location[a-z._]*)[[:space:]]*=' "$d/config.ini" 2>/dev/null | cut -d= -f2- | tr -d '\r')
+db=$(grep -sE '^db.database=' "$d/config.ini" | head -1 | cut -d= -f2 | tr -d '[:space:]')
+if [ -n "$db" ] && command -v mariadb >/dev/null 2>&1; then
+  paths="$paths
+$(mariadb -N "$db" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` REGEXP '(path|dir|directory|folder|location)'" 2>/dev/null)"
+fi
+for v in $paths; do
+  v=${v#./}
+  case "$v" in /*|*://*|"") ;; *) keep="$keep${v%%/*} " ;; esac
+done
+list=$(mktemp)
+for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  case "$keep" in *" ${f##*/} "*) continue ;; esac
+  echo "${d#"$r"/}/${f##*/}" >> "$list"
+done
+# The folder above is Polaris' clone still (its .git, Database, README ...): only the program's folder belongs there.
+if [ "$d" = "$r/${d##*/}" ] && { [ -d "$r/.git" ] || [ -d "$r/Database" ]; }; then
+  for f in "$r"/* "$r"/.[!.]* "$r"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ "$f" = "$d" ] && continue
+    echo "${f##*/}" >> "$list"
+  done
+fi
+total=0
+while IFS= read -r p; do
+  kb=$(du -sk "$r/$p" 2>/dev/null | cut -f1)
+  total=$((total + ${kb:-0}))
+  printf 'ITEM=%s\t%s\n' "$p" "${kb:-0}"
+done < "$list"
+echo "TOTAL=$total"
+if [ "$apply" = yes ] && [ -s "$list" ]; then
+  archive=/root/emulator-cleanup-$(date +%Y%m%d-%H%M%S).tar.gz
+  free=$(df -Pk /root | awk 'NR == 2 {print $4}')
+  if [ "${free:-0}" -lt $((total + 102400)) ]; then
+    echo "Not enough room in /root for the archive (${total} KB to pack, ${free} KB free): nothing was removed." >&2
+    rm -f "$list"; exit 1
+  fi
+  echo "> Packing $(wc -l < "$list") item(s) into $archive"
+  tar -czf "$archive" -C "$r" -T "$list" || { rm -f "$archive" "$list"; echo "Packing failed: nothing was removed." >&2; exit 1; }
+  chmod 600 "$archive"
+  while IFS= read -r p; do
+    echo "  removing $r/$p"
+    rm -rf -- "${r:?}/$p"
+  done < "$list"
+  echo "ARCHIVE=$archive"
+fi
+rm -f "$list""#;
+
+/// What [`cleanup`] found: the items (path below the emulator's repository folder, KB), and the archive they were
+/// packed into when it removed them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cleanup {
+    pub items: Vec<(String, u64)>,
+    pub total_kb: u64,
+    pub archive: Option<String>,
+    /// Why nothing was looked at: "no-program" (Octane-Emulator is not installed) or "polaris" (not migrated yet).
+    pub stopped: Option<String>,
+}
+
+pub fn cleanup_script(apply: bool) -> String {
+    fill(
+        CLEANUP,
+        &[
+            ("Repository", &crate::server::shell_quote(&repository())),
+            ("Directory", &crate::server::shell_quote(&directory())),
+            ("apply", if apply { "yes" } else { "no" }),
+            ("Program", PROGRAM),
+            ("SourceFile", SOURCE_FILE),
+            ("SchemaFolder", SCHEMA_FOLDER),
+            ("AssetsFolder", ASSETS_FOLDER),
+        ],
+    )
+}
+
+pub fn parse_cleanup(output: &str) -> Cleanup {
+    let mut cleanup = Cleanup::default();
+    for line in output.lines() {
+        if let Some(item) = line.strip_prefix("ITEM=") {
+            let (path, kb) = item.rsplit_once('\t').unwrap_or((item, "0"));
+            cleanup.items.push((path.to_string(), kb.trim().parse().unwrap_or(0)));
+        } else if let Some(total) = line.strip_prefix("TOTAL=") {
+            cleanup.total_kb = total.trim().parse().unwrap_or(0);
+        } else if let Some(archive) = line.strip_prefix("ARCHIVE=") {
+            cleanup.archive = Some(archive.trim().to_string());
+        } else if let Some(stop) = line.strip_prefix("STOP=") {
+            cleanup.stopped = Some(stop.trim().to_string());
+        }
+    }
+    cleanup
+}
+
+/// Lists what does not belong in the emulator's folders (see [`CLEANUP`]); with `apply`, packs it into an archive in
+/// /root and removes it. The emulator keeps running.
+pub async fn cleanup(server: &dyn Server, apply: bool, log: Log<'_>) -> Result<Cleanup> {
+    let output = if apply {
+        let mut lines = String::new();
+        script::run_with(
+            server,
+            &script::with_prelude(&cleanup_script(true)),
+            &mut |line: &str| {
+                let text = line.trim();
+                if ["ITEM=", "TOTAL=", "ARCHIVE=", "STOP="].iter().any(|key| text.starts_with(key)) {
+                    lines.push_str(line);
+                    lines.push('\n');
+                } else {
+                    log(&format!("  {line}"));
+                }
+            },
+            "Cleaning up the emulator folder failed",
+            None,
+        )
+        .await?;
+        lines
+    } else {
+        server.run_as_root(&cleanup_script(false)).await?.output
+    };
+    Ok(parse_cleanup(&output))
+}
+
+const RUNNING_BUILD: &str = r#"src=$(head -1 {{Directory}}/{{SourceFile}} 2>/dev/null)
+echo "source=$src"
+case "$src" in "dev "*)
+  echo "built=$(git -c safe.directory={{Source}} -C {{Source}} log -1 --format='%cd · %s' --date=format:'%Y-%m-%d %H:%M' "${src#dev }" 2>/dev/null)" ;;
+esac"#;
+
+/// What the server runs, without the rest of [`inspect`]: "release v1.05" or "dev abc1234", and for a dev build the
+/// date and title of its commit. None without Octane-Emulator.
+pub async fn running_build(server: &dyn Server) -> Result<Option<(String, Option<String>)>> {
+    let command = fill(
+        RUNNING_BUILD,
+        &[("Directory", &crate::server::shell_quote(&directory())), ("SourceFile", SOURCE_FILE), ("Source", &crate::server::shell_quote(&source_directory()))],
+    );
+    let values = ScriptValues::parse(&server.run_as_root(&command).await?.output);
+    Ok(values.string("source").map(|source| (source, values.string("built"))))
+}
+
 pub async fn inspect(server: &dyn Server) -> Result<EmulatorState> {
     let command = fill(
         INSPECT,
@@ -1186,6 +1335,50 @@ pub async fn stop_polaris(server: &dyn Server, log: Log<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The script runs on the Linux server (and Windows' bash is the WSL launcher); setting the program's mode is Unix.
+    #[test]
+    #[cfg(unix)]
+    fn cleanup_lists_polaris_leftovers_and_keeps_what_the_emulator_uses() {
+        let root = std::env::temp_dir().join(format!("aio-emulator-cleanup-{}", std::process::id()));
+        let d = root.join("Emulator");
+        for folder in [".git", "Database", "Emulator/target", "Emulator/src", "Emulator/schema", "Emulator/Assets", "Emulator/backups", "Emulator/photos"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["README.md", "Emulator/pom.xml", "Emulator/emulator.polaris", "Emulator/config.example.ini", "Emulator/octane-emulator.source", "Emulator/emulator"] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        std::fs::write(d.join("config.ini"), "db.migrations.backup.directory=backups/database\ncamera.render.assets.figure_dir=./photos/x\n").unwrap();
+        std::fs::write(d.join(PROGRAM), "").unwrap();
+        let run = || {
+            let script = fill(
+                CLEANUP,
+                &[
+                    ("Repository", root.to_str().unwrap()),
+                    ("Directory", d.to_str().unwrap()),
+                    ("apply", "no"),
+                    ("Program", PROGRAM),
+                    ("SourceFile", SOURCE_FILE),
+                    ("SchemaFolder", SCHEMA_FOLDER),
+                    ("AssetsFolder", ASSETS_FOLDER),
+                ],
+            );
+            parse_cleanup(&String::from_utf8(std::process::Command::new("bash").arg("-c").arg(&script).output().unwrap().stdout).unwrap())
+        };
+        // Not executable: Octane-Emulator is not installed, and nothing is looked at.
+        let none = run();
+        let mut perms = std::fs::metadata(d.join(PROGRAM)).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(d.join(PROGRAM), perms).unwrap();
+        let found = run();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(none.stopped.as_deref(), Some("no-program"));
+        let mut paths: Vec<&str> = found.items.iter().map(|(p, _)| p.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, [".git", "Database", "Emulator/emulator.polaris", "Emulator/pom.xml", "Emulator/src", "Emulator/target", "README.md"]);
+        assert_eq!(found.stopped, None);
+        assert_eq!(found.archive, None);
+    }
 
     #[test]
     fn maybe_running_looks_at_the_service_any_jar_and_the_rcon_port() {

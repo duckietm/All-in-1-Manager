@@ -124,6 +124,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::RestartNginx => restart_nginx(job).await,
         Tool::RestartTraefik => restart_traefik(job).await,
         Tool::RestartAll => restart_all(job).await,
+        Tool::CleanupEmulator => cleanup_emulator(job).await,
         Tool::FixVisitorIps => fix_visitor_ips(job).await,
         Tool::FirewallRules => firewall_rules(job).await,
         Tool::EnableFirewall => enable_firewall(job).await,
@@ -1033,6 +1034,79 @@ async fn update_system(job: &Job) -> Result<()> {
     }
     // The dashboard's Operating system row.
     job.check_quietly().await;
+    Ok(())
+}
+
+/// "1.2 MB" for a size in KB.
+fn kb_text(kb: u64) -> String {
+    if kb >= 1024 * 1024 {
+        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
+    } else if kb >= 1024 {
+        format!("{:.1} MB", kb as f64 / 1024.0)
+    } else {
+        format!("{kb} KB")
+    }
+}
+
+async fn cleanup_emulator(job: &Job) -> Result<()> {
+    let server = job.server();
+    let found = emulator::cleanup(server, false, &|_| {}).await?;
+    match found.stopped.as_deref() {
+        Some("polaris") => {
+            let run = job.start_run(&[n("Look in the emulator folder")]);
+            run.done(t("Polaris"));
+            run.result(
+                ResultKind::Warning,
+                t("Polaris still runs this hotel"),
+                t("Migrate it to Octane-Emulator first: the window that opens after logging in, or the Emulator step of the installation. Polaris needs its files until then."),
+            );
+            return Ok(());
+        }
+        Some(_) => {
+            let run = job.start_run(&[n("Look in the emulator folder")]);
+            run.done(t("not installed"));
+            run.result(ResultKind::Warning, t("The emulator is not installed"), t("Run the Emulator step of the installation first."));
+            return Ok(());
+        }
+        None => {}
+    }
+    let folder = emulator::repository();
+    if found.items.is_empty() {
+        let run = job.start_run(&[n("Look in the emulator folder")]);
+        run.done(t("nothing to remove"));
+        run.result(ResultKind::Success, t("The emulator folder is clean"), &tf("{folder} holds only what Octane-Emulator uses.", &[("folder", &folder)]));
+        return Ok(());
+    }
+    const SHOWN: usize = 15;
+    let mut list: Vec<String> = found.items.iter().take(SHOWN).map(|(path, kb)| format!("•  {path}   ({})", kb_text(*kb))).collect();
+    if found.items.len() > SHOWN {
+        list.push(tf("... and {count} more", &[("count", &(found.items.len() - SHOWN).to_string())]));
+    }
+    let message = format!(
+        "{}\n\n{}\n\n{}",
+        tf(
+            "{count} item(s) in {folder} that Octane-Emulator does not use ({size}):",
+            &[("count", &found.items.len().to_string()), ("folder", &folder), ("size", &kb_text(found.total_kb))]
+        ),
+        list.join("\n"),
+        t("They are packed into an archive in /root first, then removed. The program, config.ini, the start script, its schema and Assets, its database copies and the folders the settings name stay. The emulator keeps running."),
+    );
+    if !job.confirm(t("Clean up the emulator folder?"), &message, t("Pack and remove")).await {
+        return Ok(());
+    }
+    let run = job.start_run(&[n("Pack and remove")]);
+    let log = run.logger();
+    let done = emulator::cleanup(server, true, &log).await?;
+    let archive = done.archive.unwrap_or_default();
+    run.done(&tf("{count} removed", &[("count", &done.items.len().to_string())]));
+    run.result(
+        ResultKind::Success,
+        t("The emulator folder is cleaned up"),
+        &tf(
+            "{count} item(s) ({size}) were removed from {folder}. They are kept in {archive}: unpack it with tar -xzf {archive} -C {folder} to get them back, or delete it once the hotel runs well.",
+            &[("count", &done.items.len().to_string()), ("size", &kb_text(done.total_kb)), ("folder", &folder), ("archive", &archive)],
+        ),
+    );
     Ok(())
 }
 

@@ -53,6 +53,7 @@ enum Tool {
     RestartNginx,
     RestartTraefik,
     RestartAll,
+    CleanupEmulator,
     FixVisitorIps,
     FirewallRules,
     EnableFirewall,
@@ -91,6 +92,7 @@ impl Tool {
             Tool::RestartNginx => (n("Restart NGINX"), n("And PHP-FPM (AtomCMS)"), Icon::Globe),
             Tool::RestartTraefik => (n("Restart Traefik"), n("The Docker container on 80/443"), Icon::Swap),
             Tool::RestartAll => (n("Restart all"), n("MariaDB, emulator, NGINX, Traefik"), Icon::Play),
+            Tool::CleanupEmulator => (n("Clean up emulator folder"), n("Polaris' leftovers and other stray files out, packed in an archive in /root first"), Icon::Folder),
             Tool::FixVisitorIps => (n("Fix visitor IPs"), n("The players' real IP behind Cloudflare: Traefik, NGINX and Polaris"), Icon::Globe),
             Tool::FirewallRules => (n("Firewall rules"), n("See, add and remove ufw rules (ports, addresses); SSH stays open for you"), Icon::Shield),
             Tool::EnableFirewall => (n("Enable firewall"), n("ufw on: SSH, 80 and 443 only (the Harden step's rules)"), Icon::Shield),
@@ -141,7 +143,7 @@ impl Tool {
 /// The sections of the page, in order.
 const SECTIONS: [(&str, &[Tool]); 8] = [
     (n("Status"), &[Tool::HealthCheck, Tool::ServerStatus, Tool::EmulatorMonitor, Tool::Terminal]),
-    (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll]),
+    (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll, Tool::CleanupEmulator]),
     (n("Visitors"), &[Tool::FixVisitorIps]),
     (n("Firewall"), &[Tool::FirewallRules, Tool::EnableFirewall, Tool::DisableFirewall]),
     (n("Fail2Ban"), &[Tool::Fail2Ban]),

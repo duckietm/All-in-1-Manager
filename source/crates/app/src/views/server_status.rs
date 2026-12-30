@@ -503,7 +503,8 @@ fn versions(ui: &mut egui::Ui, palette: &Palette, s: &State) {
                         commit += &format!(" ({branch})");
                     }
                     ui.add(egui::Label::new(mono(&commit, palette)).selectable(true));
-                    ui.label(RichText::new(v.build.as_deref().unwrap_or("")).size(12.5));
+                    let dev_build = v.directory == aio_remote::emulator::repository() && v.build.is_none() && v.branch.as_deref() == Some(aio_remote::emulator::DEV_BRANCH);
+                    ui.label(RichText::new(if dev_build { t("dev build") } else { v.build.as_deref().unwrap_or("") }).size(12.5));
                     match s.cells.get(&v.directory) {
                         Some(cell) => {
                             let response = ui.label(RichText::new(&cell.text).size(12.5).color(cell.tone.color(palette)));
@@ -515,7 +516,15 @@ fn versions(ui: &mut egui::Ui, palette: &Palette, s: &State) {
                             ui.label("");
                         }
                     }
-                    ui.label(RichText::new(v.date.as_deref().unwrap_or("")).size(12.5).color(palette.muted));
+                    let date = ui.label(RichText::new(v.date.as_deref().unwrap_or("")).size(12.5).color(palette.muted));
+                    if dev_build && v.date.is_some() {
+                        // Without a title the source folder no longer has the commit, and the date is the build's.
+                        date.on_hover_text(if v.subject.as_deref().is_some_and(|s| !s.is_empty()) {
+                            t("The date of the commit this build was made from.")
+                        } else {
+                            t("When the program was built: the source folder no longer has its commit.")
+                        });
+                    }
                     ui.add(egui::Label::new(RichText::new(v.subject.as_deref().unwrap_or("")).size(12.5).color(palette.muted)).truncate());
                     ui.end_row();
                 }

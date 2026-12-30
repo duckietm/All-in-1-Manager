@@ -474,7 +474,8 @@ puts it in `/var/www/emulator/Emulator` and runs it as a service. On the intro p
     The step names what runs as "the dev build of `abc1234` (date · title)": the commit it was built from, kept in
     `octane-emulator.source`, with that commit's date and title from the source folder. The dashboard's emulator row
     shows the same: `dev @ abc1234 · date`, with the title when you hover it (without that commit in the source folder,
-    the date the program was built).
+    the date the program was built). **Server status** shows it as well: Version `dev build`, the commit, and that date,
+    whose tip says which of the two it is.
 
   The choice is the same as **Settings → Repository branches → Octane-Emulator**: **main** takes the release, **dev**
   builds on the server. **Tools → Update emulator** follows it.

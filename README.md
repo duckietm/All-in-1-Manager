@@ -1780,7 +1780,8 @@ The icons come from the downloaded assets (**Habbo assets** and the Nitro retro 
 `public/habbicons/default/habbicons_spritesheet.png` where `habbicons.json` places it, and its name in the tooltip, the info box and the offer editor (which shows the habbicon of the `habbicon_id` typed); it sorts by that name, and its `item_ids` may be empty or `0`. **New habbicon offer ...** (right-click a page's empty grid or the page) opens the
 habbicons of `habbicons.json` with a price and a search: a click adds an offer named after the habbicon, `item_ids` `0`
 and its `habbicon_id`, at the end of the page (one sold already is marked with its offer). **Change price, amount and HC of the N habbicon offers ...** (the same menus) opens the
-bulk change for every habbicon offer of the page at once. **Delete the N habbicon offers ...** deletes them all (asks first). Undo of a delete
+bulk change for every habbicon offer of the page at once. **Move the N habbicon offers to another page ...** opens the page picker for all of
+them. **Delete the N habbicon offers ...** deletes them all (asks first). Undo of a delete
 sells the same habbicon again, and a copy of a habbicon offer (copy, paste, Ctrl+drag) sells it too. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
 (`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
 (`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the

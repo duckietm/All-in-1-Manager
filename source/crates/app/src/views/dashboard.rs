@@ -123,7 +123,9 @@ impl Dashboard {
             click = Some(Click::Page(Page::Install));
         }
         self.components_card(ui, palette, shared, tools);
-        ui.add_space(18.0);
+        ui.add_space(6.0);
+        manager_version(ui, palette);
+        ui.add_space(12.0);
 
         section(ui, palette, t("ADDONS"));
         if let Some(page) = entry_grid(ui, palette, &addons::entries()) {
@@ -504,6 +506,29 @@ fn camera_line(ui: &mut egui::Ui, palette: &Palette, shared: &Shared, camera: &a
             if ui.small_button(t("Fix")).clicked() {
                 shared.request(Request::Camera(mode));
             }
+        }
+    });
+}
+
+/// This program's version, and what GitHub has: up to date, or a newer one with a link to its download page.
+fn manager_version(ui: &mut egui::Ui, palette: &Palette) {
+    use crate::update;
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(RichText::new(tf("All-in-1 Manager {version}", &[("version", update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
+        match update::newest_seen() {
+            Some(Some(newest)) if update::is_newer(&newest) => {
+                chip(ui, &tf("VERSION {version} AVAILABLE", &[("version", &newest)]), palette.warning_back, palette.warning_text);
+                if ui.link(RichText::new(t("Download page")).size(12.0)).clicked() {
+                    crate::gui::open_url(&update::download_page());
+                }
+            }
+            Some(Some(_)) => {
+                chip(ui, t("UP TO DATE"), palette.success_back, palette.success_text)
+                    .on_hover_text(tf("The newest release on github.com/{repository}.", &[("repository", update::REPOSITORY)]));
+            }
+            // No answer from GitHub (yet), or no release there: only the version.
+            _ => {}
         }
     });
 }

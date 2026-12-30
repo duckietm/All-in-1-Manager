@@ -41,6 +41,10 @@ also has **Follow the system**, the default.
 |---|---|
 | ![Professional look](public/docs/screenshots/professional.png) | ![Dark](public/docs/screenshots/dashboard-dark.png) |
 
+Under that card the dashboard shows this program's own version (**All-in-1 Manager 2.0.41**), with **UP TO DATE** or
+**VERSION x AVAILABLE** and a link to the download page once the startup check has asked GitHub
+(`Octane-Emulator/All-in-1-Manager`); without an answer it shows only the version.
+
 Once you are logged in, the dashboard's **Full server installation** card shows what is on the server: per component
 the build version (the emulator's JAR, Octane's and the renderer's `package.json`), the branch, commit and date of
 its clone, and whether GitHub has something new. That comes from the same `git fetch` as **Tools → Check for

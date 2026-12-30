@@ -91,8 +91,25 @@ pub async fn check() -> Option<Release> {
     latest().await.ok().flatten().filter(|r| is_newer(&r.version))
 }
 
+/// What the last look at GitHub found: None before any answer, then the newest published version (None when the
+/// repository has none). For the dashboard's version line.
+static NEWEST_SEEN: parking_lot::Mutex<Option<Option<String>>> = parking_lot::Mutex::new(None);
+
+/// The newest version GitHub answered with, if it answered yet: `Some(None)` when there is no release.
+pub fn newest_seen() -> Option<Option<String>> {
+    NEWEST_SEEN.lock().clone()
+}
+
 /// The newest published release, newer than this build or not.
 pub async fn latest() -> Result<Option<Release>> {
+    let found = fetch_latest().await;
+    if let Ok(release) = &found {
+        *NEWEST_SEEN.lock() = Some(release.as_ref().map(|r| r.version.clone()));
+    }
+    found
+}
+
+async fn fetch_latest() -> Result<Option<Release>> {
     let url = format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=30");
     let response = client()
         .get(&url)

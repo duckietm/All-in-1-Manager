@@ -16,6 +16,11 @@ echo "memory=$(grep -oE '^MEMORY_MB=[0-9]+|Xmx[0-9]+m' "$d/emulator" 2>/dev/null
 echo "whitelist=$(mariadb -N -e "SELECT value FROM habbo.emulator_settings WHERE \`key\` = 'ws.whitelist'" 2>/dev/null)"
 echo "ram=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
 echo "program=$([ -x "$d/octane-emulator" ] && echo yes)"
-echo "source=$(head -1 "$d/octane-emulator.source" 2>/dev/null)"
+src=$(head -1 "$d/octane-emulator.source" 2>/dev/null)
+echo "source=$src"
+# A dev build: the date and title of the commit it was built from, from the source folder.
+case "$src" in "dev "*)
+  echo "built=$(git -c safe.directory='/var/www/emulator-source' -C '/var/www/emulator-source' log -1 --format='%cd · %s' --date=format:'%Y-%m-%d %H:%M' "${src#dev }" 2>/dev/null)" ;;
+esac
 echo "polaris=$(grep -qs 'jar-with-dependencies' "$d/emulator" && echo yes)"
 echo "zones=$( (timedatectl list-timezones 2>/dev/null || (cd /usr/share/zoneinfo && find [A-Z]* -type f | grep -vE '^(posix|right|Etc/)' | sort)) | tr '\n' ' ')"

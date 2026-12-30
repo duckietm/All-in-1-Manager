@@ -1068,7 +1068,7 @@ async fn update_emulator(job: &Job) -> Result<()> {
     let log = run.logger();
     let old = state.source.clone().unwrap_or_default();
     let installed = emulator::install(server, source, &log).await?;
-    run.done(&installed.version);
+    run.done(&crate::views::emulator::version_label(&installed.version, None));
     // Settings a newer config.example.ini brought, added to config.ini (the values there stay).
     let added = emulator::add_new_settings(server, &log).await?;
     run.done(&if added.is_empty() { t("none").to_string() } else { tf("{count} added", &[("count", &added.len().to_string())]) });

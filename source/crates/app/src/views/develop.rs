@@ -258,7 +258,7 @@ impl InstallStep for DevelopStep {
         ui.done(&dev.url());
 
         let installed = develop::install_emulator(server, source, &log).await?;
-        ui.done(&installed.version);
+        ui.done(&crate::views::emulator::version_label(&installed.version, None));
 
         let (database, copied) = develop::copy_database(server, refresh, &log).await?;
         ui.done(&if copied { tf("{database} copied", &[("database", &database)]) } else { tf("{database} kept", &[("database", &database)]) });

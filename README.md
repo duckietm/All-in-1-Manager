@@ -471,6 +471,8 @@ puts it in `/var/www/emulator/Emulator` and runs it as a service. On the intro p
     together gets a swap file `/swapfile-all-in-1` for the difference (when the disk has room; kept, and switched on
     at boot through `/etc/fstab`, so later builds have it too) and builds with fewer jobs at a time. A server that
     allows no swap (some containers) builds without it and may run out of memory.
+    The step names what runs as "the dev build of `abc1234` (date · title)": the commit it was built from, kept in
+    `octane-emulator.source`, with that commit's date and title from the source folder.
 
   The choice is the same as **Settings → Repository branches → Octane-Emulator**: **main** takes the release, **dev**
   builds on the server. **Tools → Update emulator** follows it.

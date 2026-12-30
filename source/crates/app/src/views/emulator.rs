@@ -202,7 +202,7 @@ pub async fn setup(server: &dyn Server, setup: &Setup, log: &(dyn Fn(&str) + Sen
     emulator::create_account(server, log).await?;
     done(&format!("{} (www-data), {}", emulator::account(), emulator::log_directory()));
     let installed = emulator::install(server, setup.source, log).await?;
-    done(&installed.version);
+    done(&version_label(&installed.version, None));
     emulator::configure(server, credentials.as_ref(), setup.timezone.as_deref(), log).await?;
     done(&format!("{}, config.ini, emulator.service", credentials.as_ref().map(|c| format!("{}@localhost", c.emulator_user)).unwrap_or_default()));
     let started = emulator::start(server, &setup.whitelist, log).await?;
@@ -211,6 +211,18 @@ pub async fn setup(server: &dyn Server, setup: &Setup, log: &(dyn Fn(&str) + Sen
 }
 
 /// The result line of [`setup`].
+/// What runs, for the step's messages: "v1.05" for a release, "the dev build of abc1234 (2026-12-30 13:31 · Fix
+/// pets)" for a dev build, with the commit's date and title when the source folder has it.
+pub fn version_label(source: &str, built: Option<&str>) -> String {
+    if let Some(commit) = source.strip_prefix("dev ") {
+        return match built.filter(|b| !b.trim().is_empty()) {
+            Some(built) => tf("the dev build of {commit} ({built})", &[("commit", commit), ("built", built)]),
+            None => tf("the dev build of {commit}", &[("commit", commit)]),
+        };
+    }
+    source.trim_start_matches("release ").to_string()
+}
+
 pub fn started_message(started: &emulator::EmulatorStartResult) -> String {
     let boot = if started.systemd {
         t("It starts automatically at boot (emulator.service).")
@@ -226,7 +238,7 @@ pub fn started_message(started: &emulator::EmulatorStartResult) -> String {
         "{}{errors}",
         tf(
             "Octane-Emulator {version} on port {port}. {boot} Log: {logs}/emulator.log",
-            &[("version", started.version.trim_start_matches("release ")), ("port", &started.port), ("boot", boot), ("logs", &emulator::log_directory())]
+            &[("version", &version_label(&started.version, None)), ("port", &started.port), ("boot", boot), ("logs", &emulator::log_directory())]
         )
     )
 }
@@ -430,7 +442,7 @@ impl InstallStep for EmulatorStep {
             return Ok(false);
         }
         if state.is_complete() {
-            let version = state.source.as_deref().unwrap_or("").trim_start_matches("release ");
+            let version = version_label(state.source.as_deref().unwrap_or(""), state.built.as_deref());
             ui.detected(
                 ResultKind::Success,
                 t("The emulator is installed and running"),
@@ -438,17 +450,22 @@ impl InstallStep for EmulatorStep {
                     "{} {}",
                     tf(
                         "Octane-Emulator {version} runs as '{account}'{service}.",
-                        &[("version", version), ("account", &emulator::account()), ("service", if state.service_installed { " (emulator.service)" } else { "" })]
+                        &[("version", &version), ("account", &emulator::account()), ("service", if state.service_installed { " (emulator.service)" } else { "" })]
                     ),
                     t("You can skip this step, or update and restart it.")
                 ),
             );
             return Ok(true);
         }
+        let choose = t("Choose where it comes from, the timezone and the whitelist below, then install and start it.");
+        let detail = match state.source.as_deref().filter(|_| state.program) {
+            Some(source) => format!("{} {choose}", tf("Installed: Octane-Emulator {version}.", &[("version", &version_label(source, state.built.as_deref()))])),
+            None => choose.to_string(),
+        };
         ui.detected(
             ResultKind::Info,
             if !state.program { t("The emulator is not installed yet") } else { t("The emulator is installed, but not running") },
-            t("Choose where it comes from, the timezone and the whitelist below, then install and start it."),
+            &detail,
         );
         Ok(false)
     }
@@ -470,6 +487,13 @@ impl InstallStep for EmulatorStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dev_build_names_its_commit() {
+        assert_eq!(version_label("release v1.05", None), "v1.05");
+        assert_eq!(version_label("dev abc1234", None), "the dev build of abc1234");
+        assert_eq!(version_label("dev abc1234", Some("2026-12-30 13:31 · Fix pets")), "the dev build of abc1234 (2026-12-30 13:31 · Fix pets)");
+    }
 
     #[test]
     fn whitelist() {

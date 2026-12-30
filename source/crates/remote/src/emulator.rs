@@ -357,6 +357,8 @@ pub struct EmulatorState {
     pub program: bool,
     /// What it came from: "release v1.05" or "dev <commit>".
     pub source: Option<String>,
+    /// For a dev build, the date and title of the commit it was built from ("2026-12-30 13:31 · Fix pets").
+    pub built: Option<String>,
     /// The start script still runs Polaris (Java): the server has to be migrated.
     pub polaris: bool,
 }
@@ -390,7 +392,12 @@ echo "memory=$(grep -oE '^MEMORY_MB=[0-9]+|Xmx[0-9]+m' "$d/emulator" 2>/dev/null
 echo "whitelist=$(mariadb -N -e "SELECT value FROM habbo.emulator_settings WHERE \`key\` = 'ws.whitelist'" 2>/dev/null)"
 echo "ram=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
 echo "program=$([ -x "$d/{{Program}}" ] && echo yes)"
-echo "source=$(head -1 "$d/{{SourceFile}}" 2>/dev/null)"
+src=$(head -1 "$d/{{SourceFile}}" 2>/dev/null)
+echo "source=$src"
+# A dev build: the date and title of the commit it was built from, from the source folder.
+case "$src" in "dev "*)
+  echo "built=$(git -c safe.directory={{Source}} -C {{Source}} log -1 --format='%cd · %s' --date=format:'%Y-%m-%d %H:%M' "${src#dev }" 2>/dev/null)" ;;
+esac
 echo "polaris=$(grep -qs 'jar-with-dependencies' "$d/emulator" && echo yes)"
 echo "zones=$( (timedatectl list-timezones 2>/dev/null || (cd /usr/share/zoneinfo && find [A-Z]* -type f | grep -vE '^(posix|right|Etc/)' | sort)) | tr '\n' ' ')""#;
 
@@ -404,6 +411,7 @@ pub async fn inspect(server: &dyn Server) -> Result<EmulatorState> {
             ("RunningCheck", &running_check()),
             ("Program", PROGRAM),
             ("SourceFile", SOURCE_FILE),
+            ("Source", &crate::server::shell_quote(&source_directory())),
         ],
     );
     let result = server.run_as_root(&command).await?;
@@ -428,6 +436,7 @@ fn parse_state(output: &str) -> EmulatorState {
         timezones: if zones.is_empty() { vec!["Etc/UTC".to_string()] } else { zones },
         program: values.yes("program"),
         source: values.string("source"),
+        built: values.string("built"),
         polaris: values.yes("polaris"),
     }
 }

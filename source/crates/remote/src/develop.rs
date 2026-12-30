@@ -1,6 +1,6 @@
 //! Addons → Development server: a second hotel on a name of its own (dev.example.com) in /var/www/develop, for trying
-//! out changes without touching the live hotel. It has its own emulator clone and build (service emulator-dev, game
-//! port 3010, RCON 3011, websocket 2097), its own copy of the database (<database>_dev), and its own Octane and
+//! out changes without touching the live hotel. It has its own Octane-Emulator, the release or a dev build (service
+//! emulator-dev, RCON 3011, websocket 2097), its own copy of the database (<database>_dev), and its own Octane and
 //! Octane-Renderer clones and build. It shares the hotel's gamedata to save space: its NGINX site serves
 //! /var/www/develop/gamedata first and the hotel's gamedata for everything not there. Everything the dev emulator
 //! writes (camera photos, badges, profile images, the furniture editor's furnidata) goes to /var/www/develop/gamedata,
@@ -14,9 +14,8 @@ use crate::web_access::{self, WebAccessSettings};
 /// The development server's root: its clones, logs, gamedata overlay and settings live here.
 pub const ROOT: &str = "/var/www/develop";
 pub const SERVICE: &str = "emulator-dev";
-pub const GAME_PORT: &str = "3010";
 pub const RCON_PORT: &str = "3011";
-/// Polaris' websocket and API port of the dev emulator (the hotel's is 2096).
+/// The dev emulator's websocket and API port (the hotel's is 2096).
 pub const WS_PORT: &str = "2097";
 /// The dev copy of Octane CMS: its systemd service and the port its Node server listens on (the hotel's is 3003).
 pub const CMS_SERVICE: &str = "octane-cms-dev";
@@ -34,12 +33,12 @@ fn base_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
 }
 
-/// The dev clone of the emulator repository (/var/www/develop/emulator).
+/// The dev emulator's folder (/var/www/develop/emulator); a Polaris clone there from before is left as it is.
 pub fn emulator_repository() -> String {
     format!("{ROOT}/{}", base_name(&crate::emulator::repository()))
 }
 
-/// The dev emulator's directory, with config.ini and the start script.
+/// The dev emulator's directory, with its program, config.ini and the start script.
 pub fn emulator_directory() -> String {
     format!("{}/Emulator", emulator_repository())
 }
@@ -134,9 +133,9 @@ dev=$(grep -sE '^db.database=' {{Emulator}}/config.ini | cut -d= -f2 | tr -d '[:
 [ -n "$dev" ] || dev="${prod:+${prod}_dev}"
 echo "devdb=$dev"
 [ -n "$dev" ] && echo "devdbthere=$(mariadb -N -e "SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '$dev'" 2>/dev/null)"
-echo "emulator=$([ -f {{Emulator}}/pom.xml ] && echo yes)"
+echo "emulator=$([ -x {{Emulator}}/{{Program}} ] && echo yes)"
 echo "octane=$([ -f {{Octane}}/package.json ] && echo yes)"
-echo "built=$([ -f {{Octane}}/dist/index.html ] && ls {{Emulator}}/target/*-jar-with-dependencies.jar >/dev/null 2>&1 && echo yes)"
+echo "built=$([ -f {{Octane}}/dist/index.html ] && [ -x {{Emulator}}/{{Program}} ] && echo yes)"
 echo "running=$(systemctl is-active --quiet {{Service}} 2>/dev/null && echo yes)"
 echo "hotelcms=$([ -f {{HotelCms}}/.env ] && [ -f {{HotelCms}}/build/index.js ] && [ -f {{HotelCmsUnit}} ] && echo yes)""#;
 
@@ -148,6 +147,7 @@ pub async fn inspect(server: &dyn Server) -> Result<DevelopState> {
             ("SettingsFile", &settings_file()),
             ("HotelEmulator", &crate::emulator::directory()),
             ("Emulator", &emulator_directory()),
+            ("Program", crate::emulator::PROGRAM),
             ("Octane", &dirs.octane),
             ("Service", SERVICE),
             ("HotelCms", crate::octane_cms::directory()),
@@ -175,8 +175,9 @@ fn parse_state(values: &ScriptValues) -> DevelopState {
 
 const CHECK: &str = r#"[ -d /run/systemd/system ] || fail "The development server runs its emulator as the service {{Service}}: this server has no systemd."
 [ -f {{HotelEmulator}}/config.ini ] || fail "The emulator is not set up yet: run the Emulator step first."
+! grep -qs 'jar-with-dependencies' {{HotelEmulator}}/emulator || fail "The hotel still runs Polaris: migrate it to Octane-Emulator first (the window after logging in, or the Emulator step)."
 [ -f {{HotelOctane}}/package.json ] || fail "Octane is not cloned yet: run the Octane steps first."
-for p in {{GamePort}} {{RconPort}} {{WsPort}} ; do
+for p in {{RconPort}} {{WsPort}} ; do
   if ss -Hltn "sport = :$p" 2>/dev/null | grep -q . && ! systemctl is-active --quiet {{Service}}; then
     fail "Port $p, which the development emulator uses, is in use by another program: $(ss -Hltnp "sport = :$p" | grep -oE 'users:\(\("[^"]+"' | head -1 | cut -d'"' -f2)"
   fi
@@ -198,7 +199,6 @@ pub async fn check(server: &dyn Server, address: &str, hotel: &WebAccessSettings
             ("Service", SERVICE),
             ("HotelEmulator", &crate::emulator::directory()),
             ("HotelOctane", &crate::octane::octane()),
-            ("GamePort", GAME_PORT),
             ("RconPort", RCON_PORT),
             ("WsPort", WS_PORT),
             ("Parent", &crate::octane::parent_folder(ROOT)),
@@ -235,12 +235,10 @@ async fn clone(server: &dyn Server, source: &str, target: &str, owner: &str, log
     script::run(server, &script::with_prelude(&body), log, &format!("Cloning {source} to {target} failed"), None).await
 }
 
-/// The dev emulator: a clone of the hotel's emulator repository, owned by the emulator account, built with its JDK.
-/// Returns the built JAR.
-pub async fn clone_and_build_emulator(server: &dyn Server, java_home: &str, log: Log<'_>) -> Result<String> {
-    let owner = format!("{}:www-data", crate::emulator::account());
-    clone(server, &crate::emulator::repository(), &emulator_repository(), &owner, log).await?;
-    crate::emulator::build_in(server, &emulator_directory(), java_home, log).await
+/// The dev emulator: Octane-Emulator's release, or the dev branch built on the server, in the development server's
+/// own folder (owned by the emulator account). The live hotel's program is not touched.
+pub async fn install_emulator(server: &dyn Server, source: crate::emulator::EmulatorSource, log: Log<'_>) -> Result<crate::emulator::Installed> {
+    crate::emulator::install_in(server, source, &emulator_directory(), log).await
 }
 
 /// The dev Octane and Octane-Renderer clones.
@@ -340,15 +338,17 @@ cat > "$sql"
 src={{HotelEmulator}}
 d={{Emulator}}
 db={{Database}}
-[ -f "$d/pom.xml" ] || fail "$d is missing: the emulator clone failed."
+[ -x "$d/{{Program}}" ] || fail "$d/{{Program}} is missing: getting Octane-Emulator failed."
 
-echo "> $d/config.ini: the hotel's, with database $db, game port {{GamePort}}, RCON {{RconPort}}, websocket {{WsPort}}"
+echo "> $d/config.ini: the hotel's, with database $db, RCON {{RconPort}}, websocket {{WsPort}}"
+# A config.ini kept from a Polaris development server is replaced by the hotel's (kept as config.ini.polaris).
+if [ -f "$d/config.ini" ] && [ -f "$d/pom.xml" ] && [ ! -f "$d/config.ini.polaris" ]; then mv "$d/config.ini" "$d/config.ini.polaris"; fi
 [ -f "$d/config.ini" ] || install -m 0640 -o {{Account}} -g www-data "$src/config.ini" "$d/config.ini"
 set_key() {
   if grep -qE "^$1[[:space:]]*=" "$d/config.ini"; then sed -i -E "s#^$1[[:space:]]*=.*#$1=$2#" "$d/config.ini"; else echo "$1=$2" >> "$d/config.ini"; fi
 }
 set_key db.database "$db"
-set_key game.port {{GamePort}}
+set_key db.ssl.mode disable
 set_key rcon.port {{RconPort}}
 set_key ws.port {{WsPort}}
 chown {{Account}}:www-data "$d/config.ini"
@@ -362,7 +362,7 @@ chown {{Account}}:www-data "$d/emulator"
 chmod 755 "$d/emulator"
 
 echo "> /etc/systemd/system/{{Service}}.service"
-sed -E "s#^Description=.*#Description=Polaris emulator (development server)#; s#^WorkingDirectory=.*#WorkingDirectory=$d#; s#^ExecStart=.*#ExecStart=$d/emulator#" \
+sed -E "s#^Description=.*#Description=Octane-Emulator (development server)#; s#^WorkingDirectory=.*#WorkingDirectory=$d#; s#^ExecStart=.*#ExecStart=$d/emulator#" \
   /etc/systemd/system/emulator.service > /etc/systemd/system/{{Service}}.service
 grep -q "^ExecStart=$d/emulator" /etc/systemd/system/{{Service}}.service || fail "emulator.service is missing: run the Emulator step first."
 chmod 644 /etc/systemd/system/{{Service}}.service
@@ -390,17 +390,18 @@ echo "> Starting {{Service}}"
 log={{Logs}}/emulator.log
 [ -f "$log" ] && mv "$log" "$log.$(date +%H%M%S_%d-%m-%Y)"
 systemctl restart {{Service}}
-for i in $(seq 1 300); do
+# It copies the development database and brings it up to date first.
+for i in $(seq 1 900); do
   sleep 2
-  if grep -q 'successfully loaded' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; break; fi
-  if grep -q 'startup was aborted' "$log" 2>/dev/null || ! systemctl is-active --quiet {{Service}}; then
+  if grep -qE 'successfully loaded|the hotel is open' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; break; fi
+  if grep -qE 'startup was aborted|the hotel is not open' "$log" 2>/dev/null || ! systemctl is-active --quiet {{Service}}; then
     [ $i -gt 3 ] || continue
     echo "  --- last lines of $log ---"; tail -25 "$log" 2>/dev/null | sed 's/^/  /'
     fail "The development emulator stopped during startup. See $log."
   fi
-  [ $i -lt 300 ] || fail "The development emulator did not finish loading within 10 minutes. See $log."
+  [ $i -lt 900 ] || fail "The development emulator did not finish loading within 30 minutes. See $log."
 done
-grep -E 'Started (Game|RCON) Server' "$log" | sed 's/^.*| /  /'"#;
+grep -F 'the hotel is open' "$log" | tail -1 | sed 's/^/  /'"#;
 
 /// config.ini (the hotel's with the dev database and ports), the start script and emulator-dev.service, the gamedata
 /// overlay with a copy of the furnidata, the dev settings in the dev database, then starts the dev emulator.
@@ -429,8 +430,8 @@ pub async fn configure_emulator(server: &dyn Server, dev: &WebAccessSettings, ho
         &[
             ("HotelEmulator", &crate::emulator::directory()),
             ("Emulator", &emulator_directory()),
+            ("Program", crate::emulator::PROGRAM),
             ("Database", database),
-            ("GamePort", GAME_PORT),
             ("RconPort", RCON_PORT),
             ("WsPort", WS_PORT),
             ("Account", &crate::emulator::account()),

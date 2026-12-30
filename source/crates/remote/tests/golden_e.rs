@@ -405,9 +405,9 @@ async fn develop_scripts() {
     })
     .await;
     check("develop_check", None, |s| async move { develop::check(&*s, "dev.hotel.example.com", &https(), &log).await }).await;
-    check("develop_emulator", answer(&[("build.sh", "JAR=/var/www/develop/emulator/Emulator/target/Polaris-1.0-jar-with-dependencies.jar\n")]), |s| async move {
-        let jar = develop::clone_and_build_emulator(&*s, "/usr/lib/jvm/java-25-openjdk-amd64", &log).await?;
-        s.note(&format!("jar: {jar}"));
+    check("develop_emulator", answer(&[("releases/latest", "VERSION=v1.05\nCHANGED=yes\n")]), |s| async move {
+        let installed = develop::install_emulator(&*s, aio_remote::emulator::EmulatorSource::Release, &log).await?;
+        s.note(&format!("installed: {installed:?}"));
         Ok(())
     })
     .await;

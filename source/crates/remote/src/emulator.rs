@@ -579,6 +579,7 @@ pub async fn build_in(server: &dyn Server, directory: &str, java_home: &str, log
 }
 
 const INSTALL_RELEASE: &str = r#"d={{Directory}}
+install -d -o {{Account}} -g www-data "$d"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }
@@ -613,6 +614,7 @@ echo "VERSION=$tag"
 echo "CHANGED=yes""#;
 
 const BUILD_DEV: &str = r#"d={{Directory}}
+install -d -o {{Account}} -g www-data "$d"
 src={{Source}}
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=
@@ -680,6 +682,12 @@ pub struct Installed {
 /// Puts Octane-Emulator's program (and its config.example.ini) in [`directory`]: the newest release, checked against
 /// its SHA-256, or the dev branch built with Rust. Nothing is done when it is that version already.
 pub async fn install(server: &dyn Server, source: EmulatorSource, log: Log<'_>) -> Result<Installed> {
+    install_in(server, source, &directory(), log).await
+}
+
+/// [`install`] into another folder (the development server's); a dev build is made in the same
+/// [`source_directory`].
+pub async fn install_in(server: &dyn Server, source: EmulatorSource, directory: &str, log: Log<'_>) -> Result<Installed> {
     let (template, failed) = match source {
         EmulatorSource::Release => (INSTALL_RELEASE, "Downloading Octane-Emulator failed"),
         EmulatorSource::Dev => (BUILD_DEV, "Building Octane-Emulator failed"),
@@ -687,7 +695,7 @@ pub async fn install(server: &dyn Server, source: EmulatorSource, log: Log<'_>) 
     let body = fill(
         template,
         &[
-            ("Directory", &directory()),
+            ("Directory", directory),
             ("Source", &source_directory()),
             ("Account", &account()),
             ("Releases", OCTANE_EMULATOR),

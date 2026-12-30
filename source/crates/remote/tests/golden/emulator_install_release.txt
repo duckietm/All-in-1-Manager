@@ -138,6 +138,7 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 d=/var/www/emulator/Emulator
+install -d -o emulator -g www-data "$d"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 command -v curl >/dev/null 2>&1 || { apt_update; apt-get install -y curl ca-certificates; }

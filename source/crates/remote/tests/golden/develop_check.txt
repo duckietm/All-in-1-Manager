@@ -139,8 +139,9 @@ load_cloudflare_ranges() {
 }
 [ -d /run/systemd/system ] || fail "The development server runs its emulator as the service emulator-dev: this server has no systemd."
 [ -f /var/www/emulator/Emulator/config.ini ] || fail "The emulator is not set up yet: run the Emulator step first."
+! grep -qs 'jar-with-dependencies' /var/www/emulator/Emulator/emulator || fail "The hotel still runs Polaris: migrate it to Octane-Emulator first (the window after logging in, or the Emulator step)."
 [ -f /var/www/Octane/package.json ] || fail "Octane is not cloned yet: run the Octane steps first."
-for p in 3010 3011 2097 ; do
+for p in 3011 2097 ; do
   if ss -Hltn "sport = :$p" 2>/dev/null | grep -q . && ! systemctl is-active --quiet emulator-dev; then
     fail "Port $p, which the development emulator uses, is in use by another program: $(ss -Hltnp "sport = :$p" | grep -oE 'users:\(\("[^"]+"' | head -1 | cut -d'"' -f2)"
   fi

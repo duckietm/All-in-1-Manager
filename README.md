@@ -521,7 +521,7 @@ disconnect). Choose the release or the dev branch, then **Migrate emulator**:
 The database and the CMS are not touched otherwise. The Emulator step of **Install New Server** does the same when it
 finds Polaris. To go back by hand: `systemctl stop emulator`, put the `*.polaris` files back, `systemctl daemon-reload`
 and start it (the database has been migrated by then: restore the copy in `backups/database` if Polaris refuses it).
-The **Development server** addon still builds Polaris for its own copy of the hotel.
+The **Development server** addon needs the migration too: it runs Octane-Emulator as well.
 
 ### Step 9 – Web access: Docker and Traefik
 
@@ -836,8 +836,8 @@ Every install step first checks the server and shows what it found:
 | PHP | all packages installed, PHP ≥ 8.5.12 and PHP-FPM running | **Skip (already installed)** · Reinstall / upgrade |
 | MariaDB | 12.3 from mariadb.org running on 0.0.0.0, users and `habbo` exist, and the saved cms password works | **Skip (already installed)** · Reinstall / upgrade |
 | Node.js | Node.js 26 from NodeSource, Yarn and Composer in `/usr/bin` | **Skip (already installed)** · Reinstall / upgrade |
-| Polaris / Octane / Renderer | the folder is a clone of that repository, on the branch picked under **Branch** | **Skip (already installed)** · Update (git pull) |
-| Emulator | JDK 25, the `emulator` account, a built JAR, `config.ini`, and the emulator running | **Skip (already installed)** · Rebuild and restart |
+| Octane / Renderer | the folder is a clone of that repository, on the branch picked under **Branch** | **Skip (already installed)** · Update (git pull) |
+| Emulator | the `emulator` account, `octane-emulator`, `config.ini`, and the emulator running (a server still on Polaris is migrated) | **Skip (already installed)** · Install again and restart |
 | Web access | Docker from download.docker.com running, the Traefik container running, the hotel site on 127.0.0.1:85 | **Skip (already installed)** · Set up again |
 | Harden | ufw active with deny incoming and no 3306 rule, the TCP settings in `/etc/sysctl.conf`, `ws.whitelist` = the hotel's address and `ws.ip.header` = `X-Forwarded-For`; with Cloudflare also `ws.ip.header.trusted` and NGINX's real-IP file with Cloudflare's ranges | **Skip (already installed)** · Apply again |
 | SSH login | sshd -T says no password and no keyboard-interactive login | **Skip (already installed)** · Apply again |
@@ -1148,8 +1148,8 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
 
 | Part | Development server | Live hotel |
 |------|--------------------|------------|
-| Emulator | `/var/www/develop/emulator` (its own clone and build), service `emulator-dev` | `/var/www/emulator`, service `emulator` |
-| Ports | game 3010, RCON 3011, websocket/API **2097** | 3000, 3001, 2096 |
+| Emulator | `/var/www/develop/emulator/Emulator/octane-emulator` (its own Octane-Emulator), service `emulator-dev` | `/var/www/emulator/Emulator`, service `emulator` |
+| Ports | RCON 3011, websocket/API **2097** | 30001, 2096 |
 | Database | `<database>_dev`, a copy of the hotel's | `<database>` |
 | Octane | `/var/www/develop/Octane` and `Octane-Renderer` (own clones and build) | `/var/www/Octane`, `/var/www/Octane-Renderer` |
 | Logs | `/var/www/develop/logs/emulator.log` | `/var/log/emu/emulator.log` |
@@ -1167,9 +1167,16 @@ without touching the live hotel. Everything lives in **`/var/www/develop`**:
   address), with Octane's own login screen (no CMS) and `socket.url` `wss://dev.example.com/ws`.
 - Applying again keeps the clones, the database and the configuration and restarts `emulator-dev`. Tick **Copy the
   hotel's database and furnidata again** for a fresh copy (the dev database is replaced).
-- Working on it: `cd /var/www/develop/emulator/Emulator && ./build.sh && systemctl restart emulator-dev`, and
-  `cd /var/www/develop/Octane && ./build.sh` for the client. The dev clones have the hotel's `origin`, so `git pull`
-  and your own branches work as usual.
+- **Its emulator** is chosen on the addon's page: **the newest release** of Octane-Emulator, or **the dev branch, built on
+  the server** (in `/var/www/emulator-source`, as for the hotel). It starts with the setting of **Settings → Repository
+  branches**, but the choice only changes the development server: the hotel keeps its own program, so you can try the
+  dev branch on the dev hotel while the live one runs the release. Applying again fetches a newer release or dev commit.
+  Its `config.ini` is the hotel's, with the dev database, `db.ssl.mode=disable`, `rcon.port=3011` and `ws.port=2097`; a
+  `config.ini` left from a Polaris development server is kept as `config.ini.polaris`. On its first start it copies and
+  migrates the dev database, like the hotel's emulator. The hotel must run Octane-Emulator itself first (migrate it).
+- Working on it: `cd /var/www/develop/Octane && ./build.sh` for the client, and `systemctl restart emulator-dev` after
+  changing the dev `config.ini`. The dev clones have the hotel's `origin`, so `git pull` and your own branches work as
+  usual.
 - **Remove the development server** stops and removes `emulator-dev`, the NGINX site and the Traefik route; tick
   **Also delete** to remove `/var/www/develop` and the dev database too.
 - **With Octane CMS** (when the hotel runs Octane CMS; on by default for a new development server): a copy of the

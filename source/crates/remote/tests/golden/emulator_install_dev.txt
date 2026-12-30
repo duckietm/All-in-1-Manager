@@ -138,6 +138,7 @@ load_cloudflare_ranges() {
   echo "  $(echo "$ranges" | grep -c .) ranges"
 }
 d=/var/www/emulator/Emulator
+install -d -o emulator -g www-data "$d"
 src=/var/www/emulator-source
 echo "> Build tools (build-essential, pkg-config, git)"
 missing=

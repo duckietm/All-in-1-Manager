@@ -143,15 +143,17 @@ cat > "$sql"
 src=/var/www/emulator/Emulator
 d=/var/www/develop/emulator/Emulator
 db=habbo_dev
-[ -f "$d/pom.xml" ] || fail "$d is missing: the emulator clone failed."
+[ -x "$d/octane-emulator" ] || fail "$d/octane-emulator is missing: getting Octane-Emulator failed."
 
-echo "> $d/config.ini: the hotel's, with database $db, game port 3010, RCON 3011, websocket 2097"
+echo "> $d/config.ini: the hotel's, with database $db, RCON 3011, websocket 2097"
+# A config.ini kept from a Polaris development server is replaced by the hotel's (kept as config.ini.polaris).
+if [ -f "$d/config.ini" ] && [ -f "$d/pom.xml" ] && [ ! -f "$d/config.ini.polaris" ]; then mv "$d/config.ini" "$d/config.ini.polaris"; fi
 [ -f "$d/config.ini" ] || install -m 0640 -o emulator -g www-data "$src/config.ini" "$d/config.ini"
 set_key() {
   if grep -qE "^$1[[:space:]]*=" "$d/config.ini"; then sed -i -E "s#^$1[[:space:]]*=.*#$1=$2#" "$d/config.ini"; else echo "$1=$2" >> "$d/config.ini"; fi
 }
 set_key db.database "$db"
-set_key game.port 3010
+set_key db.ssl.mode disable
 set_key rcon.port 3011
 set_key ws.port 2097
 chown emulator:www-data "$d/config.ini"
@@ -165,7 +167,7 @@ chown emulator:www-data "$d/emulator"
 chmod 755 "$d/emulator"
 
 echo "> /etc/systemd/system/emulator-dev.service"
-sed -E "s#^Description=.*#Description=Polaris emulator (development server)#; s#^WorkingDirectory=.*#WorkingDirectory=$d#; s#^ExecStart=.*#ExecStart=$d/emulator#" \
+sed -E "s#^Description=.*#Description=Octane-Emulator (development server)#; s#^WorkingDirectory=.*#WorkingDirectory=$d#; s#^ExecStart=.*#ExecStart=$d/emulator#" \
   /etc/systemd/system/emulator.service > /etc/systemd/system/emulator-dev.service
 grep -q "^ExecStart=$d/emulator" /etc/systemd/system/emulator-dev.service || fail "emulator.service is missing: run the Emulator step first."
 chmod 644 /etc/systemd/system/emulator-dev.service
@@ -193,17 +195,18 @@ echo "> Starting emulator-dev"
 log=/var/www/develop/logs/emulator.log
 [ -f "$log" ] && mv "$log" "$log.$(date +%H%M%S_%d-%m-%Y)"
 systemctl restart emulator-dev
-for i in $(seq 1 300); do
+# It copies the development database and brings it up to date first.
+for i in $(seq 1 900); do
   sleep 2
-  if grep -q 'successfully loaded' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; break; fi
-  if grep -q 'startup was aborted' "$log" 2>/dev/null || ! systemctl is-active --quiet emulator-dev; then
+  if grep -qE 'successfully loaded|the hotel is open' "$log" 2>/dev/null; then echo "  loaded after $((i * 2)) seconds"; break; fi
+  if grep -qE 'startup was aborted|the hotel is not open' "$log" 2>/dev/null || ! systemctl is-active --quiet emulator-dev; then
     [ $i -gt 3 ] || continue
     echo "  --- last lines of $log ---"; tail -25 "$log" 2>/dev/null | sed 's/^/  /'
     fail "The development emulator stopped during startup. See $log."
   fi
-  [ $i -lt 300 ] || fail "The development emulator did not finish loading within 10 minutes. See $log."
+  [ $i -lt 900 ] || fail "The development emulator did not finish loading within 30 minutes. See $log."
 done
-grep -E 'Started (Game|RCON) Server' "$log" | sed 's/^.*| /  /'
+grep -F 'the hotel is open' "$log" | tail -1 | sed 's/^/  /'
 --- stdin
 -- The places the emulator writes: the development server's gamedata.
 UPDATE emulator_settings SET `value` = CONCAT('/var/www/develop/gamedata', SUBSTRING(`value`, CHAR_LENGTH('/var/www/gamedata') + 1)) WHERE (`value` = '/var/www/gamedata' OR LEFT(`value`, CHAR_LENGTH('/var/www/gamedata/')) = '/var/www/gamedata/') AND `key` IN ('imager.location.output.camera', 'imager.location.output.thumbnail', 'imager.location.output.badges', 'profile.images.location', 'items.furnidata.path');

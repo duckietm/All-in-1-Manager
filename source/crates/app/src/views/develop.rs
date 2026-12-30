@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use aio_remote::emulator::EmulatorSource;
 use aio_remote::{develop, emulator, fail, octane, web_access, Server};
 use async_trait::async_trait;
 use eframe::egui;
@@ -33,8 +34,10 @@ struct Form {
     cms: bool,
     /// The hotel runs Octane CMS, so the development server can have a copy.
     hotel_cms: bool,
-    /// What the hotel lacks for a development server (Polaris, Octane, Octane-Renderer, ...): set up is refused.
+    /// What the hotel lacks for a development server (the emulator, Octane, Octane-Renderer, ...): set up is refused.
     missing: Vec<String>,
+    /// Where the dev emulator comes from; None until the page has read the Settings choice.
+    source: Option<EmulatorSource>,
 }
 
 /// The hotel parts a development server is made from that are not installed: the step cannot run until they are.
@@ -44,11 +47,10 @@ async fn missing_parts(server: &dyn Server, web_ready: bool) -> anyhow::Result<V
         missing.push(t("Web access (Traefik)").to_string());
     }
     let emu = emulator::inspect(server).await?;
-    if !emu.repository_present || emu.jar.is_none() || !emu.config_present {
-        missing.push(tf("Polaris, installed and built ({path})", &[("path", &emulator::directory())]));
-    }
-    if emu.java_home.is_none() {
-        missing.push(t("Java 25 (the Emulator step)").to_string());
+    if emu.needs_migration() {
+        missing.push(t("Octane-Emulator: the hotel still runs Polaris, migrate it first").to_string());
+    } else if !emu.program || !emu.config_present {
+        missing.push(tf("Octane-Emulator, installed ({path})", &[("path", &emulator::directory())]));
     }
     let client = octane::inspect(server).await?;
     if !client.octane_present || !client.built {
@@ -118,7 +120,7 @@ impl InstallStep for DevelopStep {
                 &[("root", develop::ROOT)],
             ),
             bullets: vec![
-                tf("Emulator: its own clone and build, the service {service} (game port {game}, RCON {rcon}, websocket {ws}).", &[("service", develop::SERVICE), ("game", develop::GAME_PORT), ("rcon", develop::RCON_PORT), ("ws", develop::WS_PORT)]),
+                tf("Emulator: its own Octane-Emulator (the release, or the dev branch built on the server), the service {service} (RCON {rcon}, websocket {ws}).", &[("service", develop::SERVICE), ("rcon", develop::RCON_PORT), ("ws", develop::WS_PORT)]),
                 t("Database: a copy of the hotel's (<database>_dev); the live database is never changed.").into(),
                 t("Octane: its own clone and build, with the hotel's configuration on the dev name and its own login screen.").into(),
                 tf("Gamedata: {root}/gamedata first, then the hotel's. Camera photos, badges, profile images and the furniture editor's furnidata go to {root}/gamedata.", &[("root", develop::ROOT)]),
@@ -129,7 +131,7 @@ impl InstallStep for DevelopStep {
     }
 
     fn checks(&self) -> Vec<String> {
-        [n("Check the server"), n("Emulator (clone and build)"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Octane CMS"), n("Website and Traefik"), n("Test")]
+        [n("Check the server"), n("Get Octane-Emulator"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Octane CMS"), n("Website and Traefik"), n("Test")]
             .iter()
             .map(|c| t(c).to_string())
             .collect()
@@ -145,6 +147,14 @@ impl InstallStep for DevelopStep {
             field_label(ui, palette, t("The development server's name"));
             text_box(ui, &mut form.address, "dev.example.com", 380.0, 253);
             hint(ui, palette, t("A name of its own with a DNS record that points at this server, like the hotel's address."));
+            field_label(ui, palette, t("Where the emulator comes from"));
+            let mut source = form.source.unwrap_or_else(crate::views::emulator::chosen_source);
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut source, EmulatorSource::Release, t("The newest release (recommended)"));
+                ui.radio_value(&mut source, EmulatorSource::Dev, t("The dev branch, built on the server"));
+            });
+            form.source = Some(source);
+            hint(ui, palette, t("The live hotel keeps its own emulator: this only changes the development server's."));
             ui.add_enabled_ui(form.hotel_cms, |ui| ui.checkbox(&mut form.cms, t("With Octane CMS (a copy of the hotel's, Octane on /client/)")));
             if !form.hotel_cms {
                 hint(ui, palette, t("Only with Octane CMS on the hotel (Addons → CMS → Octane CMS)."));
@@ -213,9 +223,10 @@ impl InstallStep for DevelopStep {
     }
 
     async fn run(&self, server: Arc<dyn Server>, ui: StepUi) -> anyhow::Result<StepOutcome> {
-        let (on, address, refresh, everything, cms) = {
+        let (on, address, refresh, everything, cms, source) = {
             let form = self.form.lock();
-            (form.on, form.address.clone(), form.refresh, form.everything, form.cms && form.hotel_cms)
+            let source = form.source.unwrap_or_else(crate::views::emulator::chosen_source);
+            (form.on, form.address.clone(), form.refresh, form.everything, form.cms && form.hotel_cms, source)
         };
         let log = ui.logger();
         let server = server.as_ref();
@@ -242,14 +253,12 @@ impl InstallStep for DevelopStep {
         if !missing.is_empty() {
             fail!("{}", missing_message(&missing));
         }
-        let emu = emulator::inspect(server).await?;
-        let Some(java_home) = emu.java_home.clone() else { fail!("{}", t("Java is not installed yet: run the Emulator step first.")) };
         let dev = develop::dev_site(&address, &hotel, cms);
         develop::check(server, &address, &hotel, &log).await?;
         ui.done(&dev.url());
 
-        let jar = develop::clone_and_build_emulator(server, &java_home, &log).await?;
-        ui.done(jar.rsplit('/').next().unwrap_or(&jar));
+        let installed = develop::install_emulator(server, source, &log).await?;
+        ui.done(&installed.version);
 
         let (database, copied) = develop::copy_database(server, refresh, &log).await?;
         ui.done(&if copied { tf("{database} copied", &[("database", &database)]) } else { tf("{database} kept", &[("database", &database)]) });

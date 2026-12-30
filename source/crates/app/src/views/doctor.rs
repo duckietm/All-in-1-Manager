@@ -215,10 +215,12 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
         (Service::Running, false) => lines.push(line(
             Status::Warning,
             t("Emulator"),
-            t("Running, but port 3000 does not answer: it may still be loading, or it is stuck.").into(),
+            tf("Running, but port {port} does not answer: it may still be loading, or it is stuck.", &[("port", &facts.emulator_port_number.to_string())]),
             Some(Fix::RestartEmulator),
         )),
-        (Service::Running, true) => lines.push(line(Status::Ok, t("Emulator"), t("Running; port 3000 answers.").into(), None)),
+        (Service::Running, true) => {
+            lines.push(line(Status::Ok, t("Emulator"), tf("Running; port {port} answers.", &[("port", &facts.emulator_port_number.to_string())]), None))
+        }
         (state, _) => service(&mut lines, t("Emulator"), state, Some(Fix::RestartEmulator)),
     }
     service(&mut lines, "MariaDB", facts.mariadb, Some(Fix::RestartMariaDb));

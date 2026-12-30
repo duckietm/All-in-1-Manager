@@ -30,6 +30,8 @@ impl Service {
 pub struct Facts {
     pub emulator: Service,
     pub emulator_port: bool,
+    /// The websocket port checked: `ws.port` in `emulator_settings`, else in config.ini, else 2096.
+    pub emulator_port_number: u16,
     pub mariadb: Service,
     pub nginx: Service,
     pub php_fpm: Service,
@@ -87,7 +89,15 @@ unit() {
   fi
 }
 echo "emulator=$(unit emulator)"
-echo "emulator_port=$(ss -Hltn 'sport = :3000' 2>/dev/null | grep -q . && echo yes)"
+# The websocket port the emulator listens on: the hotel's own setting goes first, as the emulator reads it.
+emu={{Emulator}}
+emudb=$(grep -sE '^db.database=' "$emu/config.ini" | cut -d= -f2 | tr -d '[:space:]')
+port=
+[ -n "$emudb" ] && port=$(mariadb -N "$emudb" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'ws.port'" 2>/dev/null | tr -d '[:space:]')
+[ -n "$port" ] || port=$(grep -sE '^ws.port=' "$emu/config.ini" | cut -d= -f2 | tr -d '[:space:]')
+case "$port" in ''|*[!0-9]*) port=2096 ;; esac
+echo "emulator_port_number=$port"
+echo "emulator_port=$(ss -Hltn "sport = :$port" 2>/dev/null | grep -q . && echo yes)"
 echo "mariadb=$(unit mariadb)"
 echo "nginx=$(unit nginx)"
 echo "php=$(unit php8.5-fpm)"
@@ -151,6 +161,7 @@ true"#;
 pub fn script() -> String {
     SCRIPT
         .replace("{{HotelPort}}", web_access::NGINX_PORT)
+        .replace("{{Emulator}}", &crate::server::shell_quote(&crate::emulator::directory()))
         .replace("{{TraefikDirectory}}", web_access::traefik_directory())
         .replace("{{HotelSiteFile}}", crate::hotel_site::file())
         .replace("{{Backups}}", &server_tools::backup_directory())
@@ -165,6 +176,7 @@ pub fn parse(output: &str) -> Facts {
     Facts {
         emulator: Service::parse(v.get("emulator")),
         emulator_port: v.yes("emulator_port"),
+        emulator_port_number: v.get("emulator_port_number").and_then(|p| p.trim().parse().ok()).unwrap_or(2096),
         mariadb: Service::parse(v.get("mariadb")),
         nginx: Service::parse(v.get("nginx")),
         php_fpm: Service::parse(v.get("php")),
@@ -231,6 +243,9 @@ mod tests {
              ufw_installed=yes\nufw=yes\nntp=yes\n",
         );
         assert_eq!(facts.emulator, Service::Running);
+        // Without a ws.port anywhere, the emulator's own default.
+        assert_eq!(facts.emulator_port_number, 2096);
+        assert_eq!(parse("emulator_port_number=3096\n").emulator_port_number, 3096);
         assert_eq!(facts.fail2ban, Service::Missing);
         assert_eq!(facts.traefik_running, Some(true));
         assert_eq!(facts.crowdsec_running, None);

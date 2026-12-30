@@ -90,7 +90,7 @@ the file that has the key, else next to `socket.url`; its comments and layout st
 ## Quick start
 
 1. Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or, for a Mac,
-   `all-in-1-manager-macos.zip` from the [releases](https://github.com/duckietm/All-in-1-Manager/releases) and start
+   `all-in-1-manager-macos.zip` from the [releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases) and start
    it (on Linux: `chmod +x` first; on a Mac see [macOS](#macos) the first time).
 2. Log in to your server: its address, `root` (or a user with sudo) and the password or an SSH key.
    The login remembers the last server and the user of each server. With a password, **Remember the password on
@@ -142,7 +142,7 @@ replacing the app keeps them; **Settings** can put `Habbo_Assets` anywhere else.
 **On your computer** (Windows 10/11 x64, Linux x64 or macOS 11+ on Apple silicon or Intel): nothing. The installer
 is one file (on a Mac one app), with everything it needs inside (fonts, the client images for Deploy Assets).
 Download `all-in-1-manager-windows-x64.exe`, `all-in-1-manager-linux-x64` or `all-in-1-manager-macos.zip` from the
-[releases](https://github.com/duckietm/All-in-1-Manager/releases), or [build it](#building). On Linux it needs a
+[releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases), or [build it](#building). On Linux it needs a
 desktop (X11 or Wayland) and OpenGL. On a Mac see [macOS](#macos) for the first start.
 
 **The server**: a fresh Ubuntu Server (22.04 or newer) or Debian (12 or newer) machine you can reach over SSH as
@@ -2499,13 +2499,16 @@ recorded.
 
 ## Updating the installer itself
 
+**Moved to Octane-Emulator.** The repository is now `Octane-Emulator/All-in-1-Manager` (it was
+`duckietm/All-in-1-Manager`); GitHub sends the old address on to the new one, so older versions still find updates.
+
 **Renamed from All-in-1 Installer.** The repository was `duckietm/All-in-1-installer` and the program
 `all-in-1-installer`. Releases carry only the new names (`all-in-1-manager-windows-x64.exe` / `-linux-x64`), so a
 version from before the rename no longer finds an update: download the All-in-1 Manager by hand once. Its settings stay: the `configuration`
 folder next to the program, or `All-in-1 Installer\configuration` in the user's data folder while that one exists;
 files the installer wrote on a server are recognised by both names, and the old history files are still read.
 
-The program checks at startup whether a newer release of <https://github.com/duckietm/All-in-1-Manager> is out
+The program checks at startup whether a newer release of <https://github.com/Octane-Emulator/All-in-1-Manager> is out
 (releases tagged `rust-v<version>`). When there is one, it says what is new and offers **Update and restart**: the
 release file is downloaded next to the running program, the running one is renamed to `<name>.old`, the new one takes
 its place under the same name, and the program starts again. **Later** keeps the version you have; the question comes

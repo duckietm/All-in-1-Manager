@@ -855,6 +855,7 @@
   "Delete the ticked offers?": "Poistetaanko valitut tarjoukset?",
   "Delete the votes.": "Poista äänet.",
   "Delete the voucher": "Poista lahjakoodi",
+  "Delete the {count} habbicon offers ...": "Poista {count} habbicon-tarjousta ...",
   "Delete them": "Poista ne",
   "Delete ticked ({count})": "Poista valitut ({count})",
   "Delete voucher": "Poista lahjakoodi",

@@ -855,6 +855,7 @@
   "Delete the ticked offers?": "Supprimer les offres cochées ?",
   "Delete the votes.": "Supprimer les votes.",
   "Delete the voucher": "Supprimer le bon",
+  "Delete the {count} habbicon offers ...": "Supprimer les {count} offres de habbicon ...",
   "Delete them": "Les supprimer",
   "Delete ticked ({count})": "Supprimer les cochées ({count})",
   "Delete voucher": "Supprimer le bon",

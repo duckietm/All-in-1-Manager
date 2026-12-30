@@ -693,6 +693,20 @@ async fn chat_style_links(session: &SqlSession, database: &str, cat: Catalogue, 
     links
 }
 
+/// The habbicons these offers sell: (offer id, habbicon_id). Empty without the column.
+async fn habbicon_links(session: &SqlSession, database: &str, cat: Catalogue, offers: &[i64]) -> Vec<(i64, i64)> {
+    if cat != Catalogue::Normal {
+        return Vec::new();
+    }
+    let mut links = Vec::new();
+    for chunk in offers.chunks(500) {
+        let sql = format!("SELECT id, habbicon_id FROM {} WHERE habbicon_id > 0 AND id IN ({})", cat.items(database), vec!["?"; chunk.len()].join(", "));
+        let Ok(rows) = session.select(&sql, chunk.iter().map(|id| SqlValue::Int(*id)).collect()).await else { return Vec::new() };
+        links.extend(rows.iter().map(|row| (int(row.first()), int(row.get(1)))));
+    }
+    links
+}
+
 /// The statements that clear the links of deleted offers: one per chat_bubbles row, so each changes one row.
 fn unlink_statements(database: &str, links: &[(i64, u32)]) -> Vec<(String, Vec<SqlValue>)> {
     let sql = format!("UPDATE {}.chat_bubbles SET catalog_item_id = 0 WHERE `type` = ? AND catalog_item_id = ?", quote(database));
@@ -815,6 +829,7 @@ pub async fn delete_page(session: &SqlSession, database: &str, cat: Catalogue, i
     let links = chat_style_links(session, database, cat, &offers).await;
     let mut snapshot = snapshot_of(session, database, cat, &[id], &offers).await;
     journal::mark_chat_styles(&mut snapshot, &links);
+    journal::mark_habbicons(&mut snapshot, &habbicon_links(session, database, cat, &offers).await);
     let mut statements = vec![
         (format!("DELETE FROM {} WHERE page_id = ?", cat.items(database)), vec![SqlValue::Int(id)]),
         (format!("DELETE FROM {} WHERE id = ?", cat.pages(database)), vec![SqlValue::Int(id)]),
@@ -1604,6 +1619,7 @@ pub async fn delete_offers(session: &SqlSession, database: &str, cat: Catalogue,
     statements.extend(unlink_statements(database, &links));
     let mut snapshot = snapshot_of(session, database, cat, &[], ids).await;
     journal::mark_chat_styles(&mut snapshot, &links);
+    journal::mark_habbicons(&mut snapshot, &habbicon_links(session, database, cat, ids).await);
     let changed = session.execute(&statements).await?.0.saturating_sub(links.len() as u64);
     record(session, database, &format!("Deleted {} offers", ids.len()), snapshot).await;
     Ok(changed)
@@ -2036,11 +2052,18 @@ pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, 
     // In the order they were dragged.
     let dragged: Vec<Offer> = ids.iter().filter_map(|id| dragged.iter().find(|o| o.id == *id).cloned()).collect();
     let mut inserted = Vec::new();
+    // A copy of a habbicon offer sells the same habbicon.
+    let habbicons = if copy { habbicon_links(session, database, cat, ids).await } else { Vec::new() };
     let placed: Vec<i64> = if copy {
         for offer in &dragged {
             let copy = copy_of(offer, page_id);
             match save_offer_quietly(session, database, cat, &copy).await {
-                Ok(id) => inserted.push(id),
+                Ok(id) => {
+                    inserted.push(id);
+                    if let Some((_, habbicon)) = habbicons.iter().find(|(o, _)| *o == offer.id) {
+                        let _ = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(*habbicon), SqlValue::Int(id)])]).await;
+                    }
+                }
                 Err(error) => {
                     let _ = session.execute(&undo_statements(database, cat, &PlaceUndo { inserted, ..PlaceUndo::default() })).await;
                     return Err(error);

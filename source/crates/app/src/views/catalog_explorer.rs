@@ -2766,6 +2766,10 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                     actions.push(Action::OpenOfferChange { ids: habbicons.clone(), page: page_id });
                     ui.close_menu();
                 }
+                if chat_style && !habbicons.is_empty() && ui.button(tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::DeleteOffers { ids: habbicons.clone(), page: page_id });
+                    ui.close_menu();
+                }
             });
         }
         if hovered_before.is_none() {
@@ -3540,7 +3544,8 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
         pick(ui, t("New habbicon offer ..."), Action::OpenHabbiconPicker(id));
         let habbicons = habbicon_offers(s, id);
         if !habbicons.is_empty() {
-            pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons, page: id });
+            pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons.clone(), page: id });
+            pick(ui, &tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::DeleteOffers { ids: habbicons, page: id });
         }
     }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {

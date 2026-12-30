@@ -828,9 +828,36 @@ fn update_captions(updates: &[RepositoryUpdate], images: &[ImageStatus], directo
     captions
 }
 
+/// The commit and date a dev build of the emulator was built from, out of [`RepositoryUpdate::built`]
+/// ("abc1234  2026-12-01 10:20  title"); the date is missing when the source folder no longer has the commit.
+fn built_from(update: &RepositoryUpdate) -> Option<(String, Option<String>)> {
+    let built = update.built.as_deref()?;
+    let mut words = built.split_whitespace();
+    let commit = words.next()?.to_string();
+    let date = match (words.next(), words.next()) {
+        (Some(day), Some(time)) if day.len() == 10 && day.as_bytes()[4] == b'-' => Some(format!("{day} {time}")),
+        _ => None,
+    };
+    Some((commit, date))
+}
+
+/// "abc1234 of 2026-12-01 10:20", or the commit alone without a date.
+fn built_text(commit: &str, date: Option<&str>) -> String {
+    match date {
+        Some(date) => tf("{commit} of {date}", &[("commit", commit), ("date", date)]),
+        None => commit.to_string(),
+    }
+}
+
 fn clone_caption(description: &str, clones: &[&RepositoryUpdate]) -> String {
     if clones.is_empty() {
         return description.to_string();
+    }
+    // A dev build of the emulator: which commit runs, before the rest.
+    if let Some((commit, date)) = clones.iter().find_map(|c| built_from(c)) {
+        let plain: Vec<RepositoryUpdate> = clones.iter().map(|c| RepositoryUpdate { built: None, ..(*c).clone() }).collect();
+        let rest = clone_caption(description, &plain.iter().collect::<Vec<_>>());
+        return tf("dev build {built}, {rest}", &[("built", &built_text(&commit, date.as_deref())), ("rest", &rest)]);
     }
     let behind: i32 = clones.iter().map(|c| c.behind).sum();
     let behind_text = behind.to_string();
@@ -855,8 +882,8 @@ fn updates_line(updates: &[RepositoryUpdate]) -> (String, bool) {
     if !behind.is_empty() {
         let list = behind
             .iter()
-            .map(|u| match u.built.as_deref().and_then(|b| b.split_whitespace().next()) {
-                Some(commit) => format!("{} {} on {} since {commit}", u.name, u.behind, u.counted().unwrap_or_default()),
+            .map(|u| match built_from(u) {
+                Some((commit, date)) => format!("{} {} on {} since {}", u.name, u.behind, u.counted().unwrap_or_default(), built_text(&commit, date.as_deref())),
                 None => format!("{} {} on {}", u.name, u.behind, u.counted().unwrap_or_default()),
             })
             .collect::<Vec<_>>()
@@ -983,6 +1010,16 @@ mod tests {
         let none = update_captions(&[], &[], &dirs());
         assert_eq!(none[&Tool::UpdateEmulator], "newest release (or dev build), start the new version");
         assert_eq!(none[&Tool::UpdateGitea], "not installed · The newest Gitea (gitea/gitea:latest); the repositories stay");
+    }
+
+    #[test]
+    fn a_dev_build_names_its_commit_and_date() {
+        let mut dev = update("Emulator", "/e", "dev", None, 2);
+        dev.built = Some("abc1234  2026-12-01 10:20  Fix pets".into());
+        assert_eq!(clone_caption("Builds it.", &[&dev]), "dev build abc1234 of 2026-12-01 10:20, 2 new commit(s) · Builds it.");
+        assert_eq!(updates_line(std::slice::from_ref(&dev)).0, "New commits: Emulator 2 on dev since abc1234 of 2026-12-01 10:20.");
+        dev.built = Some("abc1234".into());
+        assert_eq!(clone_caption("Builds it.", &[&dev]), "dev build abc1234, 2 new commit(s) · Builds it.");
     }
 
     #[test]

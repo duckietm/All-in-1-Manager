@@ -36,6 +36,10 @@ pub const PROGRAM: &str = "octane-emulator";
 /// The folder beside the program with its schema contract (`contract.json`) and its migrations' table statements
 /// (`statements.sql`), read by the health check's schema comparison.
 pub const SCHEMA_FOLDER: &str = "schema";
+/// RAM and swap (MB) a dev build of Octane-Emulator is given at least: a server with less gets [`SWAP_FILE`].
+pub const BUILD_MEMORY_MB: &str = "6144";
+/// The swap file a dev build makes on a server with too little memory, kept and switched on at boot.
+pub const SWAP_FILE: &str = "/swapfile-all-in-1";
 /// The folder beside the program with the hotel images of its version (`Assets/` of Octane-Emulator), the source of
 /// [`crate::emulator_assets`] on the server.
 pub const ASSETS_FOLDER: &str = "Assets";
@@ -718,6 +722,41 @@ if [ -x "$d/{{Program}}" ] && [ "$(head -1 "$d/{{SourceFile}}" 2>/dev/null)" = "
   echo "CHANGED=no"
   exit 0
 fi
+# The release build links in one go (codegen-units 1, thin LTO) and needs a few GB: a server with less memory and swap
+# than {{BuildMemory}} MB gets a swap file, kept for later builds, and builds with fewer jobs at a time.
+mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+swap=$(awk '/^SwapTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+echo "> Memory: ${mem} MB, swap ${swap} MB"
+if [ $((mem + swap)) -lt {{BuildMemory}} ]; then
+  sf={{SwapFile}}
+  if [ -f "$sf" ] && ! grep -q "^$sf " /proc/swaps; then
+    swapon "$sf" 2>/dev/null && echo "  $sf switched on again"
+  fi
+  swap=$(awk '/^SwapTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+  short=$(( {{BuildMemory}} - mem - swap ))
+  if [ $short -gt 0 ] && [ ! -f "$sf" ]; then
+    gb=$(( (short + 1023) / 1024 ))
+    free=$(df -Pm "$(dirname "$sf")" | awk 'NR == 2 {print $4}')
+    if [ "${free:-0}" -lt $(( gb * 1024 + 4096 )) ]; then
+      echo "  Not enough disk for a ${gb} GB swap file (${free} MB free): the build may run out of memory."
+    else
+      echo "  Making a ${gb} GB swap file $sf (kept, and switched on at boot)"
+      fallocate -l "${gb}G" "$sf" 2>/dev/null || dd if=/dev/zero of="$sf" bs=1M count=$(( gb * 1024 )) status=none
+      chmod 600 "$sf"
+      if mkswap "$sf" >/dev/null && swapon "$sf"; then
+        grep -q "^$sf " /etc/fstab || echo "$sf none swap sw 0 0" >> /etc/fstab
+      else
+        rm -f "$sf"
+        echo "  This server does not allow swap (a container?): the build may run out of memory."
+      fi
+    fi
+  fi
+  # Fewer jobs at a time: each one holds its own memory.
+  jobs=$(( mem / 2048 ))
+  [ $jobs -ge 1 ] || jobs=1
+  export CARGO_BUILD_JOBS=$jobs
+  echo "  building with $jobs job(s) at a time"
+fi
 cd "$src"
 echo "> cargo build --release (the first build takes 10 minutes or more)"
 echo "  $(rustc --version 2>/dev/null)"
@@ -781,6 +820,8 @@ pub async fn install_in(server: &dyn Server, source: EmulatorSource, directory: 
             ("Program", PROGRAM),
             ("SourceFile", SOURCE_FILE),
             ("Branch", DEV_BRANCH),
+            ("BuildMemory", BUILD_MEMORY_MB),
+            ("SwapFile", SWAP_FILE),
         ],
     );
     let values = script::run_capturing(server, &script::with_prelude(&body), log, failed, &["VERSION", "CHANGED"], None).await?;

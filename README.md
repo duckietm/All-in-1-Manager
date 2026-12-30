@@ -467,7 +467,10 @@ puts it in `/var/www/emulator/Emulator` and runs it as a service. On the intro p
     release's `config.example.ini`. Nothing is compiled on the server.
   - **The dev branch, built on the server**: the `dev` branch is cloned to `/var/www/emulator-source` and built with
     `cargo build --release` (Rust from rustup in `/opt/rust`, plus `build-essential` and `pkg-config`; the first build
-    takes 10 minutes or more, and a server with little memory may need a swap file).
+    takes 10 minutes or more). The build needs a few GB of memory: a server with less than 6 GB of RAM and swap
+    together gets a swap file `/swapfile-all-in-1` for the difference (when the disk has room; kept, and switched on
+    at boot through `/etc/fstab`, so later builds have it too) and builds with fewer jobs at a time. A server that
+    allows no swap (some containers) builds without it and may run out of memory.
 
   The choice is the same as **Settings → Repository branches → Octane-Emulator**: **main** takes the release, **dev**
   builds on the server. **Tools → Update emulator** follows it.

@@ -717,6 +717,7 @@ mod tests {
             behind,
             newest: Some("abc fix".into()),
             built: None,
+            head: None,
         };
         let cell = update_cell(&update(Some("main"), None, 0));
         assert_eq!((cell.text.as_str(), cell.tone), ("up to date", Tone::Success));

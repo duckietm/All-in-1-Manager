@@ -2130,6 +2130,7 @@
   "Octane UI or Octane-Renderer is not cloned": "Octane UI u Octane-Renderer no está clonado",
   "Octane UI will be rebuilt for {url}": "Octane UI se recompilará para {url}",
   "Octane UI will be set up for {url}": "Octane UI se configurará para {url}",
+  "Octane UI {commit}, {rest}": "Octane UI {commit}, {rest}",
   "Octane UI's UITexts.jsonc is not edited here: it has comments, which saving as JSON would drop.": "El UITexts.jsonc de Octane UI no se edita aquí: tiene comentarios, que guardarlo como JSON eliminaría.",
   "Octane UI's configuration": "Configuración de Octane UI",
   "Octane UI's renderer-config loads it from gamedata/config: choose a language and install it.": "El renderer-config de Octane UI lo carga desde gamedata/config: elige un idioma e instálalo.",

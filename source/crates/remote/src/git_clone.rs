@@ -134,7 +134,7 @@ install -d -m 755 "$(dirname "$d")"
 {{resolve}}
 echo "> git clone${branch:+ --branch $branch} {{url}} $d"
 git clone ${branch:+--branch "$branch"} --progress "$u" "$d" 2>&1 | {{QuietProgress}}
-echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short)""#;
+echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=format:'%Y-%m-%d %H:%M')""#;
 
 /// Installs git if needed, clones the branch (None: the repository's default), and returns the branch and commit.
 pub async fn clone(server: &dyn Server, url: &str, target: &str, branch: Option<&str>, log: Log<'_>) -> Result<String> {
@@ -223,7 +223,7 @@ if ! g pull --ff-only --progress > "$out" 2>&1; then
 fi
 cat "$out" | {{QuietProgress}}
 rm -f "$out"
-echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short)""#;
+echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=format:'%Y-%m-%d %H:%M')""#;
 
 /// Fast-forwards the clone, refusing if tracked files were changed. Switches to `branch` first when the clone is on
 /// another one (None: stay on the branch it is on). Returns the branch and commit.

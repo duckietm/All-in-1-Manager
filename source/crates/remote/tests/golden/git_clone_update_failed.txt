@@ -220,5 +220,5 @@ if ! g pull --ff-only --progress > "$out" 2>&1; then
 fi
 cat "$out" | tr '\r' '\n' | awk '/^Cloning|done\.|^Updating files: .*done|^(warning|fatal|error)|Already up to date|Fast-forward|files? changed/ {print; fflush()}'
 rm -f "$out"
-echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short)"
+echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=format:'%Y-%m-%d %H:%M')"
 !!! Updating failed: Files tracked by git were changed in /x. Commit or undo those changes first, so they are not lost.

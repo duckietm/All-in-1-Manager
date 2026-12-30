@@ -809,7 +809,13 @@ fn update_captions(updates: &[RepositoryUpdate], images: &[ImageStatus], directo
     let mut captions = HashMap::new();
     let clones = |dirs: &[&str]| updates.iter().filter(|u| dirs.contains(&u.directory.as_str())).collect::<Vec<_>>();
     captions.insert(Tool::UpdateEmulator, clone_caption(t(Tool::UpdateEmulator.description()), &clones(&[&directories.emulator])));
-    captions.insert(Tool::UpdateOctane, clone_caption(t(Tool::UpdateOctane.description()), &clones(&[&directories.octane, &directories.renderer])));
+    let octane = clone_caption(t(Tool::UpdateOctane.description()), &clones(&[&directories.octane, &directories.renderer]));
+    // Which commit of Octane UI the site was built from, and of when.
+    let octane = match updates.iter().find(|u| u.directory == directories.octane).and_then(commit_of) {
+        Some((commit, date)) => tf("Octane UI {commit}, {rest}", &[("commit", &built_text(&commit, date.as_deref())), ("rest", &octane)]),
+        None => octane,
+    };
+    captions.insert(Tool::UpdateOctane, octane);
     captions.insert(Tool::UpdateAtomCms, clone_caption(t(Tool::UpdateAtomCms.description()), &clones(&[&directories.atom_cms])));
     captions.insert(Tool::UpdateOctaneCms, clone_caption(t(Tool::UpdateOctaneCms.description()), &clones(&[&directories.octane_cms])));
     for (tool, name) in [(Tool::UpdateTraefik, "Traefik"), (Tool::UpdateGitea, "Gitea"), (Tool::UpdateCrowdSec, "CrowdSec")] {
@@ -834,7 +840,15 @@ fn update_captions(updates: &[RepositoryUpdate], images: &[ImageStatus], directo
 /// The commit and date a dev build of the emulator was built from, out of [`RepositoryUpdate::built`]
 /// ("abc1234  2026-12-01 10:20  title"); the date is missing when the source folder no longer has the commit.
 fn built_from(update: &RepositoryUpdate) -> Option<(String, Option<String>)> {
-    let built = update.built.as_deref()?;
+    split_commit(update.built.as_deref()?)
+}
+
+/// The commit a clone is at and its date, out of [`RepositoryUpdate::head`].
+fn commit_of(update: &RepositoryUpdate) -> Option<(String, Option<String>)> {
+    split_commit(update.head.as_deref()?)
+}
+
+fn split_commit(built: &str) -> Option<(String, Option<String>)> {
     let mut words = built.split_whitespace();
     let commit = words.next()?.to_string();
     let date = match (words.next(), words.next()) {
@@ -958,6 +972,7 @@ mod tests {
             behind,
             newest: Some("abc fix".into()),
             built: None,
+            head: None,
         }
     }
 
@@ -1009,6 +1024,14 @@ mod tests {
         assert_eq!(captions[&Tool::UpdateTraefik], "The newest traefik:v3 image (Docker Hub)");
         assert_eq!(captions[&Tool::UpdateGitea], "1.23 available · The newest Gitea (gitea/gitea:latest); the repositories stay");
         assert_eq!(captions[&Tool::UpdateCrowdSec], "1.6 · The newest image and detection rules; bans and enrollment stay");
+
+        // The commit Octane UI is at, with its date, in front.
+        let mut at = updates.clone();
+        at[1].head = Some("043b77a  2026-12-30 14:20  Updates".into());
+        assert_eq!(
+            update_captions(&at, &images, &dirs())[&Tool::UpdateOctane],
+            "Octane UI 043b77a of 2026-12-30 14:20, to dev, 2 new · Octane-Renderer first, then Octane UI: git pull, fresh yarn install, build"
+        );
 
         let none = update_captions(&[], &[], &dirs());
         assert_eq!(none[&Tool::UpdateEmulator], "newest release (or dev build), start the new version");

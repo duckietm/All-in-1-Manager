@@ -152,4 +152,4 @@ branch=$(git ls-remote --heads "$u" | sed 's#.*refs/heads/##' | grep -ix "$want"
 
 echo "> git clone${branch:+ --branch $branch} https://github.com/ObjectRetros/atomcms.git $d"
 git clone ${branch:+--branch "$branch"} --progress "$u" "$d" 2>&1 | tr '\r' '\n' | awk '/^Cloning|done\.|^Updating files: .*done|^(warning|fatal|error)|Already up to date|Fast-forward|files? changed/ {print; fflush()}'
-echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short)"
+echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=format:'%Y-%m-%d %H:%M')"

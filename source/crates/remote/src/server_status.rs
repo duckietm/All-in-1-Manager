@@ -138,6 +138,8 @@ pub struct RepositoryUpdate {
     /// The commit the running program was built from ("abc1234  date  subject"), for a dev build of Octane-Emulator,
     /// whose source folder can be at another commit than the one that runs.
     pub built: Option<String>,
+    /// The commit the clone is at ("abc1234  2026-12-01 10:20  subject"), shown for Octane UI.
+    pub head: Option<String>,
 }
 
 impl RepositoryUpdate {
@@ -420,6 +422,7 @@ if [ -d "$d/.git" ]; then
   # Without a choice, or when the remote has no such branch, count against the branch it follows now.
   if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
   echo "repo{{i}} $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
+  echo "head{{i}} $(git -c safe.directory="$d" -C "$d" log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M' HEAD 2>/dev/null)"
 fi"#;
 
 /// The command [`updates`] runs with these settings.
@@ -493,6 +496,7 @@ pub fn parse_updates(output: &str) -> Vec<RepositoryUpdate> {
             behind: part(&parts, 2).and_then(|b| b.trim().parse().ok()).unwrap_or(0),
             newest: (!newest.is_empty()).then_some(newest),
             built: lines.get(&format!("built{i}")).map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
+            head: lines.get(&format!("head{i}")).map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
         });
     }
     updates
@@ -864,6 +868,7 @@ octanecms 0.9.1\n";
         assert_eq!(updates[0].built.as_deref(), Some("cb67e28  2026-12-30 13:31  c3"));
         assert!(!updates[0].switches_branch());
         assert_eq!(parse_updates("repo0 main|main|0|abc|d|s\n")[0].built, None);
+        assert_eq!(parse_updates("repo1 main|main|0|abc|d|s\nhead1 043b77a  2026-12-30 14:20  Updates\n")[0].head.as_deref(), Some("043b77a  2026-12-30 14:20  Updates"));
     }
 
     #[test]

@@ -2671,6 +2671,7 @@
   "Run the step again when the server is ready (see the step for what is missing).",
   "Run the step again when the server is ready (see the step for what went wrong).",
   "Running ...",
+  "Running a build of {commit}.",
   "Running statement {n} of {total} ...",
   "Running this again updates Gitea; the repositories and accounts stay.",
   "Running, but port {port} does not answer: it may still be loading, or it is stuck.",

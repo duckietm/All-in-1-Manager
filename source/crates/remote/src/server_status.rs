@@ -135,6 +135,9 @@ pub struct RepositoryUpdate {
     pub target: Option<String>,
     pub behind: i32,
     pub newest: Option<String>,
+    /// The commit the running program was built from ("abc1234  date  subject"), for a dev build of Octane-Emulator,
+    /// whose source folder can be at another commit than the one that runs.
+    pub built: Option<String>,
 }
 
 impl RepositoryUpdate {
@@ -294,14 +297,32 @@ case "$src" in
   "release "*)
     echo "repo0 release|${src#release }|$(date -r {{Emulator}}/{{Program}} '+%Y-%m-%d %H:%M' 2>/dev/null)|Octane-Emulator ${src#release }" ;;
   "dev "*)
+    # The commit the program was built from, not where the source folder is now.
+    c=${src#dev }
     d={{Source}}
-    echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)" ;;
+    echo "repo0 {{Branch}}|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c||")" ;;
   *)
 {{Polaris}} ;;
 esac"#;
 
 /// The emulator's row of [`updates`]: the newest release against the one installed (1 behind when they differ), the
 /// dev branch's new commits, or the Polaris clone's.
+/// A dev build: the commits on the dev branch since the one the program was built from, and that commit.
+const DEV_UPDATE_BLOCK: &str = r#"c=${src#dev }
+d={{Source}}
+if [ -d "$d/.git" ]; then
+  g() { git -c safe.directory="$d" -C "$d" "$@"; }
+  # No --depth: the clone is shallow, and this fetches the commits from the branch down to what it has.
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet origin {{Branch}} 2>/dev/null
+  t=origin/{{Branch}}
+  g rev-parse --verify -q "$t" >/dev/null || t=FETCH_HEAD
+  n=$(g rev-list --count "$c..$t" 2>/dev/null) || n=
+  # A built commit the clone no longer has: at least one new when the branch is elsewhere.
+  [ -n "$n" ] || n=$([ "$(g rev-parse --short "$t" 2>/dev/null)" = "$c" ] && echo 0 || echo 1)
+  echo "repo0 {{Branch}}|{{Branch}}|$n|$(g log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$t" 2>/dev/null)"
+  echo "built0 $(g log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c")"
+fi"#;
+
 const EMULATOR_UPDATE_BLOCK: &str = r#"src=$(head -1 {{Emulator}}/{{SourceFile}} 2>/dev/null)
 case "$src" in
   "release "*)
@@ -339,6 +360,7 @@ pub fn versions_script() -> String {
                         ("SourceFile", emulator::SOURCE_FILE),
                         ("Program", emulator::PROGRAM),
                         ("Source", &emulator::source_directory()),
+                        ("Branch", emulator::DEV_BRANCH),
                         ("Polaris", &block),
                     ],
                 )
@@ -421,7 +443,7 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
             let want = shell_quote(&r.2.map(|github| settings.branch_for(github)).unwrap_or_default());
             let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)]);
             if i == 0 {
-                let dev = fill(UPDATE_BLOCK, &[("Directory", &emulator::source_directory()), ("i", "0"), ("want", emulator::DEV_BRANCH)]);
+                let dev = fill(DEV_UPDATE_BLOCK, &[("Source", &emulator::source_directory()), ("Branch", emulator::DEV_BRANCH)]);
                 fill(
                     EMULATOR_UPDATE_BLOCK,
                     &[
@@ -468,6 +490,7 @@ pub fn parse_updates(output: &str) -> Vec<RepositoryUpdate> {
             target: part(&parts, 1),
             behind: part(&parts, 2).and_then(|b| b.trim().parse().ok()).unwrap_or(0),
             newest: (!newest.is_empty()).then_some(newest),
+            built: lines.get(&format!("built{i}")).map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
         });
     }
     updates
@@ -830,6 +853,15 @@ octanecms 0.9.1\n";
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
         assert_eq!(versions[1].name, "Octane");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
+    }
+
+    #[test]
+    fn a_dev_build_counts_from_the_commit_it_was_built_from() {
+        let updates = parse_updates("repo0 dev|dev|2|4cb0aea|2026-12-30 13:31|c5\nbuilt0 cb67e28  2026-12-30 13:31  c3\n");
+        assert_eq!(updates[0].behind, 2);
+        assert_eq!(updates[0].built.as_deref(), Some("cb67e28  2026-12-30 13:31  c3"));
+        assert!(!updates[0].switches_branch());
+        assert_eq!(parse_updates("repo0 main|main|0|abc|d|s\n")[0].built, None);
     }
 
     #[test]

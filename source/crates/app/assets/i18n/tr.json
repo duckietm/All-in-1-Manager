@@ -2671,6 +2671,7 @@
   "Run the step again when the server is ready (see the step for what is missing).": "Sunucu hazır olduğunda adımı yeniden çalıştır (neyin eksik olduğu için adıma bak).",
   "Run the step again when the server is ready (see the step for what went wrong).": "Sunucu hazır olduğunda adımı yeniden çalıştır (neyin ters gittiği için adıma bak).",
   "Running ...": "Çalışıyor ...",
+  "Running a build of {commit}.": "{commit} derlemesi çalışıyor.",
   "Running statement {n} of {total} ...": "{total} ifadeden {n}. çalıştırılıyor ...",
   "Running this again updates Gitea; the repositories and accounts stay.": "Bunu yeniden çalıştırmak Gitea'yı günceller; depolar ve hesaplar kalır.",
   "Running, but port {port} does not answer: it may still be loading, or it is stuck.": "Çalışıyor ama port {port} yanıt vermiyor: hâlâ yükleniyor olabilir ya da takılmış.",

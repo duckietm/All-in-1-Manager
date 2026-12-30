@@ -853,7 +853,14 @@ fn updates_line(updates: &[RepositoryUpdate]) -> (String, bool) {
     let switching: Vec<_> = updates.iter().filter(|u| u.switches_branch()).collect();
     let mut parts = Vec::new();
     if !behind.is_empty() {
-        let list = behind.iter().map(|u| format!("{} {} on {}", u.name, u.behind, u.counted().unwrap_or_default())).collect::<Vec<_>>().join(", ");
+        let list = behind
+            .iter()
+            .map(|u| match u.built.as_deref().and_then(|b| b.split_whitespace().next()) {
+                Some(commit) => format!("{} {} on {} since {commit}", u.name, u.behind, u.counted().unwrap_or_default()),
+                None => format!("{} {} on {}", u.name, u.behind, u.counted().unwrap_or_default()),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         parts.push(tf("New commits: {list}.", &[("list", &list)]));
     }
     if !switching.is_empty() {
@@ -920,6 +927,7 @@ mod tests {
             target: target.map(Into::into),
             behind,
             newest: Some("abc fix".into()),
+            built: None,
         }
     }
 

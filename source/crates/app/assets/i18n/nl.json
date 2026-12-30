@@ -2671,6 +2671,7 @@
   "Run the step again when the server is ready (see the step for what is missing).": "Voer de stap opnieuw uit als de server klaar is (zie de stap voor wat er ontbreekt).",
   "Run the step again when the server is ready (see the step for what went wrong).": "Voer de stap opnieuw uit als de server klaar is (zie de stap voor wat er misging).",
   "Running ...": "Bezig ...",
+  "Running a build of {commit}.": "Draait een build van {commit}.",
   "Running statement {n} of {total} ...": "Statement {n} van {total} uitvoeren ...",
   "Running this again updates Gitea; the repositories and accounts stay.": "Dit opnieuw uitvoeren werkt Gitea bij; de repositories en accounts blijven.",
   "Running, but port {port} does not answer: it may still be loading, or it is stuck.": "Draait, maar poort {port} antwoordt niet: het laadt misschien nog, of het hangt.",

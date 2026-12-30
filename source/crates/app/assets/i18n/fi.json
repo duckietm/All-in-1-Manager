@@ -2671,6 +2671,7 @@
   "Run the step again when the server is ready (see the step for what is missing).": "Suorita vaihe uudelleen, kun palvelin on valmis (katso vaiheesta, mitä puuttuu).",
   "Run the step again when the server is ready (see the step for what went wrong).": "Suorita vaihe uudelleen, kun palvelin on valmis (katso vaiheesta, mikä meni vikaan).",
   "Running ...": "Suoritetaan ...",
+  "Running a build of {commit}.": "Käynnissä on käännös versiosta {commit}.",
   "Running statement {n} of {total} ...": "Suoritetaan lausetta {n} / {total} ...",
   "Running this again updates Gitea; the repositories and accounts stay.": "Tämän suorittaminen uudelleen päivittää Gitean; repositoriot ja tilit säilyvät.",
   "Running, but port {port} does not answer: it may still be loading, or it is stuck.": "Käynnissä, mutta portti {port} ei vastaa: se voi vielä latautua, tai se on jumissa.",

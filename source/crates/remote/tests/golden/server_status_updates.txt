@@ -9,15 +9,19 @@ case "$src" in
     tag=${latest##*/tag/}
     case "$tag" in v[0-9]*) echo "repo0 release|release|$([ "$tag" = "$have" ] && echo 0 || echo 1)|$tag||Octane-Emulator $tag" ;; esac ;;
   "dev "*)
+c=${src#dev }
 d=/var/www/emulator-source
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
-  want=dev
-  # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
-  ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
-  # Without a choice, or when the remote has no such branch, count against the branch it follows now.
-  if [ -n "$ref" ]; then target="origin/$ref"; else target='@{u}'; fi
-  echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
+  g() { git -c safe.directory="$d" -C "$d" "$@"; }
+  # No --depth: the clone is shallow, and this fetches the commits from the branch down to what it has.
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet origin dev 2>/dev/null
+  t=origin/dev
+  g rev-parse --verify -q "$t" >/dev/null || t=FETCH_HEAD
+  n=$(g rev-list --count "$c..$t" 2>/dev/null) || n=
+  # A built commit the clone no longer has: at least one new when the branch is elsewhere.
+  [ -n "$n" ] || n=$([ "$(g rev-parse --short "$t" 2>/dev/null)" = "$c" ] && echo 0 || echo 1)
+  echo "repo0 dev|dev|$n|$(g log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$t" 2>/dev/null)"
+  echo "built0 $(g log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c")"
 fi ;;
   *)
 d=/var/www/emulator

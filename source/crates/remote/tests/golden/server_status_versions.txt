@@ -4,8 +4,10 @@ case "$src" in
   "release "*)
     echo "repo0 release|${src#release }|$(date -r /var/www/emulator/Emulator/octane-emulator '+%Y-%m-%d %H:%M' 2>/dev/null)|Octane-Emulator ${src#release }" ;;
   "dev "*)
+    # The commit the program was built from, not where the source folder is now.
+    c=${src#dev }
     d=/var/www/emulator-source
-    echo "repo0 $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' 2>/dev/null)" ;;
+    echo "repo0 dev|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c||")" ;;
   *)
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then

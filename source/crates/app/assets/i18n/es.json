@@ -2671,6 +2671,7 @@
   "Run the step again when the server is ready (see the step for what is missing).": "Ejecuta el paso de nuevo cuando el servidor esté listo (mira en el paso lo que falta).",
   "Run the step again when the server is ready (see the step for what went wrong).": "Ejecuta el paso de nuevo cuando el servidor esté listo (mira en el paso qué salió mal).",
   "Running ...": "Ejecutando ...",
+  "Running a build of {commit}.": "Ejecuta una compilación de {commit}.",
   "Running statement {n} of {total} ...": "Ejecutando la sentencia {n} de {total} ...",
   "Running this again updates Gitea; the repositories and accounts stay.": "Ejecutarlo de nuevo actualiza Gitea; los repositorios y las cuentas se quedan.",
   "Running, but port {port} does not answer: it may still be loading, or it is stuck.": "En ejecución, pero el puerto {port} no responde: puede que aún esté cargando, o está bloqueado.",

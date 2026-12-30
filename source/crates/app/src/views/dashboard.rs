@@ -499,6 +499,10 @@ fn state_chips(
             tf("TO {branch}", &[("branch", update.target.as_deref().unwrap_or(""))]).to_uppercase()
         };
         let mut tip = String::new();
+        if let Some(built) = &update.built {
+            tip.push_str(&tf("Running a build of {commit}.", &[("commit", built)]));
+            tip.push(' ');
+        }
         if update.switches_branch() {
             tip.push_str(&tf("Updating switches {from} to {to}. ", &[("from", &update.branch.clone().unwrap_or_default()), ("to", update.target.as_deref().unwrap_or(""))]));
         }
@@ -506,8 +510,11 @@ fn state_chips(
             tip.push_str(&tf("Newest on GitHub: {commit}", &[("commit", newest)]));
         }
         chip(ui, &label, palette.warning_back, palette.warning_text).on_hover_text(tip);
-    } else if update.is_some() {
-        chip(ui, t("UP TO DATE"), palette.success_back, palette.success_text);
+    } else if let Some(update) = update {
+        let chip = chip(ui, t("UP TO DATE"), palette.success_back, palette.success_text);
+        if let Some(built) = &update.built {
+            chip.on_hover_text(tf("Running a build of {commit}.", &[("commit", built)]));
+        }
     } else {
         chip(ui, t("NOT CHECKED"), palette.hover, palette.muted);
     }

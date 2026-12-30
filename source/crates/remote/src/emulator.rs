@@ -294,7 +294,7 @@ fn running_check() -> String {
 
 /// Prints `yes` when the emulator may be running: its service or process ([`running_check`]), any
 /// `jar-with-dependencies` process, or anything accepting connections on its RCON port (config.ini `rcon.port`,
-/// default 3001). `[j]ar` keeps pgrep from finding the shell that runs this script, whose command line holds the
+/// default 30001 for Octane-Emulator and 3001 for Polaris) or its websocket port (`ws.port`, default 2096). `[j]ar` keeps pgrep from finding the shell that runs this script, whose command line holds the
 /// pattern.
 pub fn maybe_running_script() -> String {
     format!(
@@ -303,9 +303,12 @@ pub fn maybe_running_script() -> String {
 for pid in $(pgrep -f '[j]ar-with-dependencies') $(pgrep -x {program}); do
   case "$(readlink /proc/$pid/cwd 2>/dev/null)" in {develop}/*) ;; *) echo yes; exit 0 ;; esac
 done
-port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
-port=${{port:-3001}}
-if timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then echo yes; fi
+rcon=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+if [ -z "$rcon" ]; then if [ -x {dir}/{program} ]; then rcon=30001; else rcon=3001; fi; fi
+ws=$(grep -sE '^ws.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
+for port in "$rcon" "${{ws:-2096}}"; do
+  if timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then echo yes; exit 0; fi
+done
 true"#,
         check = running_check(),
         dir = directory(),
@@ -1081,7 +1084,7 @@ mod tests {
         let script = maybe_running_script();
         assert!(script.contains(&running_check()));
         assert!(script.contains("pgrep -f '[j]ar-with-dependencies'") && script.contains("/var/www/develop/*) ;;"));
-        assert!(script.contains("port=${port:-3001}") && script.contains("/dev/tcp/127.0.0.1/$port"));
+        assert!(script.contains("rcon=30001") && script.contains("${ws:-2096}") && script.contains("/dev/tcp/127.0.0.1/$port"));
     }
 
     #[test]

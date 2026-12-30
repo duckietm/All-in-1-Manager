@@ -70,7 +70,7 @@ impl InstallStep for HardenStep {
                     "Firewall log: ufw logging on, and '& stop' in {rsyslog}, so blocked connections go only to {log} (Debug → Firewall shows it live); rsyslog is restarted.",
                     &[("rsyslog", UFW_RSYSLOG), ("log", UFW_LOG)],
                 ),
-                t("Closes MariaDB (3306) and the emulator's ports (3000, 2096: the game runs through Traefik on /ws). HeidiSQL and the like connect through an SSH tunnel with your key.").into(),
+                t("Closes MariaDB (3306) and the emulator's websocket port (2096: the game runs through Traefik on /ws). HeidiSQL and the like connect through an SSH tunnel with your key.").into(),
                 t("Polaris: ws.whitelist = only the hotel's address, ws.ip.header = X-Forwarded-For (the emulator is stopped while they are set).").into(),
                 t("TCP stack: SYN cookies, a larger SYN backlog and fewer SYN-ACK retries in /etc/sysctl.conf.").into(),
             ],
@@ -145,7 +145,7 @@ impl InstallStep for HardenStep {
         } else if web_rules_wrong {
             t("Ports 80 and 443 are only open to Cloudflare, but the hotel is not behind Cloudflare")
         } else if state.polaris_open_to_all {
-            t("Polaris' port 2096 is open to everyone")
+            t("The emulator's port 2096 is open to everyone")
         } else if state.who_blocked {
             t("AppArmor blocks who, which fills the kernel log")
         } else if state.ufw_active {

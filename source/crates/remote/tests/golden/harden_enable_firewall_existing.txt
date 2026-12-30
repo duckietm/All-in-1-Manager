@@ -6,7 +6,7 @@ echo "deny=$(echo "$status" | grep -q 'deny (incoming)' && echo yes)"
 # sshd's listeners plus its configured ports. On Ubuntu 24.04+ systemd holds the socket through ssh.socket.
 echo "ssh=$( (ss -Hltnp 2>/dev/null | grep -E '"sshd"|ssh.socket' | awk '{print $4}' | sed 's/.*://'; sshd -T 2>/dev/null | awk '$1=="port" {print $2}') | sort -un | tr '\n' ' ')"
 echo "mariadb=$(echo "$status" | grep -qE '^3306[/ ].*ALLOW' && echo open)"
-# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and Polaris' 2096 for everyone (the websocket proxy's rules name addresses).
+# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and the emulator's 2096 for everyone (the websocket proxy's rules name addresses).
 echo "webopen=$(echo "$status" | grep -qE '^((80|443|80,443)(/tcp)?|Nginx (Full|HTTP|HTTPS))( \(Nginx [A-Za-z]+\))?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)"
 echo "webcf=$(echo "$status" | grep -cE '^(80|443|80,443)(/tcp)?( \(v6\))? +ALLOW.*# Cloudflare')"
 echo "polarisopen=$(echo "$status" | grep -qE '^2096(/tcp)?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)"

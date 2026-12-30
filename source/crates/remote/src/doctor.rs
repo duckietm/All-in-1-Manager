@@ -68,7 +68,7 @@ pub struct Facts {
     pub ufw_active: bool,
     /// Web access is behind Cloudflare (hotel.env).
     pub cloudflare: bool,
-    /// ufw lets everyone reach 80/443; the rules that let Cloudflare's ranges reach them; Polaris' 2096 open to everyone.
+    /// ufw lets everyone reach 80/443; the rules that let Cloudflare's ranges reach them; the emulator's 2096 open to everyone.
     pub web_open_to_all: bool,
     pub cloudflare_web_rules: i64,
     pub polaris_open_to_all: bool,

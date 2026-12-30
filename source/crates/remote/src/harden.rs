@@ -41,7 +41,7 @@ pub struct HardenState {
     pub web_open_to_all: bool,
     /// The rules that let one of Cloudflare's ranges reach 80/443.
     pub cloudflare_web_rules: i64,
-    /// ufw lets everyone reach Polaris' port 2096 (only the websocket proxy's addresses should, or nobody).
+    /// ufw lets everyone reach the emulator's websocket port 2096 (only the websocket proxy's addresses should, or nobody).
     pub polaris_open_to_all: bool,
 }
 
@@ -149,7 +149,7 @@ if [ -n "$db" ]; then
 fi"#;
 
 // Needs $status (ufw status verbose).
-const FIREWALL_WEB_CHECK: &str = r#"# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and Polaris' 2096 for everyone (the websocket proxy's rules name addresses).
+const FIREWALL_WEB_CHECK: &str = r#"# 80/443 for everyone (verbose shows a profile as "80,443/tcp (Nginx Full)") or only for Cloudflare, and the emulator's 2096 for everyone (the websocket proxy's rules name addresses).
 echo "webopen=$(echo "$status" | grep -qE '^((80|443|80,443)(/tcp)?|Nginx (Full|HTTP|HTTPS))( \(Nginx [A-Za-z]+\))?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)"
 echo "webcf=$(echo "$status" | grep -cE '^(80|443|80,443)(/tcp)?( \(v6\))? +ALLOW.*# Cloudflare')"
 echo "polarisopen=$(echo "$status" | grep -qE '^{{PolarisPort}}(/tcp)?( \(v6\))? +ALLOW( IN)? +Anywhere' && echo yes)""#;

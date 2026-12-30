@@ -472,7 +472,9 @@ puts it in `/var/www/emulator/Emulator` and runs it as a service. On the intro p
     at boot through `/etc/fstab`, so later builds have it too) and builds with fewer jobs at a time. A server that
     allows no swap (some containers) builds without it and may run out of memory.
     The step names what runs as "the dev build of `abc1234` (date · title)": the commit it was built from, kept in
-    `octane-emulator.source`, with that commit's date and title from the source folder.
+    `octane-emulator.source`, with that commit's date and title from the source folder. The dashboard's emulator row
+    shows the same: `dev @ abc1234 · date`, with the title when you hover it (without that commit in the source folder,
+    the date the program was built).
 
   The choice is the same as **Settings → Repository branches → Octane-Emulator**: **main** takes the release, **dev**
   builds on the server. **Tools → Update emulator** follows it.

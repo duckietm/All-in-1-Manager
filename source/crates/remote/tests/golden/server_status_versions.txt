@@ -7,7 +7,8 @@ case "$src" in
     # The commit the program was built from, not where the source folder is now.
     c=${src#dev }
     d=/var/www/emulator-source
-    echo "repo0 dev|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c||")" ;;
+    # Without that commit in the clone: when the program was built.
+    echo "repo0 dev|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c|$(date -r /var/www/emulator/Emulator/octane-emulator '+%Y-%m-%d %H:%M' 2>/dev/null)|")" ;;
   *)
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then
@@ -32,7 +33,8 @@ if [ -d "$d/.git" ]; then
 fi
 src=$(head -1 /var/www/emulator/Emulator/octane-emulator.source 2>/dev/null)
 jar=$(ls -t /var/www/emulator/Emulator/target/Polaris-*-jar-with-dependencies.jar /var/www/emulator/Emulator/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-if [ -n "$src" ]; then echo "jar ${src#release }"; elif [ -n "$jar" ]; then echo "jar $(basename "$jar" -jar-with-dependencies.jar)"; fi
+# A dev build has no version of its own: its row shows the commit.
+case "$src" in "release "*) echo "jar ${src#release }" ;; "dev "*) ;; *) [ -z "$jar" ] || echo "jar $(basename "$jar" -jar-with-dependencies.jar)" ;; esac
 [ -f /var/www/Octane/package.json ] && echo "octane $(grep -m1 '"version"' /var/www/Octane/package.json | cut -d'"' -f4)"
 [ -f /var/www/Octane-Renderer/package.json ] && echo "renderer $(grep -m1 '"version"' /var/www/Octane-Renderer/package.json | cut -d'"' -f4)"
 [ -f /var/www/octane-cms/package.json ] && echo "octanecms $(grep -m1 '"version"' /var/www/octane-cms/package.json | cut -d'"' -f4)"

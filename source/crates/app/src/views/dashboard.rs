@@ -278,7 +278,10 @@ impl Dashboard {
                             .into_iter()
                             .flatten()
                             .collect();
-                            ui.label(RichText::new(parts.join("  ·  ")).size(11.5).monospace().color(palette.subtle));
+                            let line = ui.label(RichText::new(parts.join("  ·  ")).size(11.5).monospace().color(palette.subtle));
+                            if let Some(subject) = v.subject.as_deref().filter(|s| !s.is_empty()) {
+                                line.on_hover_text(subject);
+                            }
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

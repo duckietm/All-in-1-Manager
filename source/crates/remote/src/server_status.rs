@@ -300,7 +300,8 @@ case "$src" in
     # The commit the program was built from, not where the source folder is now.
     c=${src#dev }
     d={{Source}}
-    echo "repo0 {{Branch}}|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c||")" ;;
+    # Without that commit in the clone: when the program was built.
+    echo "repo0 {{Branch}}|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' "$c" 2>/dev/null || echo "$c|$(date -r {{Emulator}}/{{Program}} '+%Y-%m-%d %H:%M' 2>/dev/null)|")" ;;
   *)
 {{Polaris}} ;;
 esac"#;
@@ -339,7 +340,8 @@ esac"#;
 const VERSION_BUILDS: &str = r#"
 src=$(head -1 {{Directory}}/{{SourceFile}} 2>/dev/null)
 jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory}}/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-if [ -n "$src" ]; then echo "jar ${src#release }"; elif [ -n "$jar" ]; then echo "jar $(basename "$jar" -jar-with-dependencies.jar)"; fi
+# A dev build has no version of its own: its row shows the commit.
+case "$src" in "release "*) echo "jar ${src#release }" ;; "dev "*) ;; *) [ -z "$jar" ] || echo "jar $(basename "$jar" -jar-with-dependencies.jar)" ;; esac
 [ -f {{Octane}}/package.json ] && echo "octane $(grep -m1 '"version"' {{Octane}}/package.json | cut -d'"' -f4)"
 [ -f {{Renderer}}/package.json ] && echo "renderer $(grep -m1 '"version"' {{Renderer}}/package.json | cut -d'"' -f4)"
 [ -f {{OctaneCms}}/package.json ] && echo "octanecms $(grep -m1 '"version"' {{OctaneCms}}/package.json | cut -d'"' -f4)"
@@ -888,6 +890,42 @@ octanecms 0.9.1\n";
         assert_eq!(versions[0].commit.as_deref(), Some("v1.05"));
         assert_eq!(versions[0].subject.as_deref(), Some("Octane-Emulator v1.05"));
         assert_eq!(versions[0].build.as_deref(), Some("v1.05"));
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the blocks run on the Linux server; Windows' bash is the WSL launcher")]
+    fn the_emulator_row_shows_the_date_of_the_commit_a_dev_build_came_from() {
+        let dir = std::env::temp_dir().join(format!("aio-emulator-dev-row-{}", std::process::id()));
+        let source = dir.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&source).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).env("GIT_COMMITTER_DATE", "2026-12-01T10:20:00").output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "dev"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Fix pets"]);
+        let commit = git(&["rev-parse", "--short", "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Newer, not built"]);
+        std::fs::write(dir.join(emulator::SOURCE_FILE), format!("dev {commit}\n")).unwrap();
+        std::fs::write(dir.join(emulator::PROGRAM), "").unwrap();
+        let script = |source: &str| {
+            fill(
+                EMULATOR_VERSION_BLOCK,
+                &[("Emulator", dir.to_str().unwrap()), ("SourceFile", emulator::SOURCE_FILE), ("Program", emulator::PROGRAM), ("Source", source), ("Branch", "dev"), ("Polaris", "echo polaris")],
+            )
+        };
+        let run = |script: String| String::from_utf8(std::process::Command::new("bash").arg("-c").arg(&script).output().unwrap().stdout).unwrap();
+        let built = parse_versions(&run(script(source.to_str().unwrap())));
+        let gone = parse_versions(&run(script("/nowhere")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(built[0].branch.as_deref(), Some("dev"));
+        assert_eq!(built[0].commit.as_deref(), Some(commit.as_str()));
+        assert_eq!(built[0].date.as_deref(), Some("2026-12-01 10:20"));
+        assert_eq!(built[0].subject.as_deref(), Some("Fix pets"));
+        assert_eq!(built[0].build, None);
+        // The source folder without that commit: the date the program was built.
+        assert_eq!(gone[0].commit.as_deref(), Some(commit.as_str()));
+        assert!(gone[0].date.as_deref().is_some_and(|d| d.len() == 16), "{gone:?}");
     }
 
     /// Runs the blocks with bash, as the Linux server does. Windows' `bash` is the WSL launcher, which without a

@@ -52,8 +52,8 @@ impl Found {
     }
 }
 
-/// The asset settings and where they point: the gamedata layout's folders and files, the room bundle in the furniture
-/// folder (as the client loads it), and the camera's frames and filters in the image library (`Habbo-Stories/`, where
+/// The asset settings and where they point: the gamedata layout's folders and files (the room's drawings come from
+/// Octane-Renderer's source, see [`PROBE`]), and the camera's frames and filters in the image library (`Habbo-Stories/`, where
 /// Octane-Renderer loads them).
 pub fn asset_places() -> Vec<(&'static str, String)> {
     let path = crate::octane::gamedata_path;
@@ -75,10 +75,22 @@ grep -qs 'jar-with-dependencies' "$d/emulator" && { echo "STOP=polaris"; exit 0;
 for p in {{Places}}; do
   if [ -e "${p#*=}" ]; then echo "HAVE ${p%%=*}=${p#*=}"; else echo "MISSING ${p%%=*}=${p#*=}"; fi
 done
+# Walls, floors and windows: Octane-Renderer carries them in its source (room.asset.json + images/), which the
+# emulator reads as a folder; a room bundle in the furniture folder only when that is not there.
 room=
-for f in {{Furniture}}/room.nitro {{Furniture}}/room.hab; do [ -f "$f" ] && { room=$f; break; }; done
-if [ -n "$room" ]; then echo "HAVE room_library=$room"; else echo "MISSING room_library={{Furniture}}/room.nitro"; fi
+for f in {{RendererRoom}} {{Furniture}}/room.nitro {{Furniture}}/room.hab; do
+  [ -f "$f/room.asset.json" ] || [ -f "$f" ] && { room=$f; break; }
+done
+if [ -n "$room" ]; then echo "HAVE room_library=$room"; else echo "MISSING room_library="{{RendererRoom}}; fi
 true"#;
+
+/// The room's drawings in Octane-Renderer's clone.
+pub fn renderer_room() -> String {
+    format!("{}/{RENDERER_ROOM}", crate::octane::renderer().trim_end_matches('/'))
+}
+
+/// Where Octane-Renderer keeps the room's drawings (walls, floors, windows), in its source.
+pub const RENDERER_ROOM: &str = "packages/assets/src/assets/room";
 
 /// The probe script, for the tests.
 pub fn probe_script() -> String {
@@ -90,6 +102,7 @@ pub fn probe_script() -> String {
             ("Program", emulator::PROGRAM),
             ("Places", &places.join(" ")),
             ("Furniture", &shell_quote(&crate::octane::gamedata_path("furniture"))),
+            ("RendererRoom", &shell_quote(&renderer_room())),
         ],
     )
 }
@@ -249,6 +262,7 @@ mod tests {
         let script = probe_script();
         assert!(script.contains("'furniture_dir=/var/www/gamedata/furniture'"), "{script}");
         assert!(script.contains("'effects_dir=/var/www/gamedata/c_images/Habbo-Stories'"), "{script}");
+        assert!(script.contains("'/var/www/Octane-Renderer/packages/assets/src/assets/room'"), "{script}");
         assert!(!script.contains("rm ") && !script.contains("install "));
     }
 }

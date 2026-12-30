@@ -83,11 +83,12 @@ pub fn same_repository(origin: Option<&str>, url: &str) -> bool {
 
 /// Points a clone of a repository that moved (see `MOVED_REPOSITORIES`) at its new address, before it is fetched.
 fn moved_origin_script() -> String {
-    let mut text = String::from("o=$(git -c safe.directory=\"$d\" -C \"$d\" remote get-url origin 2>/dev/null | tr 'A-Z' 'a-z')\ncase \"${o%.git}\" in\n");
+    // moved=yes, and whether HEAD is on a branch of the old remote (no commits made only here), for the pull below.
+    let mut text = String::from("moved=\no=$(git -c safe.directory=\"$d\" -C \"$d\" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')\ncase \"${o%.git}\" in\n");
     for (old, new) in aio_core::settings::MOVED_REPOSITORIES {
         let old = old.to_lowercase();
         text.push_str(&format!(
-            "  *github.com/{old}|*github.com:{old}) echo \"> git remote set-url origin https://github.com/{new}.git  (the repository moved)\"\n    git -c safe.directory=\"$d\" -C \"$d\" remote set-url origin https://github.com/{new}.git ;;\n"
+            "  *github.com/{old}|*github.com:{old}) echo \"> git remote set-url origin https://github.com/{new}.git  (the repository moved)\"\n    moved=yes\n    onremote=$(git -c safe.directory=\"$d\" -C \"$d\" branch -r --contains HEAD 2>/dev/null | head -1)\n    git -c safe.directory=\"$d\" -C \"$d\" remote set-url origin https://github.com/{new}.git ;;\n"
         ));
     }
     text.push_str("esac");
@@ -184,7 +185,8 @@ echo "> git fetch origin"
 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin
 {{resolve}}
 current=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD)
-if [ -n "$branch" ] && [ "$(echo "$current" | tr 'A-Z' 'a-z')" != "$(echo "$branch" | tr 'A-Z' 'a-z')" ]; then
+# $branch is the name as the remote writes it: a clone on "Dev" whose remote now has only "dev" switches too.
+if [ -n "$branch" ] && [ "$current" != "$branch" ]; then
   echo "> git checkout $branch  (was $current)"
   if git -c safe.directory="$d" -C "$d" show-ref --verify --quiet "refs/heads/$branch"; then
     git -c safe.directory="$d" -C "$d" checkout "$branch"
@@ -192,8 +194,35 @@ if [ -n "$branch" ] && [ "$(echo "$current" | tr 'A-Z' 'a-z')" != "$(echo "$bran
     git -c safe.directory="$d" -C "$d" checkout --track "origin/$branch"
   fi
 fi
+g() { git -c safe.directory="$d" -C "$d" "$@"; }
+# A branch whose remote branch is gone (renamed): follow the one of the same name, ignoring case.
+if ! g rev-parse --verify -q '@{u}' >/dev/null; then
+  now=$(g rev-parse --abbrev-ref HEAD)
+  up=$(g for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$now" | head -1)
+  if [ -n "$up" ]; then
+    echo "> git branch --set-upstream-to origin/$up"
+    g branch -q --set-upstream-to "origin/$up"
+  fi
+fi
+# A repository that moved can lack a commit the old one had (a merge that changed no file). The clone goes to the
+# remote branch when HEAD came from the old remote just now, or when its commits beyond the branch change no file:
+# nothing is lost either way, and the old HEAD stays as refs/all-in-1/before-move.
+if g rev-parse --verify -q '@{u}' >/dev/null && ! g merge-base --is-ancestor HEAD '@{u}' &&
+   { { [ "${moved:-}" = yes ] && [ -n "${onremote:-}" ]; } || { base=$(g merge-base HEAD '@{u}') && g diff --quiet "$base" HEAD; }; }; then
+  echo "> git reset --hard $(g rev-parse --abbrev-ref '@{u}')  (the new repository's history; was $(g rev-parse --short HEAD))"
+  g update-ref refs/all-in-1/before-move HEAD
+  g reset -q --hard '@{u}'
+fi
 echo "> git pull --ff-only"
-git -c safe.directory="$d" -C "$d" pull --ff-only --progress 2>&1 | {{QuietProgress}}
+out=$(mktemp)
+if ! g pull --ff-only --progress > "$out" 2>&1; then
+  # All of git's message: some (a branch that is gone, history that went apart) do not start with error or fatal.
+  tr '\r' '\n' < "$out" | grep -vE '^(remote: |Receiving|Resolving|Unpacking|From )|^[[:space:]]*$' | tail -12 | sed 's/^/  /'
+  rm -f "$out"
+  fail "git pull --ff-only did not succeed (see above)."
+fi
+cat "$out" | {{QuietProgress}}
+rm -f "$out"
 echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short)""#;
 
 /// Fast-forwards the clone, refusing if tracked files were changed. Switches to `branch` first when the clone is on

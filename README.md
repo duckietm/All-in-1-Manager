@@ -440,7 +440,11 @@ log keeps only the readable progress lines.
 Octane and the Renderer moved from `duckietm/Octane` and `duckietm/Octane-Renderer` to `Octane-Emulator/Octane-UI` and
 `Octane-Emulator/Octane-Renderer`. A clone of the old address counts as the same repository: the next update (the
 step again, **Update Octane UI**) points its `origin` at the new address first, and a branch saved in Settings under the
-old name is kept.
+old name is kept. The old repositories called the branch `Dev`, the new ones `dev`: a clone on `Dev` switches to `dev`.
+Their `main` ended in a merge commit the new `main` does not have (it changes no file); a clone there moves to the new
+`main` (`git reset --hard`, the old commit kept as `refs/all-in-1/before-move`). That only happens when the clone's own
+commits beyond the new branch change no file, or came from the old repository just now: a commit made on the server
+stops the update with git's message, as before.
 
 The client's folder is `/var/www/Octane-UI` (it was `/var/www/Octane`). A server that still has the old folder, an
 Octane clone, and no new one gets it moved at the next login: the folder (and the development server's

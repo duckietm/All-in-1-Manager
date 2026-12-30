@@ -25,8 +25,8 @@ pub enum Click {
 /// What a full server installation puts on the server.
 pub const COMPONENTS: [(&str, &str, &str, Icon, &str); 4] = [
     ("Octane-Emulator", n("Game server (Rust) with a MariaDB database: its release, or the dev branch built on the server"), "Octane-Emulator/Octane-Emulator", Icon::Server, "#4F5FE6"),
-    ("Octane", "React browser client (navigator, catalog, chat ...)", "duckietm/Octane", Icon::Cube, "#8B5CF6"),
-    ("Octane Renderer", "Draws rooms, avatars and furniture for Octane", "duckietm/Octane-Renderer", Icon::Star, "#0E9F9E"),
+    ("Octane", "React browser client (navigator, catalog, chat ...)", "Octane-Emulator/Octane-UI", Icon::Cube, "#8B5CF6"),
+    ("Octane Renderer", "Draws rooms, avatars and furniture for Octane", "Octane-Emulator/Octane-Renderer", Icon::Star, "#0E9F9E"),
     ("Octane CMS", n("The hotel's website (addon), Octane on /client"), "duckietm/Octane-CMS", Icon::Puzzle, "#DB2777"),
 ];
 

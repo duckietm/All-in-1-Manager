@@ -465,7 +465,7 @@ impl InstallStep for UiTextsStep {
             ),
             bullets: vec![
                 tf(
-                    "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/duckietm/Octane when the clone is not there.",
+                    "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/Octane-Emulator/Octane-UI when the clone is not there.",
                     &[("directory", &octane::configuration_directory())],
                 ),
                 tf("Installs it as {file}, readable by NGINX.", &[("file", &octane::gamedata_path("ui_texts"))]),

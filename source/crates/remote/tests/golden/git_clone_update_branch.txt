@@ -165,6 +165,13 @@ if [ -n "$changed" ]; then
   echo "$changed" | head -20
   fail "Files tracked by git were changed in $d. Commit or undo those changes first, so they are not lost."
 fi
+o=$(git -c safe.directory="$d" -C "$d" remote get-url origin 2>/dev/null | tr 'A-Z' 'a-z')
+case "${o%.git}" in
+  *github.com/duckietm/octane|*github.com:duckietm/octane) echo "> git remote set-url origin https://github.com/Octane-Emulator/Octane-UI.git  (the repository moved)"
+    git -c safe.directory="$d" -C "$d" remote set-url origin https://github.com/Octane-Emulator/Octane-UI.git ;;
+  *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) echo "> git remote set-url origin https://github.com/Octane-Emulator/Octane-Renderer.git  (the repository moved)"
+    git -c safe.directory="$d" -C "$d" remote set-url origin https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+esac
 echo "> git fetch origin"
 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin
 want='dev'

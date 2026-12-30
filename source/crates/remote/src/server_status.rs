@@ -263,8 +263,8 @@ fn repositories() -> Vec<(&'static str, String, Option<&'static str>)> {
     let mut list = vec![
         // Its release, or its dev branch built in emulator::source_directory (the first row has blocks of its own).
         ("Emulator (Octane-Emulator)", emulator::repository(), Some(emulator::OCTANE_EMULATOR)),
-        ("Octane", octane::octane(), Some("duckietm/Octane")),
-        ("Octane-Renderer", octane::renderer(), Some("duckietm/Octane-Renderer")),
+        ("Octane", octane::octane(), Some("Octane-Emulator/Octane-UI")),
+        ("Octane-Renderer", octane::renderer(), Some("Octane-Emulator/Octane-Renderer")),
         // An addon: without its clone the scripts print nothing for it, and the dashboard leaves its row out.
         (octane_cms::NAME, octane_cms::directory().to_string(), Some(octane_cms::GITHUB)),
     ];

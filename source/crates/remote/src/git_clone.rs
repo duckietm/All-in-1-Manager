@@ -69,7 +69,29 @@ pub fn same_repository(origin: Option<&str>, url: &str) -> bool {
             None => value,
         }
     }
-    origin.is_some_and(|origin| normalize(origin) == normalize(url))
+    // A repository that moved: its old address is the same repository.
+    fn moved(value: String) -> String {
+        for (old, new) in aio_core::settings::MOVED_REPOSITORIES {
+            if value == format!("github.com/{}", old.to_lowercase()) {
+                return format!("github.com/{}", new.to_lowercase());
+            }
+        }
+        value
+    }
+    origin.is_some_and(|origin| moved(normalize(origin)) == moved(normalize(url)))
+}
+
+/// Points a clone of a repository that moved (see `MOVED_REPOSITORIES`) at its new address, before it is fetched.
+fn moved_origin_script() -> String {
+    let mut text = String::from("o=$(git -c safe.directory=\"$d\" -C \"$d\" remote get-url origin 2>/dev/null | tr 'A-Z' 'a-z')\ncase \"${o%.git}\" in\n");
+    for (old, new) in aio_core::settings::MOVED_REPOSITORIES {
+        let old = old.to_lowercase();
+        text.push_str(&format!(
+            "  *github.com/{old}|*github.com:{old}) echo \"> git remote set-url origin https://github.com/{new}.git  (the repository moved)\"\n    git -c safe.directory=\"$d\" -C \"$d\" remote set-url origin https://github.com/{new}.git ;;\n"
+        ));
+    }
+    text.push_str("esac");
+    text
 }
 
 const MOVE_ASIDE: &str = r#"d={{dir}}
@@ -157,6 +179,7 @@ if [ -n "$changed" ]; then
   echo "$changed" | head -20
   fail "Files tracked by git were changed in $d. Commit or undo those changes first, so they are not lost."
 fi
+{{moved}}
 echo "> git fetch origin"
 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin
 {{resolve}}
@@ -177,7 +200,7 @@ echo "COMMIT=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD) $
 /// another one (None: stay on the branch it is on). Returns the branch and commit.
 pub async fn update(server: &dyn Server, target: &str, branch: Option<&str>, log: Log<'_>) -> Result<String> {
     let resolve = resolve_branch(branch, r#"git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin"#);
-    let body = fill(UPDATE, &[("dir", &shell_quote(target)), ("resolve", &resolve), ("QuietProgress", QUIET_PROGRESS)]);
+    let body = fill(UPDATE, &[("dir", &shell_quote(target)), ("moved", &moved_origin_script()), ("resolve", &resolve), ("QuietProgress", QUIET_PROGRESS)]);
     commit_after(server, &script::with_prelude(&body), log, "Updating failed").await
 }
 
@@ -189,6 +212,14 @@ async fn commit_after(server: &dyn Server, script: &str, log: Log<'_>, failure: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clone_of_a_moved_repository_is_the_same_repository() {
+        assert!(same_repository(Some("https://github.com/duckietm/Octane.git"), "https://github.com/Octane-Emulator/Octane-UI.git"));
+        assert!(same_repository(Some("git@github.com:duckietm/Octane-Renderer.git"), "https://github.com/Octane-Emulator/Octane-Renderer.git"));
+        assert!(!same_repository(Some("https://github.com/duckietm/Octane-Renderer.git"), "https://github.com/Octane-Emulator/Octane-UI.git"));
+        assert!(!same_repository(Some("https://github.com/duckietm/Octane-CMS.git"), "https://github.com/Octane-Emulator/Octane-UI.git"));
+    }
 
     #[test]
     fn same_repository_urls() {

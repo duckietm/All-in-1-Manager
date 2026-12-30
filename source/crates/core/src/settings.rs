@@ -13,6 +13,12 @@ pub const HOTEL_LOOK: &str = "hotel";
 pub const PROFESSIONAL_LOOK: &str = "professional";
 pub const DEFAULT_BRANCH: &str = "main";
 
+/// Repositories that moved on GitHub, the old name and the new one. A branch saved under the old name is read under
+/// the new one, and a clone of the old one counts as a clone of the new one (its origin is set to the new address on
+/// the next update).
+pub const MOVED_REPOSITORIES: [(&str, &str); 2] =
+    [("duckietm/Octane", "Octane-Emulator/Octane-UI"), ("duckietm/Octane-Renderer", "Octane-Emulator/Octane-Renderer")];
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct InstallerSettings {
@@ -250,7 +256,13 @@ impl InstallerSettings {
                 return settings.clone();
             }
         }
-        let settings: Self = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let mut settings: Self = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        // A branch saved under a repository's old name, from before it moved: the next save writes the new name.
+        for (old, new) in MOVED_REPOSITORIES {
+            if let Some(branch) = settings.branches.remove(old) {
+                settings.branches.entry(new.to_string()).or_insert(branch);
+            }
+        }
         *cache = stamp.map(|stamp| (path.to_path_buf(), stamp, settings.clone()));
         settings
     }
@@ -468,18 +480,30 @@ mod tests {
     #[test]
     fn a_change_to_the_file_is_read_and_a_save_is_seen_at_once() {
         let path = std::env::temp_dir().join(format!("aio-settings-cache-{}.json", std::process::id()));
-        std::fs::write(&path, r#"{"Branches": {"duckietm/Octane": "dev"}}"#).unwrap();
-        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev");
-        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev", "from the cache");
+        std::fs::write(&path, r#"{"Branches": {"Octane-Emulator/Octane-UI": "dev"}}"#).unwrap();
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("Octane-Emulator/Octane-UI"), "dev");
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("Octane-Emulator/Octane-UI"), "dev", "from the cache");
         // Changed by someone else (another size): read again.
-        std::fs::write(&path, r#"{"Branches": {"duckietm/Octane": "main", "x/y": "dev"}}"#).unwrap();
-        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "main");
+        std::fs::write(&path, r#"{"Branches": {"Octane-Emulator/Octane-UI": "main", "x/y": "dev"}}"#).unwrap();
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("Octane-Emulator/Octane-UI"), "main");
         // Saved here, in the same moment: the next load has it.
         let mut settings = InstallerSettings::load_from(&path);
-        settings.set_branch("duckietm/Octane", "dev");
+        settings.set_branch("Octane-Emulator/Octane-UI", "dev");
         settings.save_to(&path).unwrap();
-        assert_eq!(InstallerSettings::load_from(&path).branch_for("duckietm/Octane"), "dev");
+        assert_eq!(InstallerSettings::load_from(&path).branch_for("Octane-Emulator/Octane-UI"), "dev");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_branch_saved_under_a_moved_repository_is_read_under_its_new_name() {
+        let path = std::env::temp_dir().join(format!("aio-settings-moved-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"Branches": {"duckietm/Octane": "dev", "duckietm/Octane-Renderer": "dev", "duckietm/Octane-CMS": "dev"}}"#).unwrap();
+        let settings = InstallerSettings::load_from(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(settings.branch_for("Octane-Emulator/Octane-UI"), "dev");
+        assert_eq!(settings.branch_for("Octane-Emulator/Octane-Renderer"), "dev");
+        assert_eq!(settings.branch_for("duckietm/Octane-CMS"), "dev", "not moved");
+        assert!(!settings.branches.contains_key("duckietm/Octane"));
     }
 
     #[test]

@@ -6,8 +6,8 @@ machine over SSH:
 | Component | Repository |
 |-----------|------------|
 | Octane-Emulator (Rust game server + MariaDB) | <https://github.com/Octane-Emulator/Octane-Emulator> |
-| Octane (browser client) | <https://github.com/duckietm/Octane> |
-| Octane Renderer | <https://github.com/duckietm/Octane-Renderer> |
+| Octane (browser client) | <https://github.com/Octane-Emulator/Octane-UI> |
+| Octane Renderer | <https://github.com/Octane-Emulator/Octane-Renderer> |
 | AtomCMS (addon, optional) | <https://github.com/ObjectRetros/atomcms> |
 
 The GUI looks like a Habbo hotel: hotel-blue sidebar, the yellow of the hotel logo, green "go" buttons, panels with a
@@ -431,11 +431,16 @@ does not delete them itself.
 
 | Step | Repository | Folder on the server |
 |------|------------|----------------------|
-| Octane | https://github.com/duckietm/Octane | `/var/www/Octane` |
-| Renderer | https://github.com/duckietm/Octane-Renderer | `/var/www/Octane-Renderer` |
+| Octane | https://github.com/Octane-Emulator/Octane-UI | `/var/www/Octane` |
+| Renderer | https://github.com/Octane-Emulator/Octane-Renderer | `/var/www/Octane-Renderer` |
 
 Each step clones the full history (so `git pull` can update it later) and installs git first when needed. The
 log keeps only the readable progress lines.
+
+Octane and the Renderer moved from `duckietm/Octane` and `duckietm/Octane-Renderer` to `Octane-Emulator/Octane-UI` and
+`Octane-Emulator/Octane-Renderer`. A clone of the old address counts as the same repository: the next update (the
+step again, **Update Octane**) points its `origin` at the new address first, and a branch saved in Settings under the
+old name is kept.
 
 Every step has a **Branch** choice: **main** (stable, the version the hotel runs on) or **dev** (the newest
 changes, not always stable). The choice is remembered per repository in `configuration/settings.json`, so the
@@ -1508,7 +1513,7 @@ only be bought from a catalogue page with the matching layout (guild_custom_furn
 
 The second step of Deploy Assets installs the client's own interface texts (buttons, windows, messages). Octane's
 `renderer-config.json` loads them from `${gamedata.url}/config/UITexts.jsonc`, and Octane ships them per language in
-[public/configuration](https://github.com/duckietm/Octane/tree/main/public/configuration) as
+[public/configuration](https://github.com/Octane-Emulator/Octane-UI/tree/main/public/configuration) as
 `UITexts_<language>.jsonc.example` (ar, de, en, es, fr, it, nl).
 
 Choose the language; the step copies `UITexts_<language>.jsonc.example` from the Octane clone on the server

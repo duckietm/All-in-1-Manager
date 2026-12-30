@@ -2998,7 +2998,7 @@
   "Take the sound out of the soundboard for good.": "Sesi soundboard'dan kalıcı olarak çıkar.",
   "Take the ticked offers off their pages for good.": "İşaretli teklifleri sayfalarından kalıcı olarak kaldır.",
   "Take them off the page for good.": "Onları sayfadan kalıcı olarak kaldır.",
-  "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/duckietm/Octane when the clone is not there.": "UITexts_<language>.jsonc.example dosyasını {directory} (Octane klonu) içinden alır ya da klon yoksa github.com/duckietm/Octane'den indirir.",
+  "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/Octane-Emulator/Octane-UI when the clone is not there.": "UITexts_<language>.jsonc.example dosyasını {directory} (Octane klonu) içinden alır ya da klon yoksa github.com/Octane-Emulator/Octane-UI'den indirir.",
   "Takes the bouncer out of Traefik ({file} and the plugin) and restarts Traefik (players are disconnected for a moment).": "Bouncer'ı Traefik'ten çıkarır ({file} ve eklenti) ve Traefik'i yeniden başlatır (oyuncuların bağlantısı kısa bir süre kopar).",
   "Talent track": "Yetenek yolu",
   "Talking furni react": "Konuşan mobilyalar tepki verir",

@@ -28,7 +28,7 @@ pub fn target() -> String {
     crate::octane::gamedata_path("ui_texts")
 }
 
-const RAW_URL: &str = "https://raw.githubusercontent.com/duckietm/Octane/main/public/configuration";
+const RAW_URL: &str = "https://raw.githubusercontent.com/Octane-Emulator/Octane-UI/main/public/configuration";
 
 /// Octane's languages, used when there is no clone to look in.
 pub const KNOWN_LANGUAGES: [&str; 7] = ["ar", "de", "en", "es", "fr", "it", "nl"];

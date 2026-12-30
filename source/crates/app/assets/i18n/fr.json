@@ -2998,7 +2998,7 @@
   "Take the sound out of the soundboard for good.": "Retirer définitivement le son du soundboard.",
   "Take the ticked offers off their pages for good.": "Retirer les offres cochées de leurs pages pour de bon.",
   "Take them off the page for good.": "Les retirer de la page pour de bon.",
-  "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/duckietm/Octane when the clone is not there.": "Prend UITexts_<language>.jsonc.example dans {directory} (le clone d'Octane), ou le télécharge depuis github.com/duckietm/Octane quand le clone n'est pas là.",
+  "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/Octane-Emulator/Octane-UI when the clone is not there.": "Prend UITexts_<language>.jsonc.example dans {directory} (le clone d'Octane), ou le télécharge depuis github.com/Octane-Emulator/Octane-UI quand le clone n'est pas là.",
   "Takes the bouncer out of Traefik ({file} and the plugin) and restarts Traefik (players are disconnected for a moment).": "Retire le bouncer de Traefik ({file} et le plugin) et redémarre Traefik (les joueurs sont déconnectés un instant).",
   "Talent track": "Parcours des talents",
   "Talking furni react": "Les mobis parlants réagissent",

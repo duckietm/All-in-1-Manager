@@ -145,8 +145,8 @@ if [ -f "$src" ]; then
   echo "> $src"
   cp "$src" "$tmp"
 else
-  echo "> Not in the Octane clone: downloading https://raw.githubusercontent.com/duckietm/Octane/main/public/configuration/UITexts_de.jsonc.example"
-  download "https://raw.githubusercontent.com/duckietm/Octane/main/public/configuration/UITexts_de.jsonc.example" "$tmp" || fail "Downloading UITexts_de.jsonc.example failed"
+  echo "> Not in the Octane clone: downloading https://raw.githubusercontent.com/Octane-Emulator/Octane-UI/main/public/configuration/UITexts_de.jsonc.example"
+  download "https://raw.githubusercontent.com/Octane-Emulator/Octane-UI/main/public/configuration/UITexts_de.jsonc.example" "$tmp" || fail "Downloading UITexts_de.jsonc.example failed"
 fi
 # JSON with comments, so the first character that is not a space or comment must be '{'.
 [ -s "$tmp" ] && sed -e 's#//.*##' "$tmp" | tr -d ' \t\r\n\357\273\277' | grep -q '^{' || fail "UITexts_de.jsonc.example is not a UITexts file"

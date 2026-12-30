@@ -81,12 +81,8 @@ pub struct Facts {
     /// What Tools → Clean up emulator folder would remove (Polaris' files after the migration and other strays): the
     /// number of items and their KB. None while Octane-Emulator is not installed or Polaris still runs.
     pub emulator_leftovers: Option<(u32, u64)>,
-    /// Who draws photos: Octane UI's camera.render.mode as the hotel serves it (its default "server" when no file sets
-    /// it), the emulator's (from emulator_settings, its default "server"), and how many camera.render.assets.* the
-    /// emulator has. None for each where there is none (no built client; Polaris or no Octane-Emulator).
-    pub camera_client: Option<String>,
-    pub camera_emulator: Option<String>,
-    pub camera_assets: u32,
+    /// Who draws photos (see crate::camera::CameraState).
+    pub camera: crate::camera::CameraState,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -171,22 +167,7 @@ leftovers=$( (
 case "$leftovers" in *STOP=*) ;; *)
   echo "leftovers=$(printf '%s\n' "$leftovers" | grep -c '^ITEM=') $(printf '%s\n' "$leftovers" | sed -n 's/^TOTAL=//p' | head -1)" ;;
 esac
-# Who draws photos. The client: the last file it loads that sets camera.render.mode, as the hotel serves it.
-served={{Served}}
-if [ -d "$served" ]; then
-  mode=server
-  for f in "$served/ui-config.json" "$served/ui-config.jsonc" "$served/config/server.jsonc" "$served/config/hotel.jsonc" "$served/config/features.jsonc" "$served/config/data.jsonc"; do
-    m=$(grep -soE '"camera\.render\.mode"[[:space:]]*:[[:space:]]*"[A-Za-z]*"' "$f" | tail -1 | sed -E 's/.*"([A-Za-z]*)"$/\1/')
-    [ -n "$m" ] && mode=$m
-  done
-  echo "camera_client=$mode"
-fi
-# The emulator (Octane-Emulator only): its row, and the asset settings it draws with.
-if [ -n "$emudb" ] && [ -x "$emu/{{Program}}" ] && ! grep -qs 'jar-with-dependencies' "$emu/emulator"; then
-  m=$(mariadb -N "$emudb" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'camera.render.mode'" 2>/dev/null | tr -d '[:space:]')
-  echo "camera_emulator=${m:-server}"
-  echo "camera_assets=$(mariadb -N "$emudb" -e "SELECT COUNT(*) FROM emulator_settings WHERE \`key\` IN ('camera.render.assets.furniture_dir', 'camera.render.assets.figure_dir', 'camera.render.assets.pet_dir', 'camera.render.assets.room_library') AND TRIM(\`value\`) <> ''" 2>/dev/null | tr -d '[:space:]')"
-fi
+{{Camera}}
 true"#;
 
 /// The script, with this layout's backup folder and the hotel site's port.
@@ -200,8 +181,7 @@ pub fn script() -> String {
         .replace("{{Octane}}", &crate::octane::octane())
         .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
         .replace("{{Cleanup}}", &crate::emulator::cleanup_script(false))
-        .replace("{{Served}}", &crate::server::shell_quote(&format!("{}/configuration", crate::octane::dist())))
-        .replace("{{Program}}", crate::emulator::PROGRAM)
+        .replace("{{Camera}}", &crate::camera::state_script())
 }
 
 pub fn parse(output: &str) -> Facts {
@@ -252,9 +232,7 @@ pub fn parse(output: &str) -> Facts {
             let (count, kb) = x.trim().split_once(' ').unwrap_or((x.trim(), "0"));
             Some((count.parse().ok()?, kb.parse().unwrap_or(0)))
         }),
-        camera_client: v.string("camera_client").map(|m| m.to_lowercase()),
-        camera_emulator: v.string("camera_emulator").map(|m| m.to_lowercase()),
-        camera_assets: v.get("camera_assets").and_then(|x| x.trim().parse().ok()).unwrap_or(0),
+        camera: crate::camera::CameraState::from_values(&v),
     }
 }
 

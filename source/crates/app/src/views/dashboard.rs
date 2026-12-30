@@ -36,6 +36,8 @@ struct Versions {
     for_session: Option<usize>,
     loading: bool,
     list: Option<Vec<RepositoryVersion>>,
+    /// Who draws photos; read with the versions.
+    camera: Option<aio_remote::camera::CameraState>,
 }
 
 pub struct Dashboard {
@@ -69,7 +71,9 @@ impl Dashboard {
         let (versions, status) = (self.versions.clone(), shared.clone());
         shared.spawn(async move {
             let result = server_status::versions(server.as_ref()).await;
+            let camera = aio_remote::camera::state(server.as_ref()).await.ok();
             let mut v = versions.lock();
+            v.camera = camera;
             v.loading = false;
             match result {
                 Ok(list) => v.list = Some(list),
@@ -161,6 +165,7 @@ impl Dashboard {
     fn components_card(&self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared, tools: &ToolsView) {
         let session = shared.session();
         let versions = self.versions.lock().list.clone();
+        let camera = self.versions.lock().camera.clone();
         let updates = session.as_ref().and_then(|_| tools.last_updates());
         let images = session.as_ref().and_then(|_| tools.last_images()).unwrap_or_default();
         let system = session.as_ref().and_then(|_| tools.last_system());
@@ -281,6 +286,11 @@ impl Dashboard {
                             let line = ui.label(RichText::new(parts.join("  ·  ")).size(11.5).monospace().color(palette.subtle));
                             if let Some(subject) = v.subject.as_deref().filter(|s| !s.is_empty()) {
                                 line.on_hover_text(subject);
+                            }
+                        }
+                        if component == Component::Octane && version.is_some() {
+                            if let Some(camera) = &camera {
+                                camera_line(ui, palette, shared, camera);
                             }
                         }
                     });
@@ -464,6 +474,38 @@ fn combine(octane: &RepositoryUpdate, renderer: &RepositoryUpdate) -> Repository
     .collect();
     combined.newest = if newest.is_empty() { None } else { Some(newest.join("; ")) };
     combined
+}
+
+/// Who draws photos, under the Octane UI row: green as it is set, red with a button to the Camera tool when the client
+/// and the emulator disagree or the server has nothing to draw with.
+fn camera_line(ui: &mut egui::Ui, palette: &Palette, shared: &Shared, camera: &aio_remote::camera::CameraState) {
+    use aio_remote::camera::{CameraMode, Verdict};
+    let mode_name = |mode: CameraMode| if mode == CameraMode::Upload { t("browser draws") } else { t("server draws") };
+    let (text, tip, problem, fix) = match camera.verdict() {
+        Verdict::Unknown | Verdict::EmulatorOnly(_) => return,
+        Verdict::Draws(mode) => (tf("Camera: {mode}", &[("mode", mode_name(mode))]), crate::views::doctor::camera_text(mode).to_string(), false, None),
+        Verdict::Differ { client, emulator } => (
+            tf("Camera: Octane UI {client}, emulator {emulator}", &[("client", client.value()), ("emulator", &emulator)]),
+            t("The emulator refuses every photo while the two differ. The button sets both to what Octane UI does now.").to_string(),
+            true,
+            Some(client),
+        ),
+        Verdict::NoAssets => (
+            t("Camera: server draws, without camera.render.assets.*").to_string(),
+            t("The emulator has nothing to draw photos with: they fail. The button points camera.render.assets.* at the gamedata.").to_string(),
+            true,
+            Some(CameraMode::Server),
+        ),
+    };
+    ui.horizontal(|ui| {
+        let color = if problem { palette.error_text } else { palette.subtle };
+        ui.label(RichText::new(text).size(11.5).monospace().color(color)).on_hover_text(tip);
+        if let Some(mode) = fix {
+            if ui.small_button(t("Fix")).clicked() {
+                shared.request(Request::Camera(mode));
+            }
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]

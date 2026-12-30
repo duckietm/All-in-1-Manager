@@ -117,6 +117,8 @@ pub enum Request {
     RefreshClientCache,
     /// Read the installed versions again (after an update).
     ReloadVersions,
+    /// Run Camera: browser draws (Upload) or Camera: server draws on the Tools page (the dashboard's camera line).
+    Camera(aio_remote::camera::CameraMode),
 }
 
 impl Shared {
@@ -1100,6 +1102,12 @@ impl App {
                     if !self.any_busy() && self.shared.session().is_some() {
                         self.go(Page::Tools);
                         self.tools.restart(component, &self.shared);
+                    }
+                }
+                Request::Camera(mode) => {
+                    if !self.any_busy() && self.shared.session().is_some() {
+                        self.go(Page::Tools);
+                        self.tools.camera(mode, &self.shared);
                     }
                 }
                 Request::RefreshClientCache => {

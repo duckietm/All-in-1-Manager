@@ -1168,6 +1168,8 @@ async fn camera(job: &Job, mode: CameraMode) -> Result<()> {
         CameraMode::Server => (t("The server draws photos"), t("Players get the new setting when they reload the hotel. The emulator draws their photos from the room; when one comes out empty, its log says which bundle it missed.")),
     };
     run.result(ResultKind::Success, title, text);
+    // The dashboard's camera line follows.
+    job.shared.request(crate::gui::Request::ReloadVersions);
     Ok(())
 }
 

@@ -217,6 +217,92 @@ pub async fn set_client(server: &dyn Server, mode: CameraMode, log: Log<'_>) -> 
     Ok(changed)
 }
 
+/// Who draws photos, as the server is set up now: Octane UI's camera.render.mode as the hotel serves it (its default
+/// "server" when no file sets it), the emulator's (from emulator_settings, its default "server"), and how many of the
+/// main camera.render.assets.* the emulator has. None for a side that is not there (no built client; Polaris or no
+/// Octane-Emulator). Read only.
+const STATE: &str = r#"# Who draws photos. The client: the last file it loads that sets camera.render.mode, as the hotel serves it.
+served={{Served}}
+if [ -d "$served" ]; then
+  mode=server
+  for f in "$served/ui-config.json" "$served/ui-config.jsonc" "$served/config/server.jsonc" "$served/config/hotel.jsonc" "$served/config/features.jsonc" "$served/config/data.jsonc"; do
+    m=$(grep -soE '"camera\.render\.mode"[[:space:]]*:[[:space:]]*"[A-Za-z]*"' "$f" | tail -1 | sed -E 's/.*"([A-Za-z]*)"$/\1/')
+    [ -n "$m" ] && mode=$m
+  done
+  echo "camera_client=$mode"
+fi
+# The emulator (Octane-Emulator only): its row, and the asset settings it draws with.
+emu={{Emulator}}
+emudb=$(grep -sE '^db.database=' "$emu/config.ini" | cut -d= -f2 | tr -d '[:space:]')
+if [ -n "$emudb" ] && [ -x "$emu/{{Program}}" ] && ! grep -qs 'jar-with-dependencies' "$emu/emulator"; then
+  m=$(mariadb -N "$emudb" -e "SELECT \`value\` FROM emulator_settings WHERE \`key\` = 'camera.render.mode'" 2>/dev/null | tr -d '[:space:]')
+  echo "camera_emulator=${m:-server}"
+  echo "camera_assets=$(mariadb -N "$emudb" -e "SELECT COUNT(*) FROM emulator_settings WHERE \`key\` IN ('camera.render.assets.furniture_dir', 'camera.render.assets.figure_dir', 'camera.render.assets.pet_dir', 'camera.render.assets.room_library') AND TRIM(\`value\`) <> ''" 2>/dev/null | tr -d '[:space:]')"
+fi"#;
+
+/// The read-only script for [`state`], also part of the health check.
+pub fn state_script() -> String {
+    fill(
+        STATE,
+        &[
+            ("Served", &shell_quote(&format!("{}/configuration", crate::octane::dist()))),
+            ("Program", emulator::PROGRAM),
+            ("Emulator", &shell_quote(&emulator::directory())),
+        ],
+    )
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CameraState {
+    pub client: Option<String>,
+    pub emulator: Option<String>,
+    pub assets: u32,
+}
+
+/// What [`CameraState`] means for the photos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing to say: neither side is there.
+    Unknown,
+    /// Photos work this way (as far as the settings go).
+    Draws(CameraMode),
+    /// The emulator refuses what the client sends.
+    Differ { client: CameraMode, emulator: String },
+    /// The server is to draw, but the emulator has nothing to draw with.
+    NoAssets,
+    /// The emulator's mode, without a built client.
+    EmulatorOnly(String),
+}
+
+impl CameraState {
+    pub fn from_values(v: &script::ScriptValues) -> Self {
+        CameraState {
+            client: v.string("camera_client").map(|m| m.to_lowercase()),
+            emulator: v.string("camera_emulator").map(|m| m.to_lowercase()),
+            assets: v.get("camera_assets").and_then(|x| x.trim().parse().ok()).unwrap_or(0),
+        }
+    }
+
+    pub fn verdict(&self) -> Verdict {
+        // Octane UI reads anything but "upload" as "server"; the emulator takes either with "auto".
+        let client = self.client.as_deref().map(|m| if m == "upload" { CameraMode::Upload } else { CameraMode::Server });
+        match (client, self.emulator.as_deref()) {
+            (None, None) => Verdict::Unknown,
+            (None, Some(mode)) => Verdict::EmulatorOnly(mode.to_string()),
+            (Some(mode), None) => Verdict::Draws(mode),
+            (Some(client), Some(emulator)) if emulator != client.value() && emulator != "auto" => Verdict::Differ { client, emulator: emulator.to_string() },
+            (Some(CameraMode::Server), Some(_)) if self.assets == 0 => Verdict::NoAssets,
+            (Some(mode), Some(_)) => Verdict::Draws(mode),
+        }
+    }
+}
+
+/// Reads [`CameraState`] (read only).
+pub async fn state(server: &dyn Server) -> Result<CameraState> {
+    let output = script::root_output(server, &state_script(), "Reading the camera mode failed").await?;
+    Ok(CameraState::from_values(&script::ScriptValues::parse(&output)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,6 +341,22 @@ mod tests {
         assert!(found.can_draw());
         assert!(!parse_probe("MISSING furniture_dir=/x\n").can_draw());
         assert_eq!(parse_probe("STOP=polaris\n").stopped.as_deref(), Some("polaris"));
+    }
+
+    #[test]
+    fn verdicts() {
+        let state = |client: Option<&str>, emulator: Option<&str>, assets| CameraState { client: client.map(Into::into), emulator: emulator.map(Into::into), assets };
+        assert_eq!(state(None, None, 0).verdict(), Verdict::Unknown);
+        assert_eq!(state(Some("upload"), Some("upload"), 0).verdict(), Verdict::Draws(CameraMode::Upload));
+        assert_eq!(state(Some("upload"), Some("auto"), 0).verdict(), Verdict::Draws(CameraMode::Upload));
+        assert_eq!(state(Some("server"), Some("server"), 3).verdict(), Verdict::Draws(CameraMode::Server));
+        assert_eq!(state(Some("server"), Some("auto"), 0).verdict(), Verdict::NoAssets);
+        assert_eq!(state(Some("upload"), Some("server"), 3).verdict(), Verdict::Differ { client: CameraMode::Upload, emulator: "server".into() });
+        assert_eq!(state(Some("server"), Some("upload"), 0).verdict(), Verdict::Differ { client: CameraMode::Server, emulator: "upload".into() });
+        assert_eq!(state(Some("upload"), None, 0).verdict(), Verdict::Draws(CameraMode::Upload));
+        assert_eq!(state(None, Some("server"), 1).verdict(), Verdict::EmulatorOnly("server".into()));
+        let script = state_script();
+        assert!(!script.contains("rm ") && !script.contains("UPDATE ") && !script.contains("INSERT "), "{script}");
     }
 
     #[test]

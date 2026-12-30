@@ -277,6 +277,12 @@ impl ToolsView {
         self.start_tool(Tool::RefreshClientCache, shared);
     }
 
+    pub fn camera(&mut self, mode: aio_remote::camera::CameraMode, shared: &Shared) {
+        self.page = Page::Tools;
+        let tool = if mode == aio_remote::camera::CameraMode::Upload { Tool::CameraUpload } else { Tool::CameraServer };
+        self.start_tool(tool, shared);
+    }
+
     pub fn update(&mut self, component: Component, shared: &Shared) {
         self.page = Page::Tools;
         self.start_tool(Tool::for_component(component), shared);

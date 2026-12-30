@@ -204,36 +204,37 @@ pub struct Line {
 /// Who draws photos: the client and the emulator must agree (each refuses what the other mode sends), and the
 /// emulator needs bundles to draw with. Its Fix sets both to what the client does now.
 fn camera_line(facts: &Facts) -> Option<Line> {
+    use aio_remote::camera::{CameraMode, Verdict};
     let title = t("Camera");
-    // Octane UI reads anything but "upload" as "server"; the emulator takes either with "auto".
-    let client = facts.camera_client.as_deref().map(|m| if m == "upload" { "upload" } else { "server" });
-    let emulator = facts.camera_emulator.as_deref();
-    let draws = |mode: &str| match mode {
-        "upload" => t("The browser draws photos and uploads them (camera.render.mode upload).").to_string(),
-        _ => t("The server draws photos from the room (camera.render.mode server).").to_string(),
-    };
-    Some(match (client, emulator) {
-        (None, None) => return None,
-        (None, Some(mode)) => line(Status::Ok, title, tf("The emulator's camera.render.mode is {mode}; Octane UI is not built yet.", &[("mode", mode)]), None),
-        // Polaris, or no Octane-Emulator: only the client's side to show.
-        (Some(mode), None) => line(Status::Ok, title, draws(mode), None),
-        (Some(client), Some(emulator)) if emulator != client && emulator != "auto" => line(
+    let fix = |mode: CameraMode| Some(if mode == CameraMode::Upload { Fix::CameraUpload } else { Fix::CameraServer });
+    Some(match facts.camera.verdict() {
+        Verdict::Unknown => return None,
+        Verdict::EmulatorOnly(mode) => line(Status::Ok, title, tf("The emulator's camera.render.mode is {mode}; Octane UI is not built yet.", &[("mode", &mode)]), None),
+        Verdict::Draws(mode) => line(Status::Ok, title, camera_text(mode).into(), None),
+        Verdict::Differ { client, emulator } => line(
             Status::Problem,
             title,
             tf(
                 "Octane UI's camera.render.mode is {client} but the emulator's is {emulator}: the emulator refuses every photo. The Fix sets both to {client}.",
-                &[("client", client), ("emulator", emulator)],
+                &[("client", client.value()), ("emulator", &emulator)],
             ),
-            Some(if client == "upload" { Fix::CameraUpload } else { Fix::CameraServer }),
+            fix(client),
         ),
-        (Some("server"), Some(_)) if facts.camera_assets == 0 => line(
+        Verdict::NoAssets => line(
             Status::Problem,
             title,
             t("The client sends the room for the server to draw, but the emulator has no camera.render.assets.* to draw with: photos fail. Camera: server draws points them at the gamedata.").into(),
             Some(Fix::CameraServer),
         ),
-        (Some(mode), Some(_)) => line(Status::Ok, title, draws(mode), None),
     })
+}
+
+/// What a camera mode means, in one sentence.
+pub fn camera_text(mode: aio_remote::camera::CameraMode) -> &'static str {
+    match mode {
+        aio_remote::camera::CameraMode::Upload => t("The browser draws photos and uploads them (camera.render.mode upload)."),
+        aio_remote::camera::CameraMode::Server => t("The server draws photos from the room (camera.render.mode server)."),
+    }
 }
 
 fn line(status: Status, title: &str, detail: String, fix: Option<Fix>) -> Line {

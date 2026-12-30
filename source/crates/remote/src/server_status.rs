@@ -263,7 +263,7 @@ fn repositories() -> Vec<(&'static str, String, Option<&'static str>)> {
     let mut list = vec![
         // Its release, or its dev branch built in emulator::source_directory (the first row has blocks of its own).
         ("Emulator (Octane-Emulator)", emulator::repository(), Some(emulator::OCTANE_EMULATOR)),
-        ("Octane", octane::octane(), Some("Octane-Emulator/Octane-UI")),
+        ("Octane UI", octane::octane(), Some("Octane-Emulator/Octane-UI")),
         ("Octane-Renderer", octane::renderer(), Some("Octane-Emulator/Octane-Renderer")),
         // An addon: without its clone the scripts print nothing for it, and the dashboard leaves its row out.
         (octane_cms::NAME, octane_cms::directory().to_string(), Some(octane_cms::GITHUB)),
@@ -853,7 +853,7 @@ octanecms 0.9.1\n";
         assert_eq!(versions[0].date.as_deref(), Some("2026-10-30 21:15"));
         assert_eq!(versions[0].subject.as_deref(), Some("Fix wired|with a pipe"));
         assert_eq!(versions[0].build.as_deref(), Some("Polaris-4.2.0"));
-        assert_eq!(versions[1].name, "Octane");
+        assert_eq!(versions[1].name, "Octane UI");
         assert_eq!(versions[1].build.as_deref(), Some("v1.6.3"));
     }
 

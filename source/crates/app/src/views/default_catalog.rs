@@ -59,7 +59,7 @@ fn problem(state: &default_catalog::CatalogState) -> Option<String> {
             None => t("There is no hotel database yet: run Install New Server first (MariaDB and the Emulator step).").into(),
         }
     } else {
-        tf("{folder} does not exist yet: run Install New Server up to the Octane step first.", &[("folder", &aio_remote::octane::gamedata())])
+        tf("{folder} does not exist yet: run Install New Server up to the Octane UI step first.", &[("folder", &aio_remote::octane::gamedata())])
     })
 }
 
@@ -222,7 +222,7 @@ impl InstallStep for DefaultCatalogStep {
                 t("The emulator is stopped during the import and started again: the players are disconnected for a moment.").into(),
                 t("Meant for a new hotel: furniture players already own keeps its number, so on a hotel with a different furniture list it would turn into other furniture.").into(),
             ],
-            footnote: Some(t("Run Install New Server first (MariaDB, the emulator and Octane). The furniture files and catalogue icons come from Deploy Assets.").into()),
+            footnote: Some(t("Run Install New Server first (MariaDB, the emulator and Octane UI). The furniture files and catalogue icons come from Deploy Assets.").into()),
         }
     }
 

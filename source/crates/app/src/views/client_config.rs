@@ -200,7 +200,7 @@ impl Ctl {
             match files {
                 Ok(files) if files.is_empty() => {
                     s.files = Some(files);
-                    s.error(tf("{folder} has no settings files: run the Octane step first.", &[("folder", &aio_remote::octane::configuration_directory())]));
+                    s.error(tf("{folder} has no settings files: run the Octane UI step first.", &[("folder", &aio_remote::octane::configuration_directory())]));
                 }
                 Ok(files) => s.files = Some(files),
                 Err(error) => s.error(error.to_string()),
@@ -243,7 +243,7 @@ impl Ctl {
                     s.ok(if saved.live {
                         tf("{file} saved. Players get it when they reload the hotel.", &[("file", &name)])
                     } else {
-                        tf("{file} saved. The hotel serves the built copy: run Rebuild Octane (Tools) to use it.", &[("file", &name)])
+                        tf("{file} saved. The hotel serves the built copy: run Rebuild Octane UI (Tools) to use it.", &[("file", &name)])
                     });
                 }
                 Err(error) => s.error(error.to_string()),
@@ -354,7 +354,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
                     ui,
                     palette,
                     &tf(
-                        "The Octane client's settings in {folder}. A save keeps the old file as .bak-<time> and goes live at once: players get it when they reload the hotel.",
+                        "The Octane UI client's settings in {folder}. A save keeps the old file as .bak-<time> and goes live at once: players get it when they reload the hotel.",
                         &[("folder", &aio_remote::octane::configuration_directory())],
                     ),
                     12.0,
@@ -460,12 +460,12 @@ fn files(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<
                         ui.label(RichText::new(&title).size(13.0).strong());
                         if replaced(&file.name, layered) {
                             ui.label(RichText::new(t("not loaded")).size(10.5).color(palette.warning_text)).on_hover_text(t(
-                                "This client loads config.jsonc and the files under config/ instead: Update Octane moved these values there (yarn config:split). The file is kept as it was.",
+                                "This client loads config.jsonc and the files under config/ instead: Update Octane UI moved these values there (yarn config:split). The file is kept as it was.",
                             ));
                         } else if file.size.is_none() {
                             ui.label(RichText::new(t("not made yet")).size(10.5).color(palette.warning_text));
                         } else if !file.served {
-                            ui.label(RichText::new(t("not served")).size(10.5).color(palette.warning_text)).on_hover_text(t("The built client has no copy: run Rebuild Octane (Tools)."));
+                            ui.label(RichText::new(t("not served")).size(10.5).color(palette.warning_text)).on_hover_text(t("The built client has no copy: run Rebuild Octane UI (Tools)."));
                         }
                     });
                     ui.label(RichText::new(&file.name).size(11.0).monospace().color(palette.subtle));
@@ -567,9 +567,9 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
                     list.push_str(&tf(" and {count} more", &[("count", &more.to_string())]));
                 }
                 let text = if doc.missing.len() == 1 {
-                    tf("This Octane version has a setting this file lacks: {list}", &[("list", &list)])
+                    tf("This Octane UI version has a setting this file lacks: {list}", &[("list", &list)])
                 } else {
-                    tf("This Octane version has {count} settings this file lacks: {list}", &[("count", &doc.missing.len().to_string()), ("list", &list)])
+                    tf("This Octane UI version has {count} settings this file lacks: {list}", &[("count", &doc.missing.len().to_string()), ("list", &list)])
                 };
                 ui.label(RichText::new(text).size(12.0));
                 if ui.add_enabled(!busy && doc.mode == Mode::Form, small(t("Add them"))).on_disabled_hover_text(t("Switch to Settings first.")).clicked() {

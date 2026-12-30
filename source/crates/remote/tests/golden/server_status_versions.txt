@@ -40,4 +40,4 @@ case "$src" in "release "*) echo "jar ${src#release }" ;; "dev "*) ;; *) [ -z "$
 [ -f /var/www/octane-cms/package.json ] && echo "octanecms $(grep -m1 '"version"' /var/www/octane-cms/package.json | cut -d'"' -f4)"
 true
 result: Emulator (Octane-Emulator)|/var/www/emulator|main|a1b2c3d|2026-10-30 21:15|Fix wired|with a pipe|Polaris-4.2.0
-result: Octane|/var/www/Octane|dev|e4f5a6b|2026-10-29 10:00|Octane update|v1.6.3
+result: Octane UI|/var/www/Octane|dev|e4f5a6b|2026-10-29 10:00|Octane update|v1.6.3

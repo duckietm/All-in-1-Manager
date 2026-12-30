@@ -20,13 +20,13 @@ use crate::i18n::{n, t, tf};
 /// downloads Octane-Emulator's release (or builds its dev branch).
 pub fn steps() -> Vec<Arc<dyn InstallStep>> {
     vec![
-        Arc::new(CloneStep::new("Octane", n("Client"), "Octane-Emulator/Octane-UI", octane::octane, n("The Octane browser client: the hotel's user interface."))),
+        Arc::new(CloneStep::new("Octane UI", n("Client"), "Octane-Emulator/Octane-UI", octane::octane, n("The Octane UI browser client: the hotel's user interface."))),
         Arc::new(CloneStep::new(
             "Renderer",
             n("Octane-Renderer"),
             "Octane-Emulator/Octane-Renderer",
             octane::renderer,
-            n("The Octane Renderer: draws rooms, avatars and furniture for Octane."),
+            n("The Octane Renderer: draws rooms, avatars and furniture for Octane UI."),
         )),
     ]
 }
@@ -334,6 +334,6 @@ mod tests {
     fn steps_match_the_server_wizard() {
         let steps = steps();
         let titles: Vec<String> = steps.iter().map(|s| s.title()).collect();
-        assert_eq!(titles, ["Octane", "Renderer"]);
+        assert_eq!(titles, ["Octane UI", "Renderer"]);
     }
 }

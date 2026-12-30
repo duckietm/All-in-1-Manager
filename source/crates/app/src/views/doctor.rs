@@ -88,9 +88,9 @@ fn hotel_site(lines: &mut Vec<Line>, facts: &Facts) {
     if let Some(client) = facts.client_status {
         let code = client.to_string();
         lines.push(match client {
-            0 => line(Status::Problem, t("Octane client"), t("Does not answer on 127.0.0.1:85/client/.").into(), Some(Fix::RestartNginx)),
-            _ if answers(client) => line(Status::Ok, t("Octane client"), tf("Answers on 127.0.0.1:85/client/ (HTTP {code}).", &[("code", &code)]), None),
-            _ => line(Status::Problem, t("Octane client"), tf("127.0.0.1:85/client/ answers HTTP {code} instead of 200.", &[("code", &code)]), Some(Fix::RestartNginx)),
+            0 => line(Status::Problem, t("Octane UI client"), t("Does not answer on 127.0.0.1:85/client/.").into(), Some(Fix::RestartNginx)),
+            _ if answers(client) => line(Status::Ok, t("Octane UI client"), tf("Answers on 127.0.0.1:85/client/ (HTTP {code}).", &[("code", &code)]), None),
+            _ => line(Status::Problem, t("Octane UI client"), tf("127.0.0.1:85/client/ answers HTTP {code} instead of 200.", &[("code", &code)]), Some(Fix::RestartNginx)),
         });
     }
 }
@@ -308,12 +308,12 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             Status::Warning,
             t("Client settings"),
             tf(
-                "{count} setting(s) are under a name a newer Octane replaced. Update Octane (or the Octane step) moves them, and takes out an older name set next to its new name when both say the same. Where the two differ its log names them: keep the one you mean in the client's config/ and delete the other.",
+                "{count} setting(s) are under a name a newer Octane UI replaced. Update Octane UI (or the Octane UI step) moves them, and takes out an older name set next to its new name when both say the same. Where the two differ its log names them: keep the one you mean in the client's config/ and delete the other.",
                 &[("count", &count.to_string())],
             ),
             None,
         )),
-        Some(_) => lines.push(line(Status::Ok, t("Client settings"), t("Every setting is under the name this Octane reads.").into(), None)),
+        Some(_) => lines.push(line(Status::Ok, t("Client settings"), t("Every setting is under the name this Octane UI reads.").into(), None)),
         None => {}
     }
     match facts.emulator_leftovers {
@@ -552,10 +552,10 @@ mod tests {
         let site = lines.iter().find(|l| l.title == "Hotel site").unwrap();
         assert_eq!(site.status, Status::Ok);
         assert!(site.detail.contains("Octane CMS") && site.detail.contains("127.0.0.1:88"), "{}", site.detail);
-        assert_eq!(lines.iter().find(|l| l.title == "Octane client").unwrap().status, Status::Ok);
+        assert_eq!(lines.iter().find(|l| l.title == "Octane UI client").unwrap().status, Status::Ok);
         let lines = classify(&facts("nginx=active\ncms_port=88\ncms_name=AtomCMS\nhotel=302\nclient=404\n"));
         assert_eq!(lines.iter().find(|l| l.title == "Hotel site").unwrap().status, Status::Ok);
-        let client = lines.iter().find(|l| l.title == "Octane client").unwrap();
+        let client = lines.iter().find(|l| l.title == "Octane UI client").unwrap();
         assert_eq!((client.status, client.fix), (Status::Problem, Some(Fix::RestartNginx)));
         let lines = classify(&facts("nginx=active\ncms_port=88\nhotel=0\nclient=200\n"));
         assert!(lines.iter().find(|l| l.title == "Hotel site").unwrap().detail.contains("CMS does not answer on 127.0.0.1:88"));

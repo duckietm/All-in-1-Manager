@@ -122,7 +122,7 @@ fn missing(state: &AtomCmsState) -> Option<&'static str> {
     } else if !state.emulator_configured {
         Some(t("The emulator is not set up: run the Emulator step first (AtomCMS uses its database)."))
     } else if !state.octane_built {
-        Some(t("Octane is not built yet: run the Octane step first."))
+        Some(t("Octane UI is not built yet: run the Octane UI step first."))
     } else {
         None
     }
@@ -151,19 +151,19 @@ impl InstallStep for AtomCmsStep {
         Intro {
             icon: Icon::Puzzle,
             heading: t("Install AtomCMS").into(),
-            description: t("AtomCMS (github.com/ObjectRetros/atomcms) becomes the hotel's website: visitors register and log in there, and the CMS opens Octane on /client.").into(),
+            description: t("AtomCMS (github.com/ObjectRetros/atomcms) becomes the hotel's website: visitors register and log in there, and the CMS opens Octane UI on /client.").into(),
             bullets: vec![
                 tf("Clones AtomCMS to {directory}, writes .env (address, database login cms, https) and runs composer install.", &[("directory", &directory)]),
                 t("php artisan key:generate, storage:link and migrate --seed: AtomCMS' tables go into the hotel database next to the emulator's.").into(),
                 t("Sets the CMS' settings for this server: theme atom, nitro_path /client, the badge, group badge and furniture icon paths in /gamedata.").into(),
                 t("Builds the atom theme and the housekeeping (npm ci, npm run build:atom).").into(),
-                t("Octane moves to /client: vite --base=/client/ in package.json, client-mode.json with /client/configuration/, its login screen off (the CMS logs in), and a rebuild.").into(),
+                t("Octane UI moves to /client: vite --base=/client/ in package.json, client-mode.json with /client/configuration/, its login screen off (the CMS logs in), and a rebuild.").into(),
                 tf(
-                    "NGINX serves {public} with PHP 8.5 on its own port (the first free one from {first} to {last}); the hotel site keeps Octane on /client/. Traefik sends only Polaris' own /api paths to the emulator, AtomCMS keeps the rest of /api.",
+                    "NGINX serves {public} with PHP 8.5 on its own port (the first free one from {first} to {last}); the hotel site keeps Octane UI on /client/. Traefik sends only Polaris' own /api paths to the emulator, AtomCMS keeps the rest of /api.",
                     &[("public", &atom_cms::public()), ("first", &cms_site::FIRST_PORT.to_string()), ("last", &cms_site::LAST_PORT.to_string())],
                 ),
             ],
-            footnote: Some(t("Run the full server installation first (at least NGINX, PHP, MariaDB, Dev tools, the clones, Emulator, Web access and Octane), from this computer: the database login comes from configuration/database/<server>/mariadb.txt.").into()),
+            footnote: Some(t("Run the full server installation first (at least NGINX, PHP, MariaDB, Dev tools, the clones, Emulator, Web access and Octane UI), from this computer: the database login comes from configuration/database/<server>/mariadb.txt.").into()),
         }
     }
 
@@ -175,7 +175,7 @@ impl InstallStep for AtomCmsStep {
             n("composer install"),
             n("Database: migrate and settings"),
             n("Theme: npm run build:atom"),
-            n("Octane on /client: configure and build"),
+            n("Octane UI on /client: configure and build"),
             n("NGINX and Traefik"),
             n("Test the CMS, /client and /api"),
             n("Installation key for the web installer"),
@@ -227,7 +227,7 @@ impl InstallStep for AtomCmsStep {
                 &tf("AtomCMS is the website of {url}", &[("url", &site.url())]),
                 &format!(
                     "{}{installer}{}",
-                    tf("Octane is on {url}. ", &[("url", &site.client_url())]),
+                    tf("Octane UI is on {url}. ", &[("url", &site.client_url())]),
                     t("You can skip this step, or update AtomCMS (git pull, composer, migrations) and rebuild.")
                 ),
             );
@@ -237,7 +237,7 @@ impl InstallStep for AtomCmsStep {
             ResultKind::Info,
             &tf("AtomCMS will be installed for {url}", &[("url", &site.url())]),
             &tf(
-                "The CMS on {url}, Octane on {url}/client/ (PHP {php}, Node.js {node}).",
+                "The CMS on {url}, Octane UI on {url}/client/ (PHP {php}, Node.js {node}).",
                 &[
                     ("url", &site.url()),
                     ("php", state.php_version.as_deref().unwrap_or("")),
@@ -331,7 +331,7 @@ impl InstallStep for AtomCmsStep {
         site.cms_port = port;
         web_access::configure_routes(server, &site, &log).await?;
         octane::publish(server, &site, &log).await?;
-        ui.done(&tf("CMS on / (port {port}), Octane on /client/", &[("port", &port.to_string())]));
+        ui.done(&tf("CMS on / (port {port}), Octane UI on /client/", &[("port", &port.to_string())]));
 
         atom_cms::test(server, &site, &log).await?;
         ui.done("OK");
@@ -342,7 +342,7 @@ impl InstallStep for AtomCmsStep {
         if completed {
             return Ok(ui.succeeded(
                 &tf("AtomCMS is the website of {url}", &[("url", &site.url())]),
-                &tf("Octane is on {client}; the CMS opens it after logging in. Update later by running this step again.", &[("client", &site.client_url())]),
+                &tf("Octane UI is on {client}; the CMS opens it after logging in. Update later by running this step again.", &[("client", &site.client_url())]),
             ));
         }
         ui.add_extra(Extra::Copy { label: t("Installation key").into(), value: key.unwrap_or_default() });

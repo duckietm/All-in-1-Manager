@@ -25,9 +25,9 @@ pub enum Click {
 /// What a full server installation puts on the server.
 pub const COMPONENTS: [(&str, &str, &str, Icon, &str); 4] = [
     ("Octane-Emulator", n("Game server (Rust) with a MariaDB database: its release, or the dev branch built on the server"), "Octane-Emulator/Octane-Emulator", Icon::Server, "#4F5FE6"),
-    ("Octane", "React browser client (navigator, catalog, chat ...)", "Octane-Emulator/Octane-UI", Icon::Cube, "#8B5CF6"),
+    ("Octane UI", "React browser client (navigator, catalog, chat ...)", "Octane-Emulator/Octane-UI", Icon::Cube, "#8B5CF6"),
     ("Octane Renderer", "Draws rooms, avatars and furniture for Octane", "Octane-Emulator/Octane-Renderer", Icon::Star, "#0E9F9E"),
-    ("Octane CMS", n("The hotel's website (addon), Octane on /client"), "duckietm/Octane-CMS", Icon::Puzzle, "#DB2777"),
+    ("Octane CMS", n("The hotel's website (addon), Octane UI on /client"), "duckietm/Octane-CMS", Icon::Puzzle, "#DB2777"),
 ];
 
 #[derive(Default)]
@@ -91,7 +91,7 @@ impl Dashboard {
             }
         }
         if theme::hotel() {
-            banner::hotel_banner(ui, palette, t("Your hotel, ready to go"), t("Set up Octane-Emulator, Octane, MariaDB, NGINX and Traefik on your own Ubuntu or Debian server, then run it from here."));
+            banner::hotel_banner(ui, palette, t("Your hotel, ready to go"), t("Set up Octane-Emulator, Octane UI, MariaDB, NGINX and Traefik on your own Ubuntu or Debian server, then run it from here."));
             ui.add_space(18.0);
         }
         if session.is_none()
@@ -176,7 +176,7 @@ impl Dashboard {
                 Component::Emulator,
             ),
             (
-                t("Octane and Octane Renderer").into(),
+                t("Octane UI and Octane Renderer").into(),
                 t("Browser client and its renderer, updated together (renderer first)").into(),
                 format!("{} + Octane-Renderer", COMPONENTS[1].2),
                 COMPONENTS[1].3,
@@ -187,7 +187,7 @@ impl Dashboard {
             ),
             (
                 "AtomCMS".into(),
-                t("The hotel's website (addon), Octane on /client").into(),
+                t("The hotel's website (addon), Octane UI on /client").into(),
                 "ObjectRetros/atomcms".into(),
                 Icon::Puzzle,
                 "#E8590C",
@@ -230,7 +230,7 @@ impl Dashboard {
                             shared.request(Request::CheckUpdates);
                         }
                         let refresh = ui.add(widgets::secondary_button(t("Refresh client cache"))).on_hover_text(t(
-                            "Sets gamedata.version in Octane's configuration to the current time: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Deploying assets and updating Octane or the emulator do this by themselves.",
+                            "Sets gamedata.version in Octane UI's configuration to the current time: every player's client loads the gamedata (furnidata, texts, figure map ...) again at its next start. Deploying assets and updating Octane UI or the emulator do this by themselves.",
                         ));
                         if refresh.clicked() {
                             shared.request(Request::RefreshClientCache);
@@ -267,7 +267,7 @@ impl Dashboard {
                     ui.vertical(|ui| {
                         ui.label(RichText::new(&name).size(13.5).strong());
                         ui.label(RichText::new(format!("{description}  ·  github.com/{repository}")).size(12.0).color(palette.muted));
-                        for (v, label) in [(version2.as_ref(), Some("Renderer")), (version.as_ref(), directory2.as_ref().map(|_| "Octane  "))] {
+                        for (v, label) in [(version2.as_ref(), Some("Renderer")), (version.as_ref(), directory2.as_ref().map(|_| "Octane UI"))] {
                             let Some(v) = v else { continue };
                             let parts: Vec<String> = [
                                 label.map(str::to_string),
@@ -457,7 +457,7 @@ fn combine(octane: &RepositoryUpdate, renderer: &RepositoryUpdate) -> Repository
     }
     let newest: Vec<String> = [
         renderer.has_update().then(|| format!("Renderer: {}", renderer.newest.clone().unwrap_or_default())),
-        octane.has_update().then(|| format!("Octane: {}", octane.newest.clone().unwrap_or_default())),
+        octane.has_update().then(|| format!("Octane UI: {}", octane.newest.clone().unwrap_or_default())),
     ]
     .into_iter()
     .flatten()
@@ -492,7 +492,7 @@ fn state_chips(
         chip(ui, t("CHECKING GITHUB ..."), palette.info_back, palette.info_text);
     } else if let Some(update) = update.filter(|u| u.has_update() || u.switches_branch()) {
         let button = ui.add(widgets::primary_button(t("Update")));
-        let button = if component == Component::Octane { button.on_hover_text(t("Updates Octane-Renderer first, then Octane, and builds the client.")) } else { button };
+        let button = if component == Component::Octane { button.on_hover_text(t("Updates Octane-Renderer first, then Octane UI, and builds the client.")) } else { button };
         if button.clicked() {
             shared.request(Request::Update(component));
         }

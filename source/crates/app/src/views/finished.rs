@@ -242,7 +242,7 @@ fn after_upload(ui: &mut egui::Ui, palette: &Palette, site: Option<&WebAccessSet
     };
     widgets::text(ui, &text, 13.0);
     code(ui, palette, "UPDATE users SET `rank` = 7 WHERE username = 'YourName';");
-    colored(ui, t("Log in again to get the rank. Changed the Octane configuration? Rebuild it with /var/www/Octane/build.sh."), 12.0, palette.subtle);
+    colored(ui, t("Log in again to get the rank. Changed the Octane UI configuration? Rebuild it with /var/www/Octane/build.sh."), 12.0, palette.subtle);
 }
 
 const RUN_AGAIN: &str = n("Run the step again (see the step for what went wrong).");
@@ -293,7 +293,7 @@ pub fn atom_cms(site: Option<WebAccessSettings>, installation_key: Option<String
             if ok { ResultKind::Success } else { ResultKind::Warning },
             if ok { t("AtomCMS is installed") } else { t("AtomCMS was not installed") },
             &if ok {
-                tf("{url} is now AtomCMS; Octane is on {client} and opens from the CMS after logging in.", &[("url", &url), ("client", &client)])
+                tf("{url} is now AtomCMS; Octane UI is on {client} and opens from the CMS after logging in.", &[("url", &url), ("client", &client)])
             } else {
                 t("Run the AtomCMS step again when the server is ready (see the step for what is missing).").into()
             },
@@ -331,8 +331,8 @@ pub fn atom_cms(site: Option<WebAccessSettings>, installation_key: Option<String
                 ),
                 13.0,
             );
-            widgets::text(ui, t("Updating AtomCMS (git pull, composer install, migrations, theme) and Octane: run this addon again."), 13.0);
-            colored(ui, &tf("Rebuilding only Octane (for /client): {octane}/build.sh.", &[("octane", &octane::octane())]), 12.0, palette.subtle);
+            widgets::text(ui, t("Updating AtomCMS (git pull, composer install, migrations, theme) and Octane UI: run this addon again."), 13.0);
+            colored(ui, &tf("Rebuilding only Octane UI (for /client): {octane}/build.sh.", &[("octane", &octane::octane())]), 12.0, palette.subtle);
         });
     })
 }
@@ -358,7 +358,7 @@ pub fn custom_cms(
             if ok { t("Your CMS is installed: its database settings are next") } else { t("Your CMS was not installed") },
             &if ok {
                 tf(
-                    "{url} is now your CMS ({directory}, {kind}, root {root}); Octane is on {client}.",
+                    "{url} is now your CMS ({directory}, {kind}, root {root}); Octane UI is on {client}.",
                     &[
                         ("url", &url),
                         ("directory", &name.as_deref().map(custom_cms::directory).unwrap_or_default()),
@@ -405,7 +405,7 @@ pub fn octane_cms(site: Option<WebAccessSettings>, steps: Steps) -> Box<dyn Fini
         let message = if !ok {
             t("Run the step again when the server is ready (see the step for what went wrong).").to_string()
         } else {
-            tf("Octane is on {client}; the CMS' Play button opens it with the player's SSO ticket. Make yourself admin below.", &[("client", &client)])
+            tf("Octane UI is on {client}; the CMS' Play button opens it with the player's SSO ticket. Make yourself admin below.", &[("client", &client)])
         };
         widgets::result_banner(
             ui,
@@ -521,7 +521,7 @@ pub fn develop(outcome: super::develop::Outcome, steps: Steps) -> Box<dyn Finish
                     &format!(
                         "# {}\ncd {emulator} && ./build.sh && systemctl restart {service}\n# {}\ncd {octane} && ./build.sh{cms}\n# {}\ntail -f {root}/logs/emulator.log",
                         t("Emulator: build and restart"),
-                        t("Octane: build"),
+                        t("Octane UI: build"),
                         t("The emulator's log"),
                         service = aio_remote::develop::SERVICE,
                     ),
@@ -956,7 +956,7 @@ pub fn remove_cms(site: Option<WebAccessSettings>, removed: Option<String>, file
                 Some(cms) => format!("{} ", tf("{cms} is removed; its files stay on the server.", &[("cms", cms)])),
                 None => String::new(),
             };
-            text.push_str(t("Octane has its own login screen again, and NGINX and Traefik are as after the server installation."));
+            text.push_str(t("Octane UI has its own login screen again, and NGINX and Traefik are as after the server installation."));
             text
         };
         let url = site.as_ref().map(|s| s.url()).unwrap_or_else(|| t("your hotel").into());
@@ -964,12 +964,12 @@ pub fn remove_cms(site: Option<WebAccessSettings>, removed: Option<String>, file
             ui,
             palette,
             if ok { ResultKind::Success } else { ResultKind::Warning },
-            &if ok { tf("Octane is the website of {url} again", &[("url", &url)]) } else { t("The CMS was not removed").into() },
+            &if ok { tf("Octane UI is the website of {url} again", &[("url", &url)]) } else { t("The CMS was not removed").into() },
             &message,
         );
         step_list(ui, palette, &steps);
         section(ui, t("Next"), |ui| {
-            widgets::text(ui, t("The CMS' tables and its users stay in the hotel database. Players log in on Octane's own login screen now."), 13.0);
+            widgets::text(ui, t("The CMS' tables and its users stay in the hotel database. Players log in on Octane UI's own login screen now."), 13.0);
             widgets::text(ui, t("A CMS again: Addons → CMS."), 13.0);
         });
     })

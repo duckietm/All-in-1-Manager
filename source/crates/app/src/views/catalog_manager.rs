@@ -797,7 +797,7 @@ impl Ctl {
             vec![Choice::new(t("Undo it"), t("Put every page and offer it changed back as it was before."), true).primary(), Choice::new(t("Cancel"), t("Leave it."), false)]
         };
         let mut message = if only {
-            tf("The pages and offers of operation #{id} are already back as they were (undone in Octane's Catalog Studio).", &[("id", &id.to_string())])
+            tf("The pages and offers of operation #{id} are already back as they were (undone in Octane UI's Catalog Studio).", &[("id", &id.to_string())])
         } else {
             tf("{count} pages and offers go back to how they were before operation #{id}. The undo is recorded in the history too.", &[("count", &operation.entries.len().to_string()), ("id", &id.to_string())])
         };
@@ -1834,7 +1834,7 @@ fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Prob
     widgets::muted(
         ui,
         palette,
-        t("What the emulator's catalogue check (Catalog Studio in Octane) finds, in the catalogue and the Builders Club warehouse. Fix them in the Catalogue explorer or the Builders Club explorer (right-click, Edit)."),
+        t("What the emulator's catalogue check (Catalog Studio in Octane UI) finds, in the catalogue and the Builders Club warehouse. Fix them in the Catalogue explorer or the Builders Club explorer (right-click, Edit)."),
         12.0,
     );
     if !ran {
@@ -1887,7 +1887,7 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
     widgets::muted(
         ui,
         palette,
-        t("Every change to pages and offers, made in Octane's Catalog Studio or here (the explorers, Checks, Limited), newest first: the same history Octane shows. Undo puts what one operation changed back, when nothing changed those pages and offers since. Front page tiles, vouchers and rolled back backups are not part of it."),
+        t("Every change to pages and offers, made in Octane UI's Catalog Studio or here (the explorers, Checks, Limited), newest first: the same history Octane UI shows. Undo puts what one operation changed back, when nothing changed those pages and offers since. Front page tiles, vouchers and rolled back backups are not part of it."),
         12.0,
     );
     ui.add_space(6.0);
@@ -1968,7 +1968,7 @@ fn transfer(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
     widgets::muted(
         ui,
         palette,
-        t("The pages and offers of the catalogue and the Builders Club warehouse as one SQL file, in the format of Octane's Catalog Studio: a file exported there can be imported here and the other way round. An import is never run as SQL: only INSERT, UPDATE and DELETE of catalog_pages and catalog_items with plain values are read, and you first see what would change."),
+        t("The pages and offers of the catalogue and the Builders Club warehouse as one SQL file, in the format of Octane UI's Catalog Studio: a file exported there can be imported here and the other way round. An import is never run as SQL: only INSERT, UPDATE and DELETE of catalog_pages and catalog_items with plain values are read, and you first see what would change."),
         12.0,
     );
     let mut cancel = false;

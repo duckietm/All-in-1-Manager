@@ -176,7 +176,7 @@ impl InstallStep for AssetSyncStep {
             icon: Icon::Download,
             heading: t("Sync the downloaded assets").into(),
             description: tf(
-                "Copies the downloaded Habbo assets ({folder}) to {gamedata} on the server, where Octane loads them, folder for folder.",
+                "Copies the downloaded Habbo assets ({folder}) to {gamedata} on the server, where Octane UI loads them, folder for folder.",
                 &[
                     ("folder", &aio_remote::habbo_assets::gamedata_folder(&aio_core::InstallerSettings::load().assets_folder()).display().to_string()),
                     ("gamedata", &octane::gamedata()),
@@ -460,16 +460,16 @@ impl InstallStep for UiTextsStep {
             heading: t("The client's UI texts").into(),
             description: format!(
                 "{}{}",
-                tf("Octane loads its own interface texts (buttons, windows, messages) from {target}. ", &[("target", &ui_texts::target())]),
-                t("Octane comes with them in several languages; choose the one for your hotel.")
+                tf("Octane UI loads its own interface texts (buttons, windows, messages) from {target}. ", &[("target", &ui_texts::target())]),
+                t("Octane UI comes with them in several languages; choose the one for your hotel.")
             ),
             bullets: vec![
                 tf(
-                    "Takes UITexts_<language>.jsonc.example from {directory} (the Octane clone), or downloads it from github.com/Octane-Emulator/Octane-UI when the clone is not there.",
+                    "Takes UITexts_<language>.jsonc.example from {directory} (the Octane UI clone), or downloads it from github.com/Octane-Emulator/Octane-UI when the clone is not there.",
                     &[("directory", &octane::configuration_directory())],
                 ),
                 tf("Installs it as {file}, readable by NGINX.", &[("file", &octane::gamedata_path("ui_texts"))]),
-                t("A UITexts.jsonc of your own (one that is none of Octane's languages) is kept as UITexts.jsonc.bak-<time>, so your changes are not lost.").into(),
+                t("A UITexts.jsonc of your own (one that is none of Octane UI's languages) is kept as UITexts.jsonc.bak-<time>, so your changes are not lost.").into(),
             ],
             footnote: Some(t("Players see the new texts after reloading the hotel. The game's own texts (furniture names, badges) are in ExternalTexts.json.").into()),
         }
@@ -507,9 +507,9 @@ impl InstallStep for UiTextsStep {
             let select = state.current.as_deref().filter(|c| *c != "custom");
             form.set_languages(state.languages.clone(), select);
             form.note = if state.from_clone {
-                tf("{count} languages in the Octane clone on the server.", &[("count", &form.codes.len().to_string())])
+                tf("{count} languages in the Octane UI clone on the server.", &[("count", &form.codes.len().to_string())])
             } else {
-                t("No Octane clone with UITexts files on the server: the file is downloaded from GitHub.").into()
+                t("No Octane UI clone with UITexts files on the server: the file is downloaded from GitHub.").into()
             };
         }
         match state.current.as_deref() {
@@ -517,7 +517,7 @@ impl InstallStep for UiTextsStep {
                 ui.detected(
                     ResultKind::Info,
                     t("There is no UITexts.jsonc yet"),
-                    t("Octane's renderer-config loads it from gamedata/config: choose a language and install it."),
+                    t("Octane UI's renderer-config loads it from gamedata/config: choose a language and install it."),
                 );
                 Ok(false)
             }
@@ -525,7 +525,7 @@ impl InstallStep for UiTextsStep {
                 ui.detected(
                     ResultKind::Info,
                     t("UITexts.jsonc is your own version"),
-                    t("It matches none of Octane's languages (edited, or from an older Octane). Installing a language keeps it as a backup."),
+                    t("It matches none of Octane UI's languages (edited, or from an older Octane UI). Installing a language keeps it as a backup."),
                 );
                 Ok(false)
             }
@@ -533,7 +533,7 @@ impl InstallStep for UiTextsStep {
                 ui.detected(
                     ResultKind::Success,
                     &tf("UITexts.jsonc is {language}", &[("language", &ui_texts::name(code))]),
-                    t("It is the same as Octane's file. Choose another language to change it, or skip."),
+                    t("It is the same as Octane UI's file. Choose another language to change it, or skip."),
                 );
                 Ok(true)
             }
@@ -621,11 +621,11 @@ async fn local_assets() -> anyhow::Result<PathBuf> {
 // here so source/tools/i18n_keys.py collects them. Keep in step with emulator_assets::fixed and folders_in.
 const _: [&str; 22] = [
     n("Client images"),
-    n("loading_icon / clear_icon / big_arrow (Octane preloads them), wallet, navigator, rules, room additions, events and catalogue extras"),
+    n("loading_icon / clear_icon / big_arrow (Octane UI preloads them), wallet, navigator, rules, room additions, events and catalogue extras"),
     n("Hotel view"),
     n("the hotel view's background, sun, drape and sides (ui-config's c_images/reception)"),
     n("Group badge parts"),
-    n("the parts of group badges, for Octane and the emulator's badge imager"),
+    n("the parts of group badges, for Octane UI and the emulator's badge imager"),
     n("Day and night hotel view"),
     n("the hotel view per hour of the day (hotelview.daynight.enabled; stretch, hours, common)"),
     n("Badges"),
@@ -727,17 +727,17 @@ impl InstallStep for EmulatorAssetsStep {
                     "The client images and group badge parts that are not in the Habbo downloads: Octane-Emulator ships them in Assets/, kept in {assets} when it is installed or updated, and the installer has them in Assets/ next to its executable. ",
                     &[("assets", &emulator_assets::server_assets())],
                 ),
-                t("Octane needs them: when its preload images (loading_icon, clear_icon, big_arrow) are missing the client does not start, and the emulator logs \"invalid SSO ticket\" for every login.")
+                t("Octane UI needs them: when its preload images (loading_icon, clear_icon, big_arrow) are missing the client does not start, and the emulator logs \"invalid SSO ticket\" for every login.")
             ),
             bullets: vec![
                 tf("Assets/images → {gamedata}/images (the preload images, wallet, navigator and catalogue extras).", &g),
-                tf("Assets/images/reception → {gamedata}/c_images/reception (the hotel view in Octane's ui-config).", &g),
-                tf("Assets/badgeparts → {gamedata}/c_images/groupbadge/badgeparts (group badges, for Octane and the emulator's badge imager).", &g),
+                tf("Assets/images/reception → {gamedata}/c_images/reception (the hotel view in Octane UI's ui-config).", &g),
+                tf("Assets/badgeparts → {gamedata}/c_images/groupbadge/badgeparts (group badges, for Octane UI and the emulator's badge imager).", &g),
                 tf("Every other folder in the installer's Assets goes to the same path in gamedata: Assets/c_images (talent, Habbo Way, SnowStorm ...) → {gamedata}/c_images.", &g),
                 t("Copies from the emulator's copy on the server first; what it does not have is uploaded from the installer's Assets folder (put your own extra images there too).").into(),
                 t("Only adds missing files: images you changed or added yourself stay as they are.").into(),
             ],
-            footnote: Some(t("Install New Server does this in the Octane step and Tools → Update emulator after every pull; run it here for a server installed before that.").into()),
+            footnote: Some(t("Install New Server does this in the Octane UI step and Tools → Update emulator after every pull; run it here for a server installed before that.").into()),
         }
     }
 
@@ -800,7 +800,7 @@ impl InstallStep for EmulatorAssetsStep {
             if preload { ResultKind::Warning } else { ResultKind::Info },
             &tf("{count} files are missing in gamedata", &[("count", &missing.to_string())]),
             if preload {
-                t("Among them are Octane's preload images: without them the client does not start (\"invalid SSO ticket\" in the emulator's log). Copy them now.")
+                t("Among them are Octane UI's preload images: without them the client does not start (\"invalid SSO ticket\" in the emulator's log). Copy them now.")
             } else {
                 t("Copy them now; nothing in gamedata is replaced.")
             },

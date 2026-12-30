@@ -49,7 +49,7 @@ fn missing(state: &AtomCmsState) -> Option<&'static str> {
     } else if !state.emulator_configured {
         Some(t("The emulator is not set up: run the Emulator step first."))
     } else if !state.octane_built {
-        Some(t("Octane is not built yet: run the Octane step first."))
+        Some(t("Octane UI is not built yet: run the Octane UI step first."))
     } else {
         None
     }
@@ -77,7 +77,7 @@ impl InstallStep for OctaneCmsStep {
         Intro {
             icon: Icon::Puzzle,
             heading: t("Install Octane CMS").into(),
-            description: t("Octane CMS (SvelteKit) becomes the hotel's website, the same way as AtomCMS: visitors register and log in there, and it opens Octane on /client. It runs on the server itself as a service, not in Docker.").into(),
+            description: t("Octane CMS (SvelteKit) becomes the hotel's website, the same way as AtomCMS: visitors register and log in there, and it opens Octane UI on /client. It runs on the server itself as a service, not in Docker.").into(),
             bullets: vec![
                 tf(
                     "Clones {repository} into {directory} on the branch chosen below (main or dev, the same choice as Settings → Repository branches). Later runs update it.",
@@ -93,13 +93,13 @@ impl InstallStep for OctaneCmsStep {
                     &[("service", octane_cms::SERVICE), ("upstream", octane_cms::UPSTREAM), ("seconds", "20")],
                 ),
                 tf(
-                    "NGINX passes the site to it on its own port (the first free one from {first} to {last}) and serves its built files itself; Octane moves to /client/ with its login screen off; Traefik sends only Polaris' own /api paths to the emulator.",
+                    "NGINX passes the site to it on its own port (the first free one from {first} to {last}) and serves its built files itself; Octane UI moves to /client/ with its login screen off; Traefik sends only Polaris' own /api paths to the emulator.",
                     &[("first", &cms_site::FIRST_PORT.to_string()), ("last", &cms_site::LAST_PORT.to_string())],
                 ),
                 t("EpicNext CMS of an earlier version is stopped and taken away (its folder /var/www/epicnext stays).").into(),
                 t("No PHP: NGINX refuses every request for a PHP script on the hotel and CMS sites, and with the box below ticked, PHP-FPM and the PHP packages are removed from the server (less memory, nothing that can run a script someone slips in). PHP stays while another enabled site still uses it.").into(),
             ],
-            footnote: Some(t("Run the full server installation first (at least NGINX, MariaDB, Dev tools, the clones, Emulator, Web access and Octane). One CMS is the website at a time: this replaces AtomCMS or your own CMS as the site (their files stay).").into()),
+            footnote: Some(t("Run the full server installation first (at least NGINX, MariaDB, Dev tools, the clones, Emulator, Web access and Octane UI). One CMS is the website at a time: this replaces AtomCMS or your own CMS as the site (their files stay).").into()),
         }
     }
 
@@ -109,7 +109,7 @@ impl InstallStep for OctaneCmsStep {
             n("Get Octane CMS"),
             n("Node.js, npm and .env"),
             n("npm install and build"),
-            n("Octane on /client: configure and build"),
+            n("Octane UI on /client: configure and build"),
             n("Start Octane CMS, NGINX (own port) and Traefik"),
             n("Remove PHP (not needed)"),
             n("Test the CMS, /client and /api"),
@@ -169,7 +169,7 @@ impl InstallStep for OctaneCmsStep {
                 ResultKind::Success,
                 &tf("Octane CMS is the website of {url}", &[("url", &current.url())]),
                 &tf(
-                    "Octane is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).",
+                    "Octane UI is on {client}. Run this step again to update Octane CMS (git pull, npm install and build).",
                     &[("client", &current.client_url())],
                 ),
             );
@@ -186,7 +186,7 @@ impl InstallStep for OctaneCmsStep {
             ui.detected(
                 ResultKind::Info,
                 &tf("Octane CMS will be the website of {url}", &[("url", &current.url())]),
-                &format!("{}{cms}{old}", tf("Octane moves to {url}/client/.", &[("url", &current.url())])),
+                &format!("{}{cms}{old}", tf("Octane UI moves to {url}/client/.", &[("url", &current.url())])),
             );
         }
         Ok(state.installed())
@@ -259,7 +259,7 @@ impl InstallStep for OctaneCmsStep {
         site.cms_port = port;
         web_access::configure_routes(server, &site, &log).await?;
         octane::publish(server, &site, &log).await?;
-        ui.done(&tf("Octane CMS on / (port {port}), Octane on /client/", &[("port", &port.to_string())]));
+        ui.done(&tf("Octane CMS on / (port {port}), Octane UI on /client/", &[("port", &port.to_string())]));
 
         // After the switch: the CMS that was the site before no longer has an enabled NGINX site.
         if remove_php {

@@ -2945,7 +2945,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                     ui.label(RichText::new(caption).size(17.0).strong());
                     ui.label(RichText::new(format!("{} id {}", real_table(s.cat, "catalog_pages"), editor.id)).size(12.0).color(palette.muted));
                     ui.label(RichText::new(t("Every column of the page's catalog_pages row: caption, layout, icon, parent, order, rank, visible, texts and images ... Changed values are marked; Save writes only those.")).size(11.5).color(palette.muted));
-                    if ui.add_enabled(!editor.saving, widgets::secondary_button(t("Translate texts ..."))).on_hover_text(t("Translate the page's texts with Google Translate, as Octane's page editor does; the HTML stays as it is.")).clicked() {
+                    if ui.add_enabled(!editor.saving, widgets::secondary_button(t("Translate texts ..."))).on_hover_text(t("Translate the page's texts with Google Translate, as Octane UI's page editor does; the HTML stays as it is.")).clicked() {
                         open_translator = true;
                     }
                 } else if editor.table == "catalog_items" {
@@ -3051,7 +3051,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                         });
                         if editor.table == "catalog_pages"
                             && catalog_admin::PAGE_TEXT_COLUMNS.contains(&column.name.as_str())
-                            && ui.add_enabled(!editor.nulls[i], widgets::secondary_button(t("HTML ..."))).on_hover_text(t("A small HTML editor with a preview; only the HTML Octane and the gameserver both show is kept.")).clicked()
+                            && ui.add_enabled(!editor.nulls[i], widgets::secondary_button(t("HTML ..."))).on_hover_text(t("A small HTML editor with a preview; only the HTML Octane UI and the gameserver both show is kept.")).clicked()
                         {
                             open_html = Some(i);
                         }
@@ -3325,7 +3325,7 @@ fn html_window(ctx: &egui::Context, palette: &Palette, s: &mut State) {
         ui.set_width(760.0);
         ui.label(RichText::new(tf("HTML of {column}", &[("column", &name)])).size(16.0).strong());
         ui.label(
-            RichText::new(t("Only what Octane and the gameserver both show is kept: b, i, u, strong, em, br, p, div, span, a (http, https, mailto or #, opens in a new tab; or event: for a hotel link) and img (http or https); styles only color, background-color, font-weight, font-style, font-size, text-decoration and text-align."))
+            RichText::new(t("Only what Octane UI and the gameserver both show is kept: b, i, u, strong, em, br, p, div, span, a (http, https, mailto or #, opens in a new tab; or event: for a hotel link) and img (http or https); styles only color, background-color, font-weight, font-style, font-size, text-decoration and text-align."))
                 .size(11.5)
                 .color(palette.muted),
         );
@@ -3910,7 +3910,7 @@ fn habbicon_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images
         ui.add_space(8.0);
         egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
             let Some(sprites) = &sprites else {
-                ui.label(RichText::new(t("Reading habbicons.json from the Octane client on the server ...")).color(palette.muted));
+                ui.label(RichText::new(t("Reading habbicons.json from the Octane UI client on the server ...")).color(palette.muted));
                 return;
             };
             let choices = habbicon_choices(sprites, &picker.search);

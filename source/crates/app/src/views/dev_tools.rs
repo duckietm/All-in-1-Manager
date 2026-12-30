@@ -48,7 +48,7 @@ impl InstallStep for DevToolsStep {
         Intro {
             icon: Icon::Wrench,
             heading: tf("Node.js {major}, Composer and Yarn", &[("major", &major)]),
-            description: t("The build tools: Octane and the renderer are built with Node.js and Yarn, the CMS uses Composer.").into(),
+            description: t("The build tools: Octane UI and the renderer are built with Node.js and Yarn, the CMS uses Composer.").into(),
             bullets: vec![
                 tf(
                     "Adds the NodeSource Node.js {major}.x repository; its signing key is checked against the published fingerprint.",
@@ -56,7 +56,7 @@ impl InstallStep for DevToolsStep {
                 ),
                 tf("Installs Node.js {major} with npm.", &[("major", &major)]),
                 t("Installs Composer (the latest stable composer.phar from getcomposer.org), checked against its published SHA-256 checksum.").into(),
-                t("Installs Corepack and enables Yarn; each project uses the Yarn version in its package.json (Octane: yarn 4).").into(),
+                t("Installs Corepack and enables Yarn; each project uses the Yarn version in its package.json (Octane UI: yarn 4).").into(),
             ],
             footnote: Some(t("Composer needs PHP, so run the PHP step first.").into()),
         }

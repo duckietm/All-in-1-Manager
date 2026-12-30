@@ -105,12 +105,12 @@ impl Tool {
             Tool::FurnitureLanguage => (n("Furniture language"), n("The furniture names in another hotel's language; the database follows"), Icon::Globe),
             Tool::CheckMultiheight => (n("Check multiheight"), n("Every multiheight against the states of the furni's .hab; too many heights fixed"), Icon::Wrench),
             Tool::RecoverSqlPassword => (n("Recover SQL password"), n("New MariaDB root password, saved in configuration"), Icon::Key),
-            Tool::CheckUpdates => (n("Check for updates"), n("git fetch: what is new for the emulator, Octane and the CMS"), Icon::Download),
+            Tool::CheckUpdates => (n("Check for updates"), n("git fetch: what is new for the emulator, Octane UI and the CMS"), Icon::Download),
             Tool::UpdateSystem => (n("Update system"), n("apt update, upgrade and dist-upgrade"), Icon::Cog),
             Tool::UpdateEmulator => (n("Update emulator"), n("newest release (or dev build), start the new version"), Icon::Server),
-            Tool::UpdateOctane => (n("Update Octane"), n("Octane-Renderer first, then Octane: git pull, fresh yarn install, build"), Icon::Cube),
+            Tool::UpdateOctane => (n("Update Octane UI"), n("Octane-Renderer first, then Octane UI: git pull, fresh yarn install, build"), Icon::Cube),
             Tool::RefreshClientCache => (n("Refresh client cache"), n("gamedata.version set to now: every client loads the gamedata again at its next start"), Icon::History),
-            Tool::SyncOctaneConfig => (n("Sync Octane configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
+            Tool::SyncOctaneConfig => (n("Sync Octane UI configuration"), n("New settings of the newest config.example added to config/, live at once; your values stay"), Icon::FolderSync),
             Tool::UpdateAtomCms => (n("Update AtomCMS"), n("git pull, composer install, migrations, theme build"), Icon::Puzzle),
             Tool::UpdateOctaneCms => (n("Update Octane CMS"), n("git pull on the chosen branch, npm install, build, restart the service"), Icon::Puzzle),
             Tool::UpdateTraefik => (n("Update Traefik"), n("The newest traefik:v3 image (Docker Hub)"), Icon::Swap),
@@ -1004,7 +1004,7 @@ mod tests {
         let images = vec![image("Gitea", "1.22", true, Some("1.23"), None), image("CrowdSec", "1.6", false, None, Some("hub down"))];
         let captions = update_captions(&updates, &images, &dirs());
         assert_eq!(captions[&Tool::UpdateEmulator], "3 new commit(s) · newest release (or dev build), start the new version");
-        assert_eq!(captions[&Tool::UpdateOctane], "to dev, 2 new · Octane-Renderer first, then Octane: git pull, fresh yarn install, build");
+        assert_eq!(captions[&Tool::UpdateOctane], "to dev, 2 new · Octane-Renderer first, then Octane UI: git pull, fresh yarn install, build");
         assert_eq!(captions[&Tool::UpdateAtomCms], "up to date · git pull, composer install, migrations, theme build");
         assert_eq!(captions[&Tool::UpdateTraefik], "The newest traefik:v3 image (Docker Hub)");
         assert_eq!(captions[&Tool::UpdateGitea], "1.23 available · The newest Gitea (gitea/gitea:latest); the repositories stay");

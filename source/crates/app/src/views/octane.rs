@@ -19,7 +19,7 @@ pub fn step() -> Arc<dyn InstallStep> {
 #[async_trait]
 impl InstallStep for OctaneStep {
     fn title(&self) -> String {
-        "Octane".into()
+        "Octane UI".into()
     }
 
     fn caption(&self) -> String {
@@ -27,7 +27,7 @@ impl InstallStep for OctaneStep {
     }
 
     fn install_label(&self) -> String {
-        t("Set up and build Octane").into()
+        t("Set up and build Octane UI").into()
     }
 
     fn rerun_label(&self) -> String {
@@ -38,8 +38,8 @@ impl InstallStep for OctaneStep {
         let (renderer, octane_dir, gamedata) = (octane::renderer(), octane::octane(), octane::gamedata());
         Intro {
             icon: Icon::Cube,
-            heading: t("Set up the Octane client").into(),
-            description: t("Configures Octane for the hotel's address (from the web access step), builds it and serves it with NGINX.").into(),
+            heading: t("Set up the Octane UI client").into(),
+            description: t("Configures Octane UI for the hotel's address (from the web access step), builds it and serves it with NGINX.").into(),
             bullets: vec![
                 tf("Runs yarn install in {renderer} and {octane}.", &[("renderer", &renderer), ("octane", &octane_dir)]),
                 t("Creates client-mode, hotlooks, infostand_backgrounds, news, renderer-config and ui-config .json from the .example files, with the hotel's URLs (wss:// for https, ws:// for http).").into(),
@@ -56,7 +56,7 @@ impl InstallStep for OctaneStep {
                     &[("camera", &hotel_site::camera())],
                 ),
                 tf(
-                    "Copies the emulator's Assets/images (Octane's preload images: without them the client does not start) and Assets/badgeparts into {gamedata}; files already there are kept.",
+                    "Copies the emulator's Assets/images (Octane UI's preload images: without them the client does not start) and Assets/badgeparts into {gamedata}; files already there are kept.",
                     &[("gamedata", &gamedata)],
                 ),
             ],
@@ -71,7 +71,7 @@ impl InstallStep for OctaneStep {
         vec![
             t("Check the server").into(),
             t("Octane-Renderer: yarn install").into(),
-            t("Octane: yarn install").into(),
+            t("Octane UI: yarn install").into(),
             t("Configuration files and gamedata folders").into(),
             t("yarn build").into(),
             t("Serve dist/ and test").into(),
@@ -86,14 +86,14 @@ impl InstallStep for OctaneStep {
             ui.detected(
                 ResultKind::Warning,
                 t("The hotel's address is not known yet"),
-                t("Run the Web access step first: Octane is configured with the address chosen there."),
+                t("Run the Web access step first: Octane UI is configured with the address chosen there."),
             );
             return Ok(false);
         };
         if !state.octane_present || !state.renderer_present {
             ui.detected(
                 ResultKind::Warning,
-                t("Octane or Octane-Renderer is not cloned"),
+                t("Octane UI or Octane-Renderer is not cloned"),
                 &tf("Run the clone steps first ({octane} and {renderer}).", &[("octane", &octane::octane()), ("renderer", &octane::renderer())]),
             );
             return Ok(false);
@@ -103,7 +103,7 @@ impl InstallStep for OctaneStep {
         if state.is_complete() {
             ui.detected(
                 ResultKind::Success,
-                &tf("Octane is built and served on {url}", &[("url", &site.client_url())]),
+                &tf("Octane UI is built and served on {url}", &[("url", &site.client_url())]),
                 &format!(
                     "socket.url {}. {}",
                     configured.as_deref().unwrap_or(""),
@@ -115,17 +115,17 @@ impl InstallStep for OctaneStep {
         if state.built && configured == expected && !state.layout_configured() {
             ui.detected(
                 ResultKind::Info,
-                &tf("Octane will be rebuilt for {url}", &[("url", &site.client_url())]),
+                &tf("Octane UI will be rebuilt for {url}", &[("url", &site.client_url())]),
                 &if site.has_cms() {
-                    tf("{cms} is the site now: Octane moves to /client/.", &[("cms", &site.cms_name().unwrap_or_default())])
+                    tf("{cms} is the site now: Octane UI moves to /client/.", &[("cms", &site.cms_name().unwrap_or_default())])
                 } else {
-                    t("Octane is served from the site root.").into()
+                    t("Octane UI is served from the site root.").into()
                 },
             );
         } else if state.built && configured != expected {
             ui.detected(
                 ResultKind::Info,
-                t("Octane is built for another address"),
+                t("Octane UI is built for another address"),
                 &tf(
                     "socket.url is {configured}; it becomes {expected}.",
                     &[("configured", configured.as_deref().unwrap_or(t("not set"))), ("expected", expected.as_deref().unwrap_or(""))],
@@ -135,7 +135,7 @@ impl InstallStep for OctaneStep {
             let url = site.url();
             ui.detected(
                 ResultKind::Info,
-                &tf("Octane will be set up for {url}", &[("url", &url)]),
+                &tf("Octane UI will be set up for {url}", &[("url", &url)]),
                 &format!("socket.url {}, api.url {url}, assets {url}/gamedata.", expected.as_deref().unwrap_or("")),
             );
         }
@@ -199,7 +199,7 @@ impl InstallStep for OctaneStep {
         let gamedata = octane::gamedata();
         if !camera {
             return Ok(ui.succeeded_with_warning(
-                &tf("Octane is served on {url}", &[("url", &site.client_url())]),
+                &tf("Octane UI is served on {url}", &[("url", &site.client_url())]),
                 &tf(
                     "The emulator is not set up yet, so its camera and badge settings are not set: run the Emulator step, then this step again. Copy the game assets into {gamedata} with the All-in-1 download tool.",
                     &[("gamedata", &gamedata)],
@@ -207,7 +207,7 @@ impl InstallStep for OctaneStep {
             ));
         }
         Ok(ui.succeeded(
-            &tf("Octane is served on {url}", &[("url", &site.client_url())]),
+            &tf("Octane UI is served on {url}", &[("url", &site.client_url())]),
             &tf(
                 "Copy the game assets into {gamedata} (the folders are there) with the All-in-1 download tool. After changing {configuration}, run {octane}/build.sh.",
                 &[("gamedata", &gamedata), ("configuration", &octane::configuration_directory()), ("octane", &octane::octane())],

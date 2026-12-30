@@ -54,7 +54,7 @@ async fn missing_parts(server: &dyn Server, web_ready: bool) -> anyhow::Result<V
     }
     let client = octane::inspect(server).await?;
     if !client.octane_present || !client.built {
-        missing.push(tf("Octane, installed and built ({path})", &[("path", &octane::octane())]));
+        missing.push(tf("Octane UI, installed and built ({path})", &[("path", &octane::octane())]));
     }
     if !client.renderer_present {
         missing.push(tf("Octane-Renderer ({path})", &[("path", &octane::renderer())]));
@@ -122,16 +122,16 @@ impl InstallStep for DevelopStep {
             bullets: vec![
                 tf("Emulator: its own Octane-Emulator (the release, or the dev branch built on the server), the service {service} (RCON {rcon}, websocket {ws}).", &[("service", develop::SERVICE), ("rcon", develop::RCON_PORT), ("ws", develop::WS_PORT)]),
                 t("Database: a copy of the hotel's (<database>_dev); the live database is never changed.").into(),
-                t("Octane: its own clone and build, with the hotel's configuration on the dev name and its own login screen.").into(),
+                t("Octane UI: its own clone and build, with the hotel's configuration on the dev name and its own login screen.").into(),
                 tf("Gamedata: {root}/gamedata first, then the hotel's. Camera photos, badges, profile images and the furniture editor's furnidata go to {root}/gamedata.", &[("root", develop::ROOT)]),
                 t("Website: its own NGINX site and Traefik route with a certificate for the dev name; search engines are asked not to index it.").into(),
             ],
-            footnote: Some(tf("Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane on /client/.", &[("service", develop::CMS_SERVICE), ("port", develop::CMS_PORT)])),
+            footnote: Some(tf("Point the dev name's DNS at this server first. With the hotel's Octane CMS the development server can have its own copy ({service} on port {port}, on the development database), with Octane UI on /client/.", &[("service", develop::CMS_SERVICE), ("port", develop::CMS_PORT)])),
         }
     }
 
     fn checks(&self) -> Vec<String> {
-        [n("Check the server"), n("Get Octane-Emulator"), n("Database"), n("Development emulator"), n("Octane (clone and build)"), n("Octane CMS"), n("Website and Traefik"), n("Test")]
+        [n("Check the server"), n("Get Octane-Emulator"), n("Database"), n("Development emulator"), n("Octane UI (clone and build)"), n("Octane CMS"), n("Website and Traefik"), n("Test")]
             .iter()
             .map(|c| t(c).to_string())
             .collect()
@@ -155,7 +155,7 @@ impl InstallStep for DevelopStep {
             });
             form.source = Some(source);
             hint(ui, palette, t("The live hotel keeps its own emulator: this only changes the development server's."));
-            ui.add_enabled_ui(form.hotel_cms, |ui| ui.checkbox(&mut form.cms, t("With Octane CMS (a copy of the hotel's, Octane on /client/)")));
+            ui.add_enabled_ui(form.hotel_cms, |ui| ui.checkbox(&mut form.cms, t("With Octane CMS (a copy of the hotel's, Octane UI on /client/)")));
             if !form.hotel_cms {
                 hint(ui, palette, t("Only with Octane CMS on the hotel (Addons → CMS → Octane CMS)."));
             }

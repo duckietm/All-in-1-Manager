@@ -478,12 +478,12 @@ impl App {
             Page::AtomCms => (
                 "CMS",
                 t("Would you like another CMS?"),
-                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane) on /client. The installer sets up AtomCMS and Octane CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane on /client for it, and you fill in its database settings."),
+                t("The CMS is the hotel's website: visitors register and log in there, and it opens the hotel (Octane UI) on /client. The installer sets up AtomCMS and Octane CMS completely. Your own CMS comes from a GitHub link or a ZIP file: the installer sets up NGINX (with PHP or as a static website), Traefik and Octane UI on /client for it, and you fill in its database settings."),
                 vec![
                     Choice::new("Octane CMS", t("Our own CMS of github.com/duckietm/Octane-CMS (SvelteKit), built and run on the server as a service, no PHP, no Docker (recommended)."), Some(Page::OctaneCms)).primary(),
                     Choice::new("AtomCMS", t("The CMS of github.com/ObjectRetros/atomcms, set up completely."), Some(Page::AtomCms)),
                     Choice::new(t("My own CMS"), t("Another CMS or website: from a GitHub link or a ZIP file."), Some(Page::CustomCms)),
-                    Choice::new(t("Remove the CMS"), t("Octane is the website again, with its own login; NGINX and Traefik as after the server installation."), Some(Page::RemoveCms)),
+                    Choice::new(t("Remove the CMS"), t("Octane UI is the website again, with its own login; NGINX and Traefik as after the server installation."), Some(Page::RemoveCms)),
                     Choice::new(t("Cancel"), t("Stay on this page."), None),
                 ],
             ),
@@ -541,13 +541,13 @@ impl App {
                     tf("The full hotel stack on {host}: an SSH key for root first, then every part of the hotel.", &[("host", &host)])
                 },
             ),
-            Page::AtomCms => ("AtomCMS".into(), t("Addon: AtomCMS as the hotel's website, Octane on /client.").into()),
-            Page::CustomCms => (t("Your own CMS").into(), t("Addon: your own CMS as the hotel's website, Octane on /client.").into()),
-            Page::OctaneCms => ("Octane CMS".into(), t("Addon: Octane CMS as the hotel's website, Octane on /client.").into()),
+            Page::AtomCms => ("AtomCMS".into(), t("Addon: AtomCMS as the hotel's website, Octane UI on /client.").into()),
+            Page::CustomCms => (t("Your own CMS").into(), t("Addon: your own CMS as the hotel's website, Octane UI on /client.").into()),
+            Page::OctaneCms => ("Octane CMS".into(), t("Addon: Octane CMS as the hotel's website, Octane UI on /client.").into()),
             Page::Gitea => ("Gitea".into(), t("Addon: your own Git server in Docker, on a domain of its own behind Traefik.").into()),
             Page::RemoveGitea => (t("Remove Gitea").into(), t("Addon: Gitea's container and route away; its data only when you choose.").into()),
             Page::WsProxy => (t("Websocket proxy").into(), t("Addon: the game connection through your own proxy server on a name of its own.").into()),
-            Page::Develop => (t("Development server").into(), t("Addon: a second hotel on a name of its own, with its own emulator, database and Octane.").into()),
+            Page::Develop => (t("Development server").into(), t("Addon: a second hotel on a name of its own, with its own emulator, database and Octane UI.").into()),
             Page::Fail2Ban => ("Fail2Ban".into(), t("Addon: bans addresses that guess SSH passwords; your whitelist is never banned.").into()),
             Page::RemoveFail2Ban => (t("Remove Fail2Ban").into(), t("Addon: fail2ban stopped and uninstalled; every ban is lifted.").into()),
             Page::CrowdSec => ("CrowdSec".into(), t("Addon: blocks attackers in Traefik, with the community's blocklist; Cloudflare aware.").into()),
@@ -556,7 +556,7 @@ impl App {
                 t("Default catalogue").into(),
                 t("Addon: a complete catalogue for a new hotel, with its furniture list and FurnitureData.json.").into(),
             ),
-            Page::RemoveCms => (t("Remove the CMS").into(), t("Addon: Octane as the hotel's website again, as after the server installation.").into()),
+            Page::RemoveCms => (t("Remove the CMS").into(), t("Addon: Octane UI as the hotel's website again, as after the server installation.").into()),
             Page::GetAssets => (
                 t("Habbo assets").into(),
                 t("Habbo's furniture, clothes, effects, badges and game data, downloaded on this computer, ready for Deploy Assets.").into(),
@@ -660,9 +660,9 @@ impl App {
             Page::ClientConfig => (
                 t("Client configuration").into(),
                 if session.is_none() {
-                    t("The Octane client's settings files (renderer-config, ui-config, news and more), as forms that are easy to read, saved with a backup and live at once.").into()
+                    t("The Octane UI client's settings files (renderer-config, ui-config, news and more), as forms that are easy to read, saved with a backup and live at once.").into()
                 } else {
-                    tf("The Octane client's settings on {host}.", &[("host", &host)])
+                    tf("The Octane UI client's settings on {host}.", &[("host", &host)])
                 },
             ),
             Page::Content => (

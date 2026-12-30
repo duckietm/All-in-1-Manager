@@ -132,11 +132,11 @@ fn missing(state: &AtomCmsState, php: bool) -> Option<&'static str> {
     } else if php && state.php_version.is_none() {
         Some(t("PHP 8.5 is not installed: run the PHP step first (or choose a static website)."))
     } else if state.node_version.is_none() {
-        Some(t("Node.js is missing: run the Dev tools step first (Octane is rebuilt for /client)."))
+        Some(t("Node.js is missing: run the Dev tools step first (Octane UI is rebuilt for /client)."))
     } else if !state.emulator_configured {
         Some(t("The emulator is not set up: run the Emulator step first."))
     } else if !state.octane_built {
-        Some(t("Octane is not built yet: run the Octane step first."))
+        Some(t("Octane UI is not built yet: run the Octane UI step first."))
     } else {
         None
     }
@@ -188,10 +188,10 @@ impl InstallStep for CustomCmsStep {
         Intro {
             icon: Icon::Puzzle,
             heading: t("Install your own CMS").into(),
-            description: t("Your own CMS becomes the hotel's website, the same way as AtomCMS: visitors use the CMS, and the CMS opens Octane on /client.").into(),
+            description: t("Your own CMS becomes the hotel's website, the same way as AtomCMS: visitors use the CMS, and the CMS opens Octane UI on /client.").into(),
             bullets: vec![
                 tf("Gets your CMS: clones the GitHub link, or unpacks your ZIP, into {parent}/<folder name>.", &[("parent", custom_cms::PARENT)]),
-                t("Octane moves to /client: vite --base=/client/, client-mode.json with /client/configuration/, its login screen off (the CMS logs in), and a rebuild.").into(),
+                t("Octane UI moves to /client: vite --base=/client/, client-mode.json with /client/configuration/, its login screen off (the CMS logs in), and a rebuild.").into(),
                 tf(
                     "NGINX serves the CMS from its root folder on its own port (the first free one from {first} to {last}), with PHP 8.5 or as a static website.",
                     &[("first", &cms_site::FIRST_PORT.to_string()), ("last", &cms_site::LAST_PORT.to_string())],
@@ -199,7 +199,7 @@ impl InstallStep for CustomCmsStep {
                 t("Traefik sends the site to the CMS, /client and /gamedata to the hotel site, and only Polaris' own /api paths to the emulator: the CMS keeps the rest of /api.").into(),
                 t("The database settings of your CMS are yours to fill in: the end of this step shows the database login to use.").into(),
             ],
-            footnote: Some(t("Run the full server installation first (at least NGINX, PHP, MariaDB, the clones, Emulator, Web access and Octane). One CMS is the website at a time: this replaces AtomCMS as the site (its files stay).").into()),
+            footnote: Some(t("Run the full server installation first (at least NGINX, PHP, MariaDB, the clones, Emulator, Web access and Octane UI). One CMS is the website at a time: this replaces AtomCMS as the site (its files stay).").into()),
         }
     }
 
@@ -208,7 +208,7 @@ impl InstallStep for CustomCmsStep {
             n("Check the server"),
             n("Get the CMS"),
             n("Check the root folder"),
-            n("Octane on /client: configure and build"),
+            n("Octane UI on /client: configure and build"),
             n("NGINX (own port) and Traefik"),
             n("Test the CMS, /client and /api"),
         ]
@@ -328,7 +328,7 @@ impl InstallStep for CustomCmsStep {
                 ResultKind::Success,
                 &tf("Your CMS ({directory}) is the website of {url}", &[("directory", &custom_cms::directory(name)), ("url", &site.url())]),
                 &tf(
-                    "Octane is on {client}. Run this step again to update it (git pull, or a new ZIP) and set it up again.",
+                    "Octane UI is on {client}. Run this step again to update it (git pull, or a new ZIP) and set it up again.",
                     &[("client", &site.client_url())],
                 ),
             );
@@ -344,7 +344,7 @@ impl InstallStep for CustomCmsStep {
             ui.detected(
                 ResultKind::Info,
                 &tf("Your CMS will be the website of {url}", &[("url", &site.url())]),
-                &format!("{}{current}", tf("Octane moves to {url}/client/.", &[("url", &site.url())])),
+                &format!("{}{current}", tf("Octane UI moves to {url}/client/.", &[("url", &site.url())])),
             );
         }
         Ok(false)
@@ -430,7 +430,7 @@ impl InstallStep for CustomCmsStep {
         site.cms_port = port;
         web_access::configure_routes(server, &site, &log).await?;
         octane::publish(server, &site, &log).await?;
-        ui.done(&tf("CMS on / (port {port}), Octane on /client/", &[("port", &port.to_string())]));
+        ui.done(&tf("CMS on / (port {port}), Octane UI on /client/", &[("port", &port.to_string())]));
 
         custom_cms::test(server, &site, &log).await?;
         ui.done("OK");
@@ -443,7 +443,7 @@ impl InstallStep for CustomCmsStep {
         Ok(ui.succeeded_with_warning(
             &tf("Your CMS is the website of {url}", &[("url", &site.url())]),
             &tf(
-                "Fill in the database settings of your CMS yourself (its .env or config file): the installer cannot do that for a CMS it does not know. Use the cms database login below, which the server installation made. Octane is on {client}.",
+                "Fill in the database settings of your CMS yourself (its .env or config file): the installer cannot do that for a CMS it does not know. Use the cms database login below, which the server installation made. Octane UI is on {client}.",
                 &[("client", &site.client_url())],
             ),
         ))

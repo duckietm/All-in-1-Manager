@@ -37,7 +37,7 @@ impl InstallStep for NginxStep {
         Intro {
             icon: Icon::Server,
             heading: t("NGINX mainline").into(),
-            description: t("The web server for the hotel: it serves Octane and forwards the game connection to Polaris.").into(),
+            description: t("The web server for the hotel: it serves Octane UI and forwards the game connection to Polaris.").into(),
             bullets: vec![
                 t("Adds the official nginx.org mainline repository; its signing key is checked against the published fingerprint.").into(),
                 t("Installs the newest NGINX mainline and keeps it updated through apt.").into(),

@@ -183,9 +183,9 @@ fn encryption_banner(outcome: aio_remote::octane::WsEncryption, host: &str) -> B
         On => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is encrypted and signed; players get it when they reload the hotel.", &h)),
         Off => banner(ResultKind::Success, t("Saved"), &tf("The game connection on {host} is not encrypted.", &h)),
         OffHttp => banner(ResultKind::Warning, t("Saved"), &tf("{host} is on http: browsers only encrypt on an https page, so it stays off. Put the hotel on https (Web access) first.", &h)),
-        OffOldClient => banner(ResultKind::Warning, t("Saved"), &tf("Octane on {host} has no websocket encryption yet, so it stays off: Update Octane, then change it again.", &h)),
-        NoClient => banner(ResultKind::Info, t("Saved"), &tf("Octane is not installed on {host}: its install uses this.", &h)),
-        NoEmulator => banner(ResultKind::Info, t("Saved"), &tf("The emulator on {host} is not set up yet: the Octane step sets it once it is.", &h)),
+        OffOldClient => banner(ResultKind::Warning, t("Saved"), &tf("Octane UI on {host} has no websocket encryption yet, so it stays off: Update Octane UI, then change it again.", &h)),
+        NoClient => banner(ResultKind::Info, t("Saved"), &tf("Octane UI is not installed on {host}: its install uses this.", &h)),
+        NoEmulator => banner(ResultKind::Info, t("Saved"), &tf("The emulator on {host} is not set up yet: the Octane UI step sets it once it is.", &h)),
     }
 }
 
@@ -686,7 +686,7 @@ impl SettingsView {
                 ui.end_row();
             };
             row(ui, t("Emulator logs"), &mut layout.logs, "/var/log/emu");
-            row(ui, "Octane", &mut layout.octane, "/var/www/Octane");
+            row(ui, "Octane UI", &mut layout.octane, "/var/www/Octane");
             row(ui, "Octane-Renderer", &mut layout.renderer, "/var/www/Octane-Renderer");
             row(ui, t("Gamedata (assets, served on /gamedata)"), &mut layout.gamedata, "/var/www/gamedata");
             row(ui, "AtomCMS", &mut layout.atom, "/var/www/atomcms");
@@ -1157,7 +1157,7 @@ impl SettingsView {
             ui,
             palette,
             t("Game connection"),
-            t("Encrypts the websocket between Octane and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane that has it. Set by the Octane step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment)."),
+            t("Encrypts the websocket between Octane UI and Polaris, with a hello signed by Polaris' key that the client checks against the key pinned in its configuration. Only on an https hotel (browsers only encrypt on a secure page) with an Octane UI that has it. Set by the Octane UI step; a change here while logged in is set at once, and restarts the emulator when Polaris' settings change (players are disconnected for a moment)."),
         );
         let mut on = !InstallerSettings::load().ws_encryption_off;
         if ui.checkbox(&mut on, t("Encrypt the game connection, signed (recommended)")).changed() {
@@ -1177,7 +1177,7 @@ impl SettingsView {
                     *result.lock() = done;
                 });
             } else {
-                *self.encryption_result.lock() = banner(ResultKind::Success, t("Saved"), t("The Octane step sets it (or log in and change it again to set it at once)."));
+                *self.encryption_result.lock() = banner(ResultKind::Success, t("Saved"), t("The Octane UI step sets it (or log in and change it again to set it at once)."));
             }
         }
         let result = self.encryption_result.lock().clone();

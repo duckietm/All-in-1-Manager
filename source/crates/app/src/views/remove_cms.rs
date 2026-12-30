@@ -76,7 +76,7 @@ impl InstallStep for RemoveCmsStep {
     }
 
     fn caption(&self) -> String {
-        t("Octane on / again").into()
+        t("Octane UI on / again").into()
     }
 
     fn install_label(&self) -> String {
@@ -91,23 +91,23 @@ impl InstallStep for RemoveCmsStep {
         Intro {
             icon: Icon::Puzzle,
             heading: t("Remove the CMS").into(),
-            description: t("The hotel goes back to how the server installation set it up: Octane is the website on /, with its own login screen, and the CMS is no longer served.").into(),
+            description: t("The hotel goes back to how the server installation set it up: Octane UI is the website on /, with its own login screen, and the CMS is no longer served.").into(),
             bullets: vec![
-                t("Octane moves back to /: vite without --base, client-mode.json with /configuration/, its own login screen on again, and a rebuild.").into(),
+                t("Octane UI moves back to /: vite without --base, client-mode.json with /configuration/, its own login screen on again, and a rebuild.").into(),
                 tf(
-                    "NGINX: the hotel site serves Octane on / again (127.0.0.1:{port}); the CMS' own NGINX site is disabled (and Octane CMS' {service} service stopped).",
+                    "NGINX: the hotel site serves Octane UI on / again (127.0.0.1:{port}); the CMS' own NGINX site is disabled (and Octane CMS' {service} service stopped).",
                     &[("port", hotel_site::PORT), ("service", octane_cms::SERVICE)],
                 ),
                 t("Traefik: /ws and all of /api go to Polaris again, everything else to the hotel site.").into(),
                 t("The CMS' files stay unless you tick the box below. Its database tables (such as AtomCMS' website_* tables) and users stay in the hotel database.").into(),
                 t("Tests the site, Polaris' /api/health and the websocket through Traefik.").into(),
             ],
-            footnote: Some(t("The hotel is briefly unavailable while Octane is rebuilt (about a minute).").into()),
+            footnote: Some(t("The hotel is briefly unavailable while Octane UI is rebuilt (about a minute).").into()),
         }
     }
 
     fn checks(&self) -> Vec<String> {
-        [n("Check the server"), n("Octane on /: configure and build"), n("NGINX and Traefik"), n("Disable the CMS site"), n("Test the site, /api and /ws")]
+        [n("Check the server"), n("Octane UI on /: configure and build"), n("NGINX and Traefik"), n("Disable the CMS site"), n("Test the site, /api and /ws")]
             .iter()
             .map(|c| t(c).to_string())
             .collect()
@@ -138,7 +138,7 @@ impl InstallStep for RemoveCmsStep {
             ui.detected(
                 ResultKind::Success,
                 t("There is no CMS"),
-                &tf("Octane is the website of {url} already. Running this step anyway sets Octane, NGINX and Traefik back.", &[("url", &site.url())]),
+                &tf("Octane UI is the website of {url} already. Running this step anyway sets Octane UI, NGINX and Traefik back.", &[("url", &site.url())]),
             );
             // Not "installed": a removal page shows its own button, never "Skip (already installed)".
             return Ok(false);
@@ -151,7 +151,7 @@ impl InstallStep for RemoveCmsStep {
         ui.detected(
             ResultKind::Info,
             &tf("{cms} is the website of {url}", &[("cms", &site.cms_name().unwrap_or_default()), ("url", &site.url())]),
-            &tf("After this step Octane is the website on {url}/ again, with its own login screen.", &[("url", &site.url())]),
+            &tf("After this step Octane UI is the website on {url}/ again, with its own login screen.", &[("url", &site.url())]),
         );
         Ok(false)
     }
@@ -164,10 +164,10 @@ impl InstallStep for RemoveCmsStep {
         let state = atom_cms::inspect(server).await?;
         let Some(current) = state.site.clone() else { fail!("{}", t("Run the Web access step first: there is no website to set back.")) };
         if state.node_version.is_none() {
-            fail!("{}", t("Node.js is missing: run the Dev tools step first (Octane is rebuilt)."));
+            fail!("{}", t("Node.js is missing: run the Dev tools step first (Octane UI is rebuilt)."));
         }
         if !state.octane_built {
-            fail!("{}", t("Octane is not built yet: run the Octane step first."));
+            fail!("{}", t("Octane UI is not built yet: run the Octane UI step first."));
         }
         let cms = cms(&current);
         let delete = {
@@ -191,7 +191,7 @@ impl InstallStep for RemoveCmsStep {
         // still reach the CMS otherwise.
         web_access::configure_routes(server, &site, &log).await?;
         octane::publish(server, &site, &log).await?;
-        ui.done(t("Octane on /"));
+        ui.done(t("Octane UI on /"));
 
         // Octane CMS' own server stops first: nothing serves it any more. An old EpicNext install goes too.
         if current.octane_cms {
@@ -220,10 +220,10 @@ impl InstallStep for RemoveCmsStep {
             String::new()
         };
         Ok(ui.succeeded(
-            &tf("Octane is the website of {url} again", &[("url", &site.url())]),
+            &tf("Octane UI is the website of {url} again", &[("url", &site.url())]),
             &format!(
                 "{removed}{}",
-                t("Octane has its own login screen again; Traefik and NGINX are as after the server installation. Install a CMS again with Addons → CMS.")
+                t("Octane UI has its own login screen again; Traefik and NGINX are as after the server installation. Install a CMS again with Addons → CMS.")
             ),
         ))
     }
@@ -242,7 +242,7 @@ pub fn wizard(shared: &Shared) -> Wizard {
             let result = finish_step.result();
             super::finished::remove_cms(info.site, result.removed_name, result.files_deleted, info.steps)
         }),
-        t("Octane on /"),
+        t("Octane UI on /"),
         t("Completed"),
     )
 }

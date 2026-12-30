@@ -79,18 +79,18 @@ impl InstallStep for WsProxyStep {
                 &[("port", POLARIS_PORT)],
             ),
             bullets: vec![
-                t("Octane: socket.url becomes wss://<name> and api.url https://<name>; served at once, no build needed.").into(),
+                t("Octane UI: socket.url becomes wss://<name> and api.url https://<name>; served at once, no build needed.").into(),
                 tf("Firewall: port {port} is opened only for your proxy's addresses. The Harden step keeps that rule.", &[("port", POLARIS_PORT)]),
                 t("Polaris: it reads the visitor's address in X-Forwarded-For past your proxy (and Cloudflare when the site uses it); the hotel's own address stays in ws.whitelist, so the client may connect.").into(),
-                t("Saved in hotel.env (WS_HOST, WS_PROXY): Web access, Octane and the Cloudflare refresh keep it.").into(),
+                t("Saved in hotel.env (WS_HOST, WS_PROXY): Web access, Octane UI and the Cloudflare refresh keep it.").into(),
                 t("Back to Traefik: choose that below and apply; the rules and settings are removed again.").into(),
             ],
-            footnote: Some(t("Run Web access and the Emulator and Octane steps first. Point the name's DNS at your proxy; the finish page has an NGINX example for it.").into()),
+            footnote: Some(t("Run Web access and the Emulator and Octane UI steps first. Point the name's DNS at your proxy; the finish page has an NGINX example for it.").into()),
         }
     }
 
     fn checks(&self) -> Vec<String> {
-        [n("Check the server"), n("hotel.env and the firewall"), n("Polaris"), n("Octane's configuration"), n("Test")].iter().map(|c| t(c).to_string()).collect()
+        [n("Check the server"), n("hotel.env and the firewall"), n("Polaris"), n("Octane UI's configuration"), n("Test")].iter().map(|c| t(c).to_string()).collect()
     }
 
     fn options(&self, ui: &mut egui::Ui, palette: &Palette) {
@@ -164,7 +164,7 @@ impl InstallStep for WsProxyStep {
         let Some(current) = state.configured else { fail!("{}", t("Run the Web access step first: the hotel's address and Traefik come from there.")) };
         let octane = octane::inspect(server).await?;
         if !octane.built {
-            fail!("{}", t("Octane is not built yet: run the Octane step first."));
+            fail!("{}", t("Octane UI is not built yet: run the Octane UI step first."));
         }
         let site = if on {
             WebAccessSettings { ws_host: Some(host.clone()), ws_proxies: proxies.clone(), ..current }

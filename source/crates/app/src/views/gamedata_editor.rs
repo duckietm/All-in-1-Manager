@@ -518,7 +518,7 @@ fn entry_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
 
 fn texts_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
     file_bar(ui, palette, &s.texts, GamedataFile::Texts, s.busy, actions);
-    widgets::muted(ui, palette, t("Octane's UITexts.jsonc is not edited here: it has comments, which saving as JSON would drop."), 12.0);
+    widgets::muted(ui, palette, t("Octane UI's UITexts.jsonc is not edited here: it has comments, which saving as JSON would drop."), 12.0);
     if s.texts.loaded.is_none() {
         return;
     }

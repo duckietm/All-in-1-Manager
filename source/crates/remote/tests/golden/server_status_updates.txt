@@ -93,5 +93,5 @@ cat "$out/4"
 rm -rf "$out"
 true
 result: Emulator (Octane-Emulator)|/var/www/emulator|main|Main|3|9f8e7d6  2026-10-31 08:00  Newest commit|no|Main
-result: Octane|/var/www/Octane|dev|-|0|-|no|dev
+result: Octane UI|/var/www/Octane|dev|-|0|-|no|dev
 result: Octane-Renderer|/var/www/Octane-Renderer|HEAD|main|0|-|yes|main

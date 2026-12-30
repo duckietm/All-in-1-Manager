@@ -1182,7 +1182,7 @@ async fn refresh_client_cache(job: &Job) -> Result<()> {
         }
         None => {
             run.done(t("not installed"));
-            run.result(ResultKind::Warning, t("Nothing to refresh"), t("Octane is not installed on this server yet (it has no configuration): run the Octane step first."));
+            run.result(ResultKind::Warning, t("Nothing to refresh"), t("Octane UI is not installed on this server yet (it has no configuration): run the Octane UI step first."));
         }
     }
     Ok(())
@@ -1203,8 +1203,8 @@ async fn sync_octane_config(job: &Job) -> Result<()> {
     run.done(&site.client_url());
     run.result(
         ResultKind::Success,
-        t("The Octane configuration is in sync"),
-        t("The settings a newer Octane brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration."),
+        t("The Octane UI configuration is in sync"),
+        t("The settings a newer Octane UI brought are in your configuration (see the log), with their default values; your own values stayed. Players get them when they reload the hotel. Change them in HOTEL → Client configuration."),
     );
     Ok(())
 }
@@ -1212,9 +1212,9 @@ async fn sync_octane_config(job: &Job) -> Result<()> {
 async fn update_octane(job: &Job) -> Result<()> {
     let server = job.server();
     let run = job.start_run(&[
-        n("git pull Octane-Renderer and Octane"),
+        n("git pull Octane-Renderer and Octane UI"),
         n("Octane-Renderer: fresh yarn install"),
-        n("Octane: fresh yarn install"),
+        n("Octane UI: fresh yarn install"),
         n("Configuration for the site"),
         n("yarn build"),
         n("Serve and test"),
@@ -1247,9 +1247,9 @@ async fn update_octane(job: &Job) -> Result<()> {
     octane::refresh_gamedata_version_after(server, &log).await;
     run.result(
         ResultKind::Success,
-        &tf("Octane is updated on {url}", &[("url", &site.client_url())]),
+        &tf("Octane UI is updated on {url}", &[("url", &site.client_url())]),
         &tf(
-            "Octane-Renderer {renderer}, Octane {octane}. Players get the new client when they reload the page.",
+            "Octane-Renderer {renderer}, Octane UI {octane}. Players get the new client when they reload the page.",
             &[("renderer", &renderer), ("octane", &octane_commit)],
         ),
     );
@@ -1353,7 +1353,7 @@ async fn update_atom_cms(job: &Job) -> Result<()> {
         .confirm(
             t("Update AtomCMS?"),
             &tf(
-                "git pull in {directory}, then composer install, the new database migrations and the theme build. The site keeps running; visitors may see an error for a moment while the files change. Octane is not changed.",
+                "git pull in {directory}, then composer install, the new database migrations and the theme build. The site keeps running; visitors may see an error for a moment while the files change. Octane UI is not changed.",
                 &[("directory", &directory)],
             ),
             t("Update AtomCMS"),
@@ -1398,7 +1398,7 @@ async fn update_octane_cms(job: &Job) -> Result<()> {
             .as_ref()
             .map(|b| tf(" on branch {branch} (Settings → Repository branches; a clone on another branch is switched over first)", &[("branch", b)]))
             .unwrap_or_default(),
-        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane and the emulator are not changed.")
+        t(", then new settings of .env.example added to .env and this server's paths filled in (your own values stay) and checked, then npm install and the build, and the octane-cms service is restarted: the website is away for a few seconds. Octane UI and the emulator are not changed.")
     );
     if !job.confirm(t("Update Octane CMS?"), &message, t("Update Octane CMS")).await {
         return Ok(());

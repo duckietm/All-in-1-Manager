@@ -60,7 +60,7 @@ impl View for AboutView {
                 }
             });
             ui.add_space(4.0);
-            widgets::muted(ui, palette, t("Installs a full hotel server (Polaris Emulator, Octane and Octane Renderer) on an Ubuntu Server or Debian machine over SSH."), 13.0);
+            widgets::muted(ui, palette, t("Installs a full hotel server (Polaris Emulator, Octane UI and Octane Renderer) on an Ubuntu Server or Debian machine over SSH."), 13.0);
             ui.add_space(12.0);
             ui.label(RichText::new(t("CREDITS")).size(11.0).strong().color(palette.muted));
             for (who, what) in CREDITS {

@@ -614,6 +614,8 @@ impl View for ToolsView {
                         Fix::BackupDatabase => Tool::BackupDatabase,
                         Fix::EnableFirewall => Tool::EnableFirewall,
                         Fix::CleanupEmulator => Tool::CleanupEmulator,
+                        Fix::CameraUpload => Tool::CameraUpload,
+                        Fix::CameraServer => Tool::CameraServer,
                     };
                     self.page = Page::Tools;
                     self.start_tool(tool, shared);

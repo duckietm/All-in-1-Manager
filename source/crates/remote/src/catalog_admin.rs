@@ -1944,7 +1944,7 @@ pub async fn hotel_database(server: &dyn Server) -> Result<String> {
 /// The RCON request that makes the emulator load the catalogue again and tell the players online.
 pub const RELOAD_REQUEST: &str = r#"{"key":"updatecatalog","data":{}}"#;
 
-/// Sends [`RELOAD_REQUEST`] to the emulator's RCON port (config.ini `rcon.port`, default 3001) on 127.0.0.1 of the
+/// Sends [`RELOAD_REQUEST`] to the emulator's RCON port (config.ini `rcon.port`, default 30001) on 127.0.0.1 of the
 /// server, and prints the answer.
 pub fn reload_script() -> String {
     crate::rcon::script(RELOAD_REQUEST)

@@ -1,5 +1,6 @@
 //! The emulator's RCON: one JSON request `{"key": ..., "data": {...}}` sent to 127.0.0.1:`rcon.port` (config.ini,
-//! default 3001) on the server, through the SSH session; the emulator answers `{"status": N, "message": "..."}`.
+//! default 30001, Octane-Emulator's) on the server, through the SSH session; the emulator answers
+//! `{"status": N, "message": "..."}`.
 //!
 //! The request is built with serde_json (so names, messages and badge codes are escaped as JSON) and handed to the
 //! shell as one single-quoted word (so nothing in it is read by the shell).
@@ -40,7 +41,7 @@ pub fn is_unknown_command(answer: &Answer) -> bool {
 pub fn script(request: &str) -> String {
     format!(
         r#"port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
-port=${{port:-3001}}
+port=${{port:-30001}}
 printf '%s' {request} | timeout 20 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port && cat >&3 && cat <&3"
 "#,
         dir = crate::emulator::directory(),
@@ -126,7 +127,7 @@ mod tests {
         let script = script(&request);
         assert!(script.contains(&shell_quote(&request)));
         assert!(script.contains("/dev/tcp/127.0.0.1/$port"));
-        assert!(script.contains("port=${port:-3001}"));
+        assert!(script.contains("port=${port:-30001}"));
     }
 
     #[test]

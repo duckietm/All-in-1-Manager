@@ -157,7 +157,7 @@ env_set() {
 }
 {{sets}}
 rcon=$(grep -sE '^rcon.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
-env_set RCON_PORT "${rcon:-3001}"
+env_set RCON_PORT "${rcon:-30001}"
 # The emulator's port is MariaDB's: not always 3306.
 port=$(grep -sE '^db.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
 case "$port" in ''|*[!0-9]*) port=3306 ;; esac
@@ -256,7 +256,7 @@ if [ -n "$first" ]; then
   mariadb "$db" <<'SQL'
 {{settings}}
 SQL
-  mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-3001}' WHERE \`key\` = 'rcon_port'"
+  mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-30001}' WHERE \`key\` = 'rcon_port'"
   mariadb -N "$db" -e "SELECT CONCAT('  ', \`key\`, ' = ', \`value\`) FROM website_settings WHERE \`key\` IN ('hotel_name', 'theme', 'nitro_path', 'badges_path', 'group_badge_path', 'furniture_icons_path', 'rcon_port')"
 fi
 {{Artisan}} optimize:clear --no-interaction >/dev/null 2>&1 || true

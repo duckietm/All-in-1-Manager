@@ -891,7 +891,7 @@ It asks for the hotel's name, then:
 1. **Clone or update** `https://github.com/ObjectRetros/atomcms` in `/var/www/atomcms` (git pull on a re-run).
 2. **.env** from `.env.example` (the old one is kept as `.env.bak-<time>`): `APP_NAME`, `APP_ENV=production`,
    `APP_DEBUG=false`, `APP_URL`, MariaDB on 127.0.0.1 with the `cms` account, `FORCE_HTTPS` and
-   `SESSION_SECURE_COOKIE` for https, `RCON_PORT` from the emulator's `config.ini`.
+   `SESSION_SECURE_COOKIE` for https, `RCON_PORT` from the emulator's `config.ini` (`rcon.port`, else Octane-Emulator's 30001).
 3. **composer install** (with the dev packages: AtomCMS' seeder uses Faker on an empty `users` table).
 4. **Database**: `php artisan key:generate` (once), `storage:link`, `migrate --seed` on the first install
    (only `migrate` later). AtomCMS handles the emulator's own `password_resets` table itself, and only adds
@@ -907,7 +907,7 @@ It asks for the hotel's name, then:
    | `group_badge_path` | `/gamedata/c_images/groupbadge/badge` |
    | `furniture_icons_path` | `/gamedata/icons` |
    | `ads_picture_path` / `ads_path_filesystem` | `/gamedata/custom` / `/var/www/gamedata/custom` |
-   | `rcon_ip` / `rcon_port` | `127.0.0.1` / the emulator's `rcon.port` |
+   | `rcon_ip` / `rcon_port` | `127.0.0.1` / the emulator's `rcon.port`, else 30001 (Octane-Emulator's default) |
 
 5. **Theme**: `npm ci` and `npm run build:atom` (the atom theme and the housekeeping).
 6. **Octane on /client**: in `package.json` (the change from the guide)
@@ -1753,7 +1753,7 @@ page has the rest:
   ripper wrote instead, in its own mode (Replace deletes your whole catalogue first), through the usual import preview.
 - In **Checks**, **Merge into #id** moves the offers, sub-pages and front page tiles of pages that share an internal
   name to the first one, then deletes the others, after asking.
-- **Publish** asks the running emulator over its RCON port (`rcon.port` in `config.ini`, on 127.0.0.1 of the server) to
+- **Publish** asks the running emulator over its RCON port (`rcon.port` in `config.ini`, else 30001, on 127.0.0.1 of the server) to
   load the catalogue again (`updatecatalog`); the players online are told to refresh it. Saved changes show in the hotel
   after a publish.
 

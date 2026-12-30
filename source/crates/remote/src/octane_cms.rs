@@ -20,7 +20,7 @@ pub const REPOSITORY: &str = "https://github.com/duckietm/Octane-CMS.git";
 /// The repository as Settings → Repository branches knows it (main or dev).
 pub const GITHUB: &str = "duckietm/Octane-CMS";
 pub const SERVICE_FILE: &str = "/etc/systemd/system/octane-cms.service";
-/// Above the emulator (3000), its RCON (3001) and EpicNext's 3002, so the two never meet while one replaces the other.
+/// Above Polaris (3000), its RCON (3001) and EpicNext's 3002, so the two never meet while one replaces the other.
 pub const PORT: u16 = 3003;
 pub const UPSTREAM: &str = "http://127.0.0.1:3003";
 /// package.json engines: node >= 22.
@@ -585,7 +585,7 @@ echo "> website_settings: hotel name, nitro_path /client, the gamedata paths and
 mariadb "$db" <<'SQL' || fail "Setting Octane CMS' website settings failed (see above)."
 {{settings}}
 SQL
-mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-3001}' WHERE \`key\` = 'rcon_port'"
+mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-30001}' WHERE \`key\` = 'rcon_port'"
 mariadb -N "$db" -e "SELECT CONCAT('  ', \`key\`, ' = ', \`value\`) FROM website_settings WHERE \`key\` IN ('hotel_name', 'nitro_path', 'badges_path', 'group_badge_path', 'furniture_icons_path', 'rcon_ip', 'rcon_port')""#;
 
 /// The systemd service (as www-data, on 127.0.0.1:3003, at boot, with a stop that never hangs), started and waited

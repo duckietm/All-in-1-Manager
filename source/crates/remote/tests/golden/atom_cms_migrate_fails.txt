@@ -181,7 +181,7 @@ UPDATE website_settings SET `value` = '/gamedata/custom' WHERE `key` = 'ads_pict
 UPDATE website_settings SET `value` = '/var/www/gamedata/custom' WHERE `key` = 'ads_path_filesystem';
 UPDATE website_settings SET `value` = '127.0.0.1' WHERE `key` = 'rcon_ip';
 SQL
-  mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-3001}' WHERE \`key\` = 'rcon_port'"
+  mariadb "$db" -e "UPDATE website_settings SET \`value\` = '${rcon:-30001}' WHERE \`key\` = 'rcon_port'"
   mariadb -N "$db" -e "SELECT CONCAT('  ', \`key\`, ' = ', \`value\`) FROM website_settings WHERE \`key\` IN ('hotel_name', 'theme', 'nitro_path', 'badges_path', 'group_badge_path', 'furniture_icons_path', 'rcon_port')"
 fi
 runuser -u www-data -- php artisan optimize:clear --no-interaction >/dev/null 2>&1 || true

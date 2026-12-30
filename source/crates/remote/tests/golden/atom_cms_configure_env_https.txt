@@ -169,7 +169,7 @@ env_set DB_DATABASE 'hotel'
 env_set DB_USERNAME 'cmsuser'
 env_set DB_PASSWORD '"p'\''w\$\"x\\y"'
 rcon=$(grep -sE '^rcon.port=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]')
-env_set RCON_PORT "${rcon:-3001}"
+env_set RCON_PORT "${rcon:-30001}"
 # The emulator's port is MariaDB's: not always 3306.
 port=$(grep -sE '^db.port=' /var/www/emulator/Emulator/config.ini | cut -d= -f2 | tr -d '[:space:]')
 case "$port" in ''|*[!0-9]*) port=3306 ;; esac

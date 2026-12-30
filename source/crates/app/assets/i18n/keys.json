@@ -2867,6 +2867,8 @@
   "Sort the page by price, most expensive first",
   "Sort the {count} habbicon offers by name, A to Z",
   "Sort the {count} habbicon offers by name, Z to A",
+  "Sort the {count} habbicon offers by price, cheapest first",
+  "Sort the {count} habbicon offers by price, most expensive first",
   "Sort {count} offers by name, A to Z",
   "Sort {count} offers by name, Z to A",
   "Sort {count} offers by price, cheapest first",

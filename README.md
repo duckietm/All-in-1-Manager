@@ -1782,8 +1782,8 @@ habbicons of `habbicons.json` with a price and a search: a click adds an offer n
 and its `habbicon_id`, at the end of the page (one sold already is marked with its offer). **Change price, amount and HC of the N habbicon offers ...** (the same menus) opens the
 bulk change for every habbicon offer of the page at once. **Move the N habbicon offers to another page ...** opens the page picker for all of
 them. **Copy the N habbicon offers to a page ...** does the same as a copy (each copy sells
-the same habbicon). **Sort the N habbicon offers by name** (A to Z or Z to A) orders them by their
-habbicon's name in the places they have. **Delete the N habbicon offers ...** deletes them all (asks first). Undo of a delete
+the same habbicon). **Sort the N habbicon offers** by name (A to Z or Z to A, by their habbicon's name) or by
+price (cheapest or most expensive first) orders them in the places they have. **Delete the N habbicon offers ...** deletes them all (asks first). Undo of a delete
 sells the same habbicon again, and a copy of a habbicon offer (copy, paste, Ctrl+drag) sells it too. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
 (`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
 (`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the

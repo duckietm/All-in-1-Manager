@@ -2867,6 +2867,8 @@
   "Sort the page by price, most expensive first": "Sayfayı fiyata göre sırala, en pahalı önce",
   "Sort the {count} habbicon offers by name, A to Z": "{count} habbicon teklifini ada göre sırala, A'dan Z'ye",
   "Sort the {count} habbicon offers by name, Z to A": "{count} habbicon teklifini ada göre sırala, Z'den A'ya",
+  "Sort the {count} habbicon offers by price, cheapest first": "{count} habbicon teklifini fiyata göre sırala, en ucuz önce",
+  "Sort the {count} habbicon offers by price, most expensive first": "{count} habbicon teklifini fiyata göre sırala, en pahalı önce",
   "Sort {count} offers by name, A to Z": "{count} teklifi ada göre sırala, A'dan Z'ye",
   "Sort {count} offers by name, Z to A": "{count} teklifi ada göre sırala, Z'den A'ya",
   "Sort {count} offers by price, cheapest first": "{count} teklifi fiyata göre sırala, en ucuz önce",

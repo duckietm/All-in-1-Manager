@@ -3844,12 +3844,14 @@ fn chat_style_window(ctx: &egui::Context, palette: &Palette, s: &mut State, imag
     }
 }
 
-/// The menu entries that sort a page's habbicon offers by their habbicon's name, in the places they have.
-fn habbicon_sorts(count: usize) -> [(String, OfferSort); 2] {
+/// The menu entries that sort a page's habbicon offers by their habbicon's name or by price, in the places they have.
+fn habbicon_sorts(count: usize) -> [(String, OfferSort); 4] {
     let count = count.to_string();
     [
         (tf("Sort the {count} habbicon offers by name, A to Z", &[("count", &count)]), OfferSort::NameUp),
         (tf("Sort the {count} habbicon offers by name, Z to A", &[("count", &count)]), OfferSort::NameDown),
+        (tf("Sort the {count} habbicon offers by price, cheapest first", &[("count", &count)]), OfferSort::Cheapest),
+        (tf("Sort the {count} habbicon offers by price, most expensive first", &[("count", &count)]), OfferSort::Dearest),
     ]
 }
 

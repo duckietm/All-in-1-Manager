@@ -30,6 +30,7 @@ pub enum Fix {
     UpdateSystem,
     BackupDatabase,
     EnableFirewall,
+    CleanupEmulator,
 }
 
 impl Fix {
@@ -42,7 +43,19 @@ impl Fix {
             Fix::UpdateSystem => t("Update system"),
             Fix::BackupDatabase => t("Create full database backup"),
             Fix::EnableFirewall => t("Enable firewall"),
+            Fix::CleanupEmulator => t("Clean up emulator folder"),
         }
+    }
+}
+
+/// "1.2 MB" for a size in KB.
+pub fn size_text(kb: u64) -> String {
+    if kb >= 1024 * 1024 {
+        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
+    } else if kb >= 1024 {
+        format!("{:.1} MB", kb as f64 / 1024.0)
+    } else {
+        format!("{kb} KB")
     }
 }
 
@@ -301,6 +314,19 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             None,
         )),
         Some(_) => lines.push(line(Status::Ok, t("Client settings"), t("Every setting is under the name this Octane reads.").into(), None)),
+        None => {}
+    }
+    match facts.emulator_leftovers {
+        Some((count, kb)) if count > 0 => lines.push(line(
+            Status::Warning,
+            t("Emulator folder"),
+            tf(
+                "{count} item(s) ({size}) that Octane-Emulator does not use, such as Polaris' files after the migration. Clean up emulator folder lists them, packs them into an archive in /root and removes them.",
+                &[("count", &count.to_string()), ("size", &size_text(kb))],
+            ),
+            Some(Fix::CleanupEmulator),
+        )),
+        Some(_) => lines.push(line(Status::Ok, t("Emulator folder"), t("Holds only what Octane-Emulator uses.").into(), None)),
         None => {}
     }
     match (facts.security_updates, facts.updates) {

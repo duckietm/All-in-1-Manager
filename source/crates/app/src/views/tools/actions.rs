@@ -1037,16 +1037,6 @@ async fn update_system(job: &Job) -> Result<()> {
     Ok(())
 }
 
-/// "1.2 MB" for a size in KB.
-fn kb_text(kb: u64) -> String {
-    if kb >= 1024 * 1024 {
-        format!("{:.1} GB", kb as f64 / (1024.0 * 1024.0))
-    } else if kb >= 1024 {
-        format!("{:.1} MB", kb as f64 / 1024.0)
-    } else {
-        format!("{kb} KB")
-    }
-}
 
 async fn cleanup_emulator(job: &Job) -> Result<()> {
     let server = job.server();
@@ -1078,7 +1068,7 @@ async fn cleanup_emulator(job: &Job) -> Result<()> {
         return Ok(());
     }
     const SHOWN: usize = 15;
-    let mut list: Vec<String> = found.items.iter().take(SHOWN).map(|(path, kb)| format!("•  {path}   ({})", kb_text(*kb))).collect();
+    let mut list: Vec<String> = found.items.iter().take(SHOWN).map(|(path, kb)| format!("•  {path}   ({})", crate::views::doctor::size_text(*kb))).collect();
     if found.items.len() > SHOWN {
         list.push(tf("... and {count} more", &[("count", &(found.items.len() - SHOWN).to_string())]));
     }
@@ -1086,7 +1076,7 @@ async fn cleanup_emulator(job: &Job) -> Result<()> {
         "{}\n\n{}\n\n{}",
         tf(
             "{count} item(s) in {folder} that Octane-Emulator does not use ({size}):",
-            &[("count", &found.items.len().to_string()), ("folder", &folder), ("size", &kb_text(found.total_kb))]
+            &[("count", &found.items.len().to_string()), ("folder", &folder), ("size", &crate::views::doctor::size_text(found.total_kb))]
         ),
         list.join("\n"),
         t("They are packed into an archive in /root first, then removed. The program, config.ini, the start script, its schema and Assets, its database copies and the folders the settings name stay. The emulator keeps running."),
@@ -1104,7 +1094,7 @@ async fn cleanup_emulator(job: &Job) -> Result<()> {
         t("The emulator folder is cleaned up"),
         &tf(
             "{count} item(s) ({size}) were removed from {folder}. They are kept in {archive}: unpack it with tar -xzf {archive} -C {folder} to get them back, or delete it once the hotel runs well.",
-            &[("count", &done.items.len().to_string()), ("size", &kb_text(done.total_kb)), ("folder", &folder), ("archive", &archive)],
+            &[("count", &done.items.len().to_string()), ("size", &crate::views::doctor::size_text(done.total_kb)), ("folder", &folder), ("archive", &archive)],
         ),
     );
     Ok(())

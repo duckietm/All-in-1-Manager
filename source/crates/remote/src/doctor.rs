@@ -78,6 +78,9 @@ pub struct Facts {
     /// Octane settings the hotel still sets under a name a newer Octane replaced: the client reads the newer name, so
     /// an older one beside it has no effect. None without an Octane that reports them (`scripts/sync-config.mjs`).
     pub octane_old_names: Option<u32>,
+    /// What Tools → Clean up emulator folder would remove (Polaris' files after the migration and other strays): the
+    /// number of items and their KB. None while Octane-Emulator is not installed or Polaris still runs.
+    pub emulator_leftovers: Option<(u32, u64)>,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -155,6 +158,13 @@ if [ -f {{Octane}}/scripts/sync-config.mjs ] && command -v node >/dev/null 2>&1;
   report=$(cd {{Octane}} && timeout 30 node scripts/sync-config.mjs 2>/dev/null)
   echo "octane_old_names=$(printf '%s\n' "$report" | sed -n 's/.*\[sync-config\] \([0-9][0-9]*\) old name(s) still read.*/\1/p' | head -1)"
 fi
+# What Clean up emulator folder would remove (its own listing, which changes nothing), in a subshell for its exits.
+leftovers=$( (
+{{Cleanup}}
+) 2>/dev/null)
+case "$leftovers" in *STOP=*) ;; *)
+  echo "leftovers=$(printf '%s\n' "$leftovers" | grep -c '^ITEM=') $(printf '%s\n' "$leftovers" | sed -n 's/^TOTAL=//p' | head -1)" ;;
+esac
 true"#;
 
 /// The script, with this layout's backup folder and the hotel site's port.
@@ -167,6 +177,7 @@ pub fn script() -> String {
         .replace("{{Backups}}", &server_tools::backup_directory())
         .replace("{{Octane}}", &crate::octane::octane())
         .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
+        .replace("{{Cleanup}}", &crate::emulator::cleanup_script(false))
 }
 
 pub fn parse(output: &str) -> Facts {
@@ -213,6 +224,10 @@ pub fn parse(output: &str) -> Facts {
             _ => None,
         },
         octane_old_names: v.get("octane_old_names").and_then(|x| x.parse::<u32>().ok()),
+        emulator_leftovers: v.get("leftovers").and_then(|x| {
+            let (count, kb) = x.trim().split_once(' ').unwrap_or((x.trim(), "0"));
+            Some((count.parse().ok()?, kb.parse().unwrap_or(0)))
+        }),
     }
 }
 
@@ -233,6 +248,13 @@ pub fn emulator_directory() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leftovers_in_the_emulator_folder() {
+        assert_eq!(parse("leftovers=3 60\n").emulator_leftovers, Some((3, 60)));
+        assert_eq!(parse("leftovers=0 0\n").emulator_leftovers, Some((0, 0)));
+        assert_eq!(parse("").emulator_leftovers, None);
+    }
 
     #[test]
     fn a_healthy_server() {

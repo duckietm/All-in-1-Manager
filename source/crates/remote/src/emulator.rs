@@ -407,7 +407,6 @@ echo "zones=$( (timedatectl list-timezones 2>/dev/null || (cd /usr/share/zoneinf
 /// Polaris' git clone, everything but the program's folder. Prints ITEM=<path>\t<KB> per item.
 const CLEANUP: &str = r#"r={{Repository}}
 d={{Directory}}
-apply={{apply}}
 [ -x "$d/{{Program}}" ] || { echo "STOP=no-program"; exit 0; }
 grep -qs 'jar-with-dependencies' "$d/emulator" && { echo "STOP=polaris"; exit 0; }
 # What the manager puts beside the program, and what Octane-Emulator writes there (database copies, the audit).
@@ -444,7 +443,12 @@ while IFS= read -r p; do
   printf 'ITEM=%s\t%s\n' "$p" "${kb:-0}"
 done < "$list"
 echo "TOTAL=$total"
-if [ "$apply" = yes ] && [ -s "$list" ]; then
+{{Apply}}
+rm -f "$list""#;
+
+/// The part of [`CLEANUP`] that packs the listed items into an archive in /root and removes them: only in the tool,
+/// never in the health check's read-only listing.
+const CLEANUP_APPLY: &str = r#"if [ -s "$list" ]; then
   archive=/root/emulator-cleanup-$(date +%Y%m%d-%H%M%S).tar.gz
   free=$(df -Pk /root | awk 'NR == 2 {print $4}')
   if [ "${free:-0}" -lt $((total + 102400)) ]; then
@@ -459,8 +463,7 @@ if [ "$apply" = yes ] && [ -s "$list" ]; then
     rm -rf -- "${r:?}/$p"
   done < "$list"
   echo "ARCHIVE=$archive"
-fi
-rm -f "$list""#;
+fi"#;
 
 /// What [`cleanup`] found: the items (path below the emulator's repository folder, KB), and the archive they were
 /// packed into when it removed them.
@@ -479,7 +482,7 @@ pub fn cleanup_script(apply: bool) -> String {
         &[
             ("Repository", &crate::server::shell_quote(&repository())),
             ("Directory", &crate::server::shell_quote(&directory())),
-            ("apply", if apply { "yes" } else { "no" }),
+            ("Apply", if apply { CLEANUP_APPLY } else { "" }),
             ("Program", PROGRAM),
             ("SourceFile", SOURCE_FILE),
             ("SchemaFolder", SCHEMA_FOLDER),
@@ -1356,7 +1359,7 @@ mod tests {
                 &[
                     ("Repository", root.to_str().unwrap()),
                     ("Directory", d.to_str().unwrap()),
-                    ("apply", "no"),
+                    ("Apply", ""),
                     ("Program", PROGRAM),
                     ("SourceFile", SOURCE_FILE),
                     ("SchemaFolder", SCHEMA_FOLDER),

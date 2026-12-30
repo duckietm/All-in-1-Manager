@@ -158,6 +158,10 @@ env_set() {
 {{sets}}
 rcon=$(grep -sE '^rcon.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
 env_set RCON_PORT "${rcon:-30001}"
+if grep -qsE '^rcon.secret=[[:space:]]*[^[:space:]]' {{EmulatorDirectory}}/config.ini; then
+  echo "  WARNING: the emulator has an rcon.secret, and Atom CMS sends none: the emulator refuses its RCON (badges, currency, alerts)."
+  echo "  Remove rcon.secret from {{EmulatorDirectory}}/config.ini and restart the emulator to let Atom CMS in; RCON stays on 127.0.0.1."
+fi
 # The emulator's port is MariaDB's: not always 3306.
 port=$(grep -sE '^db.port=' {{EmulatorDirectory}}/config.ini | cut -d= -f2 | tr -d '[:space:]')
 case "$port" in ''|*[!0-9]*) port=3306 ;; esac

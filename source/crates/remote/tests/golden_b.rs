@@ -63,7 +63,7 @@ async fn emulator_scripts() {
     let mut credentials = DatabaseCredentials::new("127.0.0.1", 3306, "habbo", "root", "rootpw", "cms", "cmspw");
     credentials.emulator_password = "emu'pw".into();
     emulator::configure(&*recorder, Some(&credentials), Some("Europe/Rome"), &log).await.unwrap();
-    let secrets = regex::Regex::new("(master_key|jwt\\.secret)=[A-Za-z0-9]{64}").unwrap();
+    let secrets = regex::Regex::new("(master_key|jwt\\.secret|rcon\\.secret)=[A-Za-z0-9]{64}").unwrap();
     compare("emulator_configure", &secrets.replace_all(&recorder.text(), "$1=<random>"));
     // A migration without saved passwords: config.ini keeps its database settings, only empty ones are filled.
     let recorder = Arc::new(Recorder::new());

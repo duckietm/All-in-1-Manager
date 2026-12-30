@@ -809,6 +809,11 @@ else
   [ -f "$base" ] || fail "There is no config.example.ini in $d."
   echo "> Writing $d/config.ini from config.example.ini"
 fi
+# Atom CMS sends no RCON secret (its Arcturus RCON service has none), so the emulator would refuse it everything.
+if [ -f {{AtomCms}}/artisan ] && grep -q '^?rcon\.secret=' "$work/overrides"; then
+  sed -i '/^?rcon\.secret=/d' "$work/overrides"
+  echo "  No rcon.secret: Atom CMS on this server sends none, and the emulator would refuse its RCON. RCON stays on 127.0.0.1."
+fi
 # key=value replaces the line of that key, or else the commented-out one of the example (#key=...); ?key=value only an
 # empty or change-me value. What is left is added at the end. The file is read twice: first for the keys it sets, so a
 # commented-out line is not used next to a key that is set.
@@ -827,6 +832,23 @@ awk -F'=' '
 ' "$work/overrides" "$base" "$base" > "$work/config.ini"
 install -m 0640 -o {{Account}} -g www-data "$work/config.ini" "$d/config.ini"
 grep -E '^db\.(hostname|port|database|username|params|ssl\.mode)=' "$d/config.ini" | sed 's/^/  /'
+# RCON's secret: Octane CMS has to send the same one, also when the emulator got it after the CMS was set up.
+secret=$(grep -sE '^rcon.secret=' "$d/config.ini" | head -1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+if [ -n "$secret" ]; then
+  echo "  rcon.secret is set (the website has to send the same one)"
+  cmsenv={{OctaneCms}}/.env
+  case "$secret" in *"'"*) val="\"$secret\"" ;; *) val="'$secret'" ;; esac
+  if [ -f "$cmsenv" ] && ! grep -qxF "RCON_SECRET=$val" "$cmsenv"; then
+    if grep -q '^RCON_SECRET=' "$cmsenv"; then
+      KEY=RCON_SECRET VALUE="$val" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' "$cmsenv" > "$work/cms.env"
+      cat "$work/cms.env" > "$cmsenv"
+    else
+      printf 'RCON_SECRET=%s\n' "$val" >> "$cmsenv"
+    fi
+    echo "  $cmsenv: RCON_SECRET is now the emulator's"
+    systemctl try-restart {{OctaneCmsService}} 2>/dev/null || true
+  fi
+fi
 
 echo "> Writing the start script $d/emulator"
 cat > "$d/emulator" <<'START'
@@ -915,6 +937,8 @@ fn configure_input(credentials: Option<&DatabaseCredentials>, timezone: Option<&
     }
     overrides.push(format!("?nitro.secure.master_key={}{}", new_password(), new_password()));
     overrides.push(format!("?login.remember.jwt.secret={}{}", new_password(), new_password()));
+    // What RCON requests have to come with (the CMS sends the same, as RCON_SECRET); left out next to Atom CMS.
+    overrides.push(format!("?rcon.secret={}{}", new_password(), new_password()));
     format!("{sql}-----OVERRIDES-----\n{}\n", overrides.join("\n"))
 }
 
@@ -930,6 +954,9 @@ pub async fn configure(server: &dyn Server, credentials: Option<&DatabaseCredent
             ("Account", &account()),
             ("LogDirectory", &log_directory()),
             ("Program", PROGRAM),
+            ("AtomCms", &crate::server::shell_quote(&crate::atom_cms::directory())),
+            ("OctaneCms", &crate::server::shell_quote(crate::octane_cms::directory())),
+            ("OctaneCmsService", crate::octane_cms::SERVICE),
             ("EmulatorUser", &user),
             ("Database", &database),
         ],
@@ -1153,6 +1180,7 @@ mod tests {
         let kept = configure_input(None, None);
         let (sql, overrides) = kept.split_once("-----OVERRIDES-----\n").unwrap();
         assert!(sql.is_empty());
+        assert!(overrides.lines().any(|l| l.starts_with("?rcon.secret=") && l.len() > "?rcon.secret=".len() + 20));
         assert!(overrides.contains("?db.database=habbo\n") && overrides.contains("db.ssl.mode=disable\n") && !overrides.contains("db.params"));
     }
 

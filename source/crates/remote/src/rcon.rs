@@ -1,6 +1,7 @@
 //! The emulator's RCON: one JSON request `{"key": ..., "data": {...}}` sent to 127.0.0.1:`rcon.port` (config.ini,
 //! default 30001, Octane-Emulator's) on the server, through the SSH session; the emulator answers
-//! `{"status": N, "message": "..."}`.
+//! `{"status": N, "message": "..."}`. With `rcon.secret` set, the request carries it as `"secret"`, read on the server
+//! so it never passes through here.
 //!
 //! The request is built with serde_json (so names, messages and badge codes are escaped as JSON) and handed to the
 //! shell as one single-quoted word (so nothing in it is read by the shell).
@@ -42,7 +43,11 @@ pub fn script(request: &str) -> String {
     format!(
         r#"port=$(grep -sE '^rcon.port=' {dir}/config.ini | cut -d= -f2 | tr -d '[:space:]') || true
 port=${{port:-30001}}
-printf '%s' {request} | timeout 20 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port && cat >&3 && cat <&3"
+req={request}
+# The secret as a JSON string, trimmed as the emulator trims it.
+secret=$(grep -sE '^rcon.secret=' {dir}/config.ini | head -1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s/\\/\\\\/g; s/"/\\"/g') || true
+[ -z "$secret" ] || req="{{\"secret\":\"$secret\",${{req#\{{}}"
+printf '%s' "$req" | timeout 20 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port && cat >&3 && cat <&3"
 "#,
         dir = crate::emulator::directory(),
         request = shell_quote(request)

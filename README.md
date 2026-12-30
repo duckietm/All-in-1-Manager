@@ -486,7 +486,10 @@ What it does:
    - `Emulator/config.ini` (`640 emulator:www-data`) from `config.example.ini`, with the database filled in:
      `db.hostname=127.0.0.1`, `db.port=3306`, `db.database=habbo`, `db.username` and `db.password` of the emulator
      account, and **`db.ssl.mode=disable`** (the database is on the same machine). Generated secrets for
-     `nitro.secure.master_key` and `login.remember.jwt.secret`. The example's commented-out lines (`#db.ssl.mode=auto`)
+     `nitro.secure.master_key`, `login.remember.jwt.secret` and `rcon.secret` (what every RCON request has to come
+     with; Octane CMS gets the same as `RCON_SECRET`, also when it was set up before, and the manager's own RCON
+     requests send it). With Atom CMS on the server no `rcon.secret` is made: its RCON service sends none, so the
+     emulator would refuse it; RCON stays reachable from 127.0.0.1 only. Its step warns when the emulator has one. The example's commented-out lines (`#db.ssl.mode=auto`)
      are replaced where they are. On a re-run only the database settings change; the rest of your `config.ini` stays
      (with a `.bak-<date>` copy).
    - `mariadb-dump` (`mariadb-client`): the emulator copies the database with it before it migrates it.

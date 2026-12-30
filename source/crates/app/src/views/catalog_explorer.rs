@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use aio_remote::catalog_admin::{self, Catalogue, FieldKind, Furni, FurniColumn, Offer, Page, PageUndo, PlaceUndo};
 use aio_remote::sql_session::SqlSession;
@@ -29,6 +30,8 @@ mod game {
 
     thread_local! {
         /// Drawing the Builders Club warehouse: its colours (orange and dark teal) instead of the catalogue's blue.
+        // Clippy 1.99 asks for the `const` that is already there.
+        #[allow(clippy::missing_const_for_thread_local)]
         static WAREHOUSE: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -96,6 +99,9 @@ mod game {
 }
 
 const TILE: f32 = 58.0;
+
+/// The room under a catalogue tile for its price: two lines, for an offer with credits and points.
+const PRICE_HEIGHT: f32 = 30.0;
 /// The window's tab of the furni no offer sells (not a page id: those are positive).
 const UNOFFERED: i64 = i64::MIN;
 /// The most unoffered furni shown at once (the search narrows it).
@@ -153,6 +159,18 @@ struct State {
     html: Option<HtmlEditor>,
     /// The page builder (a new page with an offer per furni of a furni line).
     builder: Option<Builder>,
+    /// The window the pointer was last over (0 or 1): Ctrl+V pastes onto its page.
+    pointer_pane: Option<usize>,
+    /// The offers copied (Copy, Ctrl+C), for this connection: Paste puts a copy of them on a page.
+    clipboard: Option<OfferClipboard>,
+    /// The selection that goes to another page, while the page picker is open.
+    move_offers: Option<MoveOffers>,
+    /// The selection whose prices, amount and HC change together, while that window is open.
+    offer_change: Option<OfferChangeForm>,
+    /// The page a new chat style offer goes on, and its price (credits, points, points type), while one is chosen.
+    chat_style_picker: Option<(i64, (i64, i64, i64))>,
+    /// The habbicon picker of a page, while it is open.
+    habbicon_picker: Option<HabbiconPicker>,
     /// The price a furni dragged from Without offer gets: credits, points, points type.
     new_price: (i64, i64, i64),
     /// The furni search of the offer editor (to add furni to a bundle): the text and what it found.
@@ -165,6 +183,8 @@ struct State {
     /// fetcher runs: it takes them from here, so what was scrolled past is never fetched.
     fetch_wanted: Vec<String>,
     fetch_running: bool,
+    /// The files that could not be fetched, and from when they may be asked for again.
+    fetch_failed: HashMap<String, Instant>,
     /// The columns of each table edited so far (items_base, catalog_items).
     columns: HashMap<&'static str, Vec<FurniColumn>>,
     login_visible: bool,
@@ -178,6 +198,13 @@ struct State {
     loading: HashSet<i64>,
     /// The furni of the offers (by items_base id), and the ids asked for already.
     furni: HashMap<i64, Furni>,
+    /// The names of the server's furnidata (FurnitureData.json), by lower-case class name: shown for a furni whose
+    /// items_base public_name is only its class name (furni imported without a name, such as new Wired boxes).
+    furnidata_names: Arc<HashMap<String, String>>,
+    /// The hotel's chat styles (chat_bubbles), read once per login.
+    chat_styles: Arc<ChatStyles>,
+    /// The habbicons the loaded offers sell: offer id -> habbicon_id.
+    habbicons: Arc<HashMap<i64, i64>>,
     furni_asked: HashSet<i64>,
     panes: [Pane; 2],
     two: bool,
@@ -233,6 +260,24 @@ impl State {
             });
         }
         *self = State { generation: self.generation, two: true, new_price: NEW_PRICE, cat: self.cat, ..State::default() };
+    }
+
+    /// Whether a server image is to be asked for: not fetched yet, nor failed a moment ago.
+    fn may_fetch(&self, file: &str, now: Instant) -> bool {
+        !self.fetched.contains_key(file) && self.fetch_failed.get(file).is_none_or(|from| *from <= now)
+    }
+
+    /// Keeps what came of asking for a server image ([`fetch_outcome`]).
+    fn keep_fetched(&mut self, file: String, outcome: Option<Option<Arc<Vec<u8>>>>, now: Instant) {
+        match outcome {
+            Some(bytes) => {
+                self.fetch_failed.remove(&file);
+                self.fetched.insert(file, bytes);
+            }
+            None => {
+                self.fetch_failed.insert(file, now + FETCH_RETRY);
+            }
+        }
     }
 
     /// The pages, and the index of them: every row of the tree looks up its page and children each frame.
@@ -306,8 +351,10 @@ impl Editor {
     }
 
     /// The first rule of Octane's catalogue admin the row breaks, in words.
-    fn row_problem(&self, columns: &[FurniColumn], pages: &[Page]) -> Option<String> {
-        catalog_admin::row_problem(self.table, self.id, &self.row(columns), pages).map(|p| row_problem_text(&p))
+    /// `styles`: an offer chat_bubbles links to a chat style is sold without furni.
+    fn row_problem(&self, columns: &[FurniColumn], pages: &[Page], styles: &ChatStyles) -> Option<String> {
+        let linked = self.table == "catalog_items" && self.id > 0 && styles.by_offer.contains_key(&self.id);
+        catalog_admin::row_problem_of(self.table, self.id, &self.row(columns), pages, linked).map(|p| row_problem_text(&p))
     }
 
     /// The columns whose value differs from what was loaded.
@@ -369,6 +416,200 @@ fn image_column(name: &str) -> Option<bool> {
         "icon_image" => Some(true),
         "page_headline" | "page_teaser" | "page_special" => Some(false),
         _ => None,
+    }
+}
+
+/// A furni as the windows show it: an items_base public_name that is empty, the class name itself or Habbo's
+/// "<class> name" placeholder gives way to the furnidata's name. Only what is shown changes: items_base stays.
+fn named(mut furni: Furni, names: &HashMap<String, String>) -> Furni {
+    name_furni(&mut furni, names);
+    furni
+}
+
+fn name_furni(furni: &mut Furni, names: &HashMap<String, String>) {
+    let own = furni.public_name.trim();
+    let placeholder = own.is_empty() || own.eq_ignore_ascii_case(&furni.item_name) || own.eq_ignore_ascii_case(&format!("{} name", furni.item_name));
+    if placeholder {
+        if let Some(name) = names.get(&furni.item_name.to_lowercase()) {
+            furni.public_name = name.clone();
+        }
+    }
+}
+
+/// The furnidata's names by lower-case class name, without Habbo's "<class> name" placeholders.
+fn furnidata_names(text: &str) -> HashMap<String, String> {
+    let Ok(data) = aio_catalog_rip::furnidata::Furnidata::parse(text) else { return HashMap::new() };
+    data.entries
+        .values()
+        .filter_map(|entry| {
+            let class = entry.get("classname")?.as_str()?.trim();
+            let name = entry.get("name")?.as_str()?.trim();
+            // Exactly the class name: "Throne" for throne is a name.
+            let placeholder = name.is_empty() || name == class || name == format!("{class} name");
+            (!placeholder).then(|| (class.to_lowercase(), name.to_string()))
+        })
+        .collect()
+}
+
+/// The key of a furni icon among the server files fetched (the rest are files of c_images/catalogue).
+const ICON_KEY: &str = "icons/";
+
+/// The key of a currency icon among the server files fetched: the hotel's gamedata images/wallet/<type>.png, which
+/// the client shows next to a price (-1 credits, 0 duckets, 5 diamonds, ...).
+const WALLET_KEY: &str = "wallet/";
+
+/// The installer's own currency icons (Assets/images/wallet), for while the server's are not there.
+const WALLET_ICONS: &[(i64, &[u8])] = &[
+    (-1, include_bytes!("../../../../Assets/images/wallet/-1.png")),
+    (0, include_bytes!("../../../../Assets/images/wallet/0.png")),
+    (5, include_bytes!("../../../../Assets/images/wallet/5.png")),
+];
+
+/// The client's Habbo Club marker of a club_only offer (Octane's catalog/hc_small.png).
+const HC_ICON: &[u8] = include_bytes!("../../assets/catalog/icons/hc_small.png");
+
+/// The key of a chat bubble among the server files fetched: a bubble image of the Octane client
+/// (src/assets/images/chat/chatbubbles).
+const BUBBLE_KEY: &str = "bubbles/";
+/// Octane's habbicon spritesheet and its map (public/habbicons/default).
+const HABBICON_KEY: &str = "habbicons/";
+
+/// Where a habbicon is on Octane's spritesheet (habbicons.json): its id, name and rectangle in pixels.
+#[derive(Debug, Clone, PartialEq)]
+struct HabbiconSprite {
+    name: String,
+    rect: [f32; 4],
+}
+
+/// The habbicons of habbicons.json by id.
+fn habbicon_sprites(json: &[u8]) -> HashMap<i64, HabbiconSprite> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(json) else { return HashMap::new() };
+    let number = |v: &serde_json::Value, k: &str| v.get(k).and_then(|n| n.as_f64());
+    value
+        .get("habbicons")
+        .and_then(|h| h.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|h| {
+            let id = h.get("id")?.as_i64()?;
+            let rect = [number(h, "x")? as f32, number(h, "y")? as f32, number(h, "width")? as f32, number(h, "height")? as f32];
+            Some((id, HabbiconSprite { name: h.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(), rect }))
+        })
+        .collect()
+}
+
+/// The hotel's chat styles: the style each offer sells (chat_bubbles.catalog_item_id) and their names.
+#[derive(Default)]
+struct ChatStyles {
+    by_offer: HashMap<i64, u32>,
+    names: HashMap<u32, String>,
+    /// Every row of chat_bubbles.
+    rows: Vec<catalog_admin::ChatBubble>,
+}
+
+/// A chat style a new offer can sell: its number, the name its chat_bubbles row gets when it has none yet, the
+/// built-in definition's overridable and talking-furni values, and the offer that sells it already (0: none).
+#[derive(Debug, Clone, PartialEq)]
+struct ChatStyleChoice {
+    style: u32,
+    name: String,
+    overridable: bool,
+    talking: bool,
+    sold_by: i64,
+}
+
+/// The emulator's own styles no player can buy: normal, alert, bot, red, blue, fortune teller, staff, the guide and
+/// rentable bots, Wired, ambassador, the unknown 39-53 and the Wired teams.
+fn system_chat_style(style: u32) -> bool {
+    matches!(style, 0..=4 | 8 | 23 | 30 | 31 | 34 | 37 | 39..=53 | 130..=133)
+}
+
+impl ChatStyles {
+    /// The styles a new chat style offer may sell: the hotel's own (chat_bubbles) and the built-in purchasable ones,
+    /// without the system styles, by number.
+    fn choices(&self) -> Vec<ChatStyleChoice> {
+        let mut list: Vec<ChatStyleChoice> = catalog_admin::SELLABLE_CHAT_STYLES
+            .iter()
+            .map(|(style, name, overridable, talking)| ChatStyleChoice { style: *style, name: name.to_string(), overridable: *overridable, talking: *talking, sold_by: 0 })
+            .collect();
+        for row in &self.rows {
+            match list.iter_mut().find(|c| c.style == row.style) {
+                Some(choice) => choice.sold_by = row.offer,
+                None if !system_chat_style(row.style) => list.push(ChatStyleChoice { style: row.style, name: row.name.clone(), overridable: true, talking: false, sold_by: row.offer }),
+                None => {}
+            }
+        }
+        list.sort_by_key(|c| c.style);
+        list
+    }
+
+    fn of(bubbles: Vec<catalog_admin::ChatBubble>) -> Self {
+        let mut styles = ChatStyles { rows: bubbles.clone(), ..ChatStyles::default() };
+        for bubble in bubbles {
+            if bubble.offer > 0 {
+                styles.by_offer.insert(bubble.offer, bubble.style);
+            }
+            if !bubble.name.trim().is_empty() {
+                styles.names.insert(bubble.style, bubble.name.trim().to_string());
+            }
+        }
+        styles
+    }
+
+    /// A style's name as the hotel's chat_bubbles has it, else the emulator's own, written as words ("DARK_YELLOW" ->
+    /// "Dark yellow"); None for a style without a name.
+    fn name(&self, style: u32) -> Option<String> {
+        let name = self.names.get(&style).map(String::as_str).or_else(|| BUILT_IN_CHAT_STYLES.iter().find(|(s, _)| *s == style).map(|(_, n)| *n))?;
+        let words = name.replace('_', " ").to_lowercase();
+        let mut chars = words.chars();
+        Some(chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default())
+    }
+}
+
+/// The emulator's built-in chat styles (RoomChatMessageBubbles), for a style the hotel's chat_bubbles does not name.
+const BUILT_IN_CHAT_STYLES: &[(u32, &str)] = &[
+    (0, "NORMAL"), (1, "ALERT"), (2, "BOT"), (3, "RED"), (4, "BLUE"), (5, "YELLOW"), (6, "GREEN"), (7, "BLACK"),
+    (8, "FORTUNE_TELLER"), (9, "ZOMBIE_ARM"), (10, "SKELETON"), (11, "LIGHT_BLUE"), (12, "PINK"), (13, "PURPLE"),
+    (14, "DARK_YELLOW"), (15, "DARK_BLUE"), (16, "HEARTS"), (17, "ROSES"), (18, "UNUSED"), (19, "PIG"), (20, "DOG"),
+    (21, "BLAZE_IT"), (22, "DRAGON"), (23, "STAFF"), (24, "BATS"), (25, "MESSENGER"), (26, "STEAMPUNK"), (27, "THUNDER"),
+    (28, "PARROT"), (29, "PIRATE"), (30, "BOT_GUIDE"), (31, "BOT_RENTABLE"), (32, "SCARY_THING"), (33, "FRANK"),
+    (34, "WIRED"), (35, "GOAT"), (36, "SANTA"), (37, "AMBASSADOR"), (38, "RADIO"), (130, "WIRED_TEAM_RED"),
+    (131, "WIRED_TEAM_BLUE"), (132, "WIRED_TEAM_YELLOW"), (133, "WIRED_TEAM_GREEN"),
+];
+
+/// The chat style an offer sells: the one chat_bubbles.catalog_item_id links to it (by offer id), else for an offer
+/// without furni the catalog_name `chat_style_<style>`, as the hotel's chat_styles_catalog.sql names them.
+fn chat_style(offer: &Offer, styles: &ChatStyles) -> Option<u32> {
+    if let Some(style) = styles.by_offer.get(&offer.id).filter(|_| offer.id > 0) {
+        return Some(*style);
+    }
+    if first_furni(offer).is_some_and(|id| id > 0) {
+        return None;
+    }
+    offer.catalog_name.trim().to_ascii_lowercase().strip_prefix("chat_style_")?.parse().ok()
+}
+
+/// The Octane client's picture of a chat style (the one its chat-style selector shows); a few styles share one.
+fn bubble_file(style: u32) -> String {
+    let file = match style {
+        31 => 2,
+        37 => 35,
+        other => other,
+    };
+    format!("bubble_{file}.png")
+}
+
+/// How long a server image that could not be fetched (a lost connection, not a missing file) waits before it is asked
+/// for again.
+const FETCH_RETRY: Duration = Duration::from_secs(30);
+
+/// What came of asking the server for a file: its bytes, None within when the server has no (usable) file of that name,
+/// or None when it could not be asked, so it is worth asking again.
+fn fetch_outcome(result: anyhow::Result<Option<Vec<u8>>>) -> Option<Option<Arc<Vec<u8>>>> {
+    match result {
+        Ok(bytes) => Some(bytes.map(Arc::new)),
+        Err(error) if error.is::<aio_remote::server::NoSuchFile>() => Some(None),
+        Err(_) => None,
     }
 }
 
@@ -439,6 +680,14 @@ enum Action {
     DeleteOffers { ids: Vec<i64>, page: i64 },
     SortByName(i64),
     OpenBuilder(i64),
+    OpenChatStylePicker(i64),
+    OpenHabbiconPicker(i64),
+    NewHabbiconOffer { page: i64, habbicon: i64, name: String },
+    OpenOfferChange { ids: Vec<i64>, page: i64 },
+    OpenMoveOffers { ids: Vec<i64>, page: i64, copy: bool },
+    SortOffers { ids: Vec<i64>, page: i64, sort: OfferSort },
+    ChangeOffers,
+    NewChatStyleOffer { page: i64, style: u32 },
     BuilderFind,
     BuilderBuild,
     SearchFurni(String),
@@ -450,10 +699,25 @@ enum Action {
 
 /// The icons on this computer: the furni icons (`icons/<class>_icon.png`) of Habbo's download and the retro profiles,
 /// and the catalogue's page icons (`c_images/catalogue/icon_<n>.png`). Read and decoded in the background
-/// ([`ImageLoader`]) when first shown; until then a placeholder.
+/// ([`ImageLoader`]) when first shown; until then a placeholder. A furni icon this computer does not have (a furni
+/// imported on the server only, a Wired box newer than the download) comes from the server's gamedata icons folder.
 #[derive(Default)]
 struct Images {
     icon_folders: Vec<PathBuf>,
+    /// Furni and page icons fetched from the server, by their key among the fetched files (`icons/<file>` for a furni
+    /// icon, the file name for one of c_images/catalogue). None: the server has none either.
+    server_files: HashMap<String, Option<Arc<Vec<u8>>>>,
+    /// The icons drawn this frame that neither this computer nor the fetched ones have, by that key.
+    wanted: Vec<String>,
+    /// The connection the server's images are of. It is in their keys in the loader, so an image of the server before
+    /// that was still being decoded is never taken for one of this server.
+    generation: u64,
+    /// The chat styles sold by offer id (the window's [`State::chat_styles`], none in the Builders Club warehouse).
+    chat_styles: Arc<ChatStyles>,
+    /// The habbicon each offer sells (offer id -> habbicon id), as [`State::habbicons`].
+    habbicons: Arc<HashMap<i64, i64>>,
+    /// habbicons.json once fetched.
+    habbicon_sprites: Option<HashMap<i64, HabbiconSprite>>,
     catalogue_folders: Vec<PathBuf>,
     loader: ImageLoader,
     /// The files of the local c_images/catalogue folders (read once, for the picker).
@@ -473,11 +737,95 @@ impl Images {
         }
     }
 
-    /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png).
+    /// Takes over the images fetched in this connection (its generation). Those of another connection are forgotten:
+    /// another server has its own icons under the same names.
+    fn take_fetched(&mut self, generation: u64, fetched: &HashMap<String, Option<Arc<Vec<u8>>>>) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.server_files.clear();
+            self.habbicon_sprites = None;
+            self.loader.forget("server:");
+        }
+        for (key, bytes) in fetched {
+            if !self.server_files.contains_key(key) {
+                self.server_files.insert(key.clone(), bytes.clone());
+            }
+        }
+    }
+
+    /// A furni's icon by its items_base name ("rare_dragonlamp*4" -> rare_dragonlamp_4_icon.png): from this computer,
+    /// else the server's copy (asked for in [`Images::wanted`] until it is fetched).
     fn furni(&mut self, _ctx: &egui::Context, item_name: &str) -> Option<egui::TextureHandle> {
         let file = aio_remote::furni_import::icon_file_name(item_name);
-        let folders = &self.icon_folders;
-        self.loader.get(&format!("furni:{file}"), || Source::Files(folders.iter().flat_map(|f| [f.join(&file), f.join(file.to_lowercase())]).collect()))
+        let local = format!("furni:{file}");
+        match self.loader.state(&local) {
+            LoadState::Ready(texture) => return Some(texture),
+            LoadState::Pending => return None,
+            LoadState::Unknown => {
+                let folders = &self.icon_folders;
+                return self.loader.get(&local, || Source::Files(folders.iter().flat_map(|f| [f.join(&file), f.join(file.to_lowercase())]).collect()));
+            }
+            // Not on this computer: the server's copy.
+            LoadState::Missing => {}
+        }
+        self.server_copy(format!("{ICON_KEY}{file}"))
+    }
+
+    /// The icon of a currency (-1 credits, else a points type): the hotel's own from the server, else the installer's.
+    fn currency(&mut self, kind: i64) -> Option<egui::TextureHandle> {
+        let key = format!("{WALLET_KEY}{kind}.png");
+        if let Some(texture) = self.server_copy(key) {
+            return Some(texture);
+        }
+        // Until the server's has come (or when it has none): the installer's.
+        let bytes = WALLET_ICONS.iter().find(|(k, _)| *k == kind)?.1;
+        self.loader.get(&format!("embedded:wallet:{kind}"), || Source::Bytes(Arc::new(bytes.to_vec())))
+    }
+
+    /// The Habbo Club marker.
+    fn hc(&mut self) -> Option<egui::TextureHandle> {
+        self.loader.get("embedded:hc_small", || Source::Bytes(Arc::new(HC_ICON.to_vec())))
+    }
+
+    /// The spritesheet and where habbicon `id` is on it, from the Octane client on the server.
+    fn habbicon(&mut self, id: i64) -> Option<(egui::TextureHandle, HabbiconSprite)> {
+        if self.habbicon_sprites.is_none() {
+            let key = format!("{HABBICON_KEY}habbicons.json");
+            match self.server_files.get(&key) {
+                None => {
+                    if !self.wanted.contains(&key) {
+                        self.wanted.push(key);
+                    }
+                    return None;
+                }
+                Some(bytes) => self.habbicon_sprites = Some(bytes.as_deref().map(|b| habbicon_sprites(b)).unwrap_or_default()),
+            }
+        }
+        let sprite = self.habbicon_sprites.as_ref()?.get(&id)?.clone();
+        let sheet = self.server_copy(format!("{HABBICON_KEY}habbicons_spritesheet.png"))?;
+        Some((sheet, sprite))
+    }
+
+    /// The picture of a chat style, from the Octane client on the server.
+    fn bubble(&mut self, style: u32) -> Option<egui::TextureHandle> {
+        self.server_copy(format!("{BUBBLE_KEY}{}", bubble_file(style)))
+    }
+
+    /// A file fetched from the server by its key, or None while it is not (yet): then it is asked for.
+    fn server_copy(&mut self, key: String) -> Option<egui::TextureHandle> {
+        match self.server_files.get(&key) {
+            None => {
+                if !self.wanted.contains(&key) {
+                    self.wanted.push(key);
+                }
+                None
+            }
+            Some(None) => None,
+            Some(Some(bytes)) => {
+                let bytes = bytes.clone();
+                self.loader.get(&format!("server:{}:{key}", self.generation), || Source::Bytes(bytes))
+            }
+        }
     }
 
     /// The image files of the local c_images/catalogue folders.
@@ -517,16 +865,26 @@ impl Images {
             Some(None) => (None, false),
             Some(Some(bytes)) => {
                 let bytes = bytes.clone();
-                (self.loader.get(&format!("server:{file}"), || Source::Bytes(bytes)), false)
+                (self.loader.get(&format!("server:{}:{file}", self.generation), || Source::Bytes(bytes)), false)
             }
         }
     }
 
-    /// A page icon by its number (icon_image).
+    /// A page icon by its number (icon_image): from this computer, else the server's c_images/catalogue (a page icon
+    /// added on the server only).
     fn page(&mut self, _ctx: &egui::Context, number: i64) -> Option<egui::TextureHandle> {
         let file = format!("icon_{number}.png");
-        let folders = &self.catalogue_folders;
-        self.loader.get(&format!("page:{file}"), || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+        let local = format!("page:{file}");
+        match self.loader.state(&local) {
+            LoadState::Ready(texture) => Some(texture),
+            LoadState::Pending => None,
+            LoadState::Unknown => {
+                let folders = &self.catalogue_folders;
+                self.loader.get(&local, || Source::Files(folders.iter().map(|f| f.join(&file)).collect()))
+            }
+            // Not on this computer: the server's copy.
+            LoadState::Missing => self.server_copy(file),
+        }
     }
 }
 
@@ -647,6 +1005,43 @@ impl Ctl {
         }
         drop(session);
         self.load_pages().await;
+        self.load_chat_styles().await;
+        // The furnidata's names, in the background: the windows show the pages meanwhile.
+        let names = self.clone();
+        self.shared.spawn(async move { names.load_furnidata_names(server, generation).await });
+    }
+
+    /// Reads the server's furnidata once per login, for the names of furni whose public_name is only their class name.
+    async fn load_furnidata_names(self, server: Arc<dyn Server>, generation: u64) {
+        let path = aio_remote::octane::furnidata();
+        let bytes = match server.read_file(&path, 64 << 20).await {
+            Ok(Some(bytes)) => Some(bytes),
+            // A file only root (or www-data) may read: through sudo.
+            _ => server.run_as_root(&format!("cat {}", aio_remote::server::shell_quote(&path))).await.ok().filter(|r| r.succeeded()).map(|r| r.output.into_bytes()),
+        };
+        let Some(bytes) = bytes else { return };
+        let Ok(names) = tokio::task::spawn_blocking(move || furnidata_names(&String::from_utf8_lossy(&bytes))).await else { return };
+        if names.is_empty() {
+            return;
+        }
+        self.with(generation, |s| {
+            for furni in s.furni.values_mut().chain(s.furni_results.iter_mut()) {
+                name_furni(furni, &names);
+            }
+            if let Some(list) = s.unoffered.as_mut() {
+                for furni in Arc::make_mut(list).iter_mut() {
+                    name_furni(furni, &names);
+                }
+            }
+            s.furnidata_names = Arc::new(names);
+        });
+    }
+
+    /// The offers chat_bubbles links to a chat style, so a renamed one shows its bubble too.
+    async fn load_chat_styles(&self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let styles = ChatStyles::of(catalog_admin::chat_bubbles(&session, &database).await);
+        self.with(generation, |s| s.chat_styles = Arc::new(styles));
     }
 
     async fn load_pages(&self) {
@@ -677,10 +1072,17 @@ impl Ctl {
     async fn load_offers(&self, page: i64) {
         let Some((generation, session, database)) = self.session() else { return };
         let loaded = catalog_admin::load_offers(&session, &database, self.cat(), page).await;
+        let habbicons = if self.cat() == Catalogue::Normal { catalog_admin::habbicon_ids(&session, &database, page).await } else { HashMap::new() };
         self.with(generation, |s| {
             s.loading.remove(&page);
             match loaded {
                 Ok(offers) => {
+                    let mut all = (*s.habbicons).clone();
+                    for offer in &offers {
+                        all.remove(&offer.id);
+                    }
+                    all.extend(habbicons);
+                    s.habbicons = Arc::new(all);
                     s.offers.insert(page, offers);
                 }
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
@@ -693,7 +1095,7 @@ impl Ctl {
         if let Ok(found) = catalog_admin::furni_by_ids(&session, &database, &ids).await {
             self.with(generation, |s| {
                 for furni in found {
-                    s.furni.insert(furni.id, furni);
+                    s.furni.insert(furni.id, named(furni, &s.furnidata_names));
                 }
             });
         }
@@ -761,6 +1163,100 @@ impl Ctl {
             }
             Undo::Page(_) => self.load_pages().await,
         }
+    }
+
+    /// Writes the change window's columns to every offer of its selection, in one operation.
+    async fn change_offers(self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let Some(form) = self.lock().offer_change.clone() else { return };
+        let change = form.change();
+        if let Some(problem) = change.problem() {
+            self.with(generation, |s| s.status = Status { text: row_problem_text(&problem), error: true });
+            return;
+        }
+        self.with(generation, |s| {
+            s.busy = true;
+            s.offer_change = None;
+        });
+        let result = catalog_admin::change_offers(&session, &database, &form.ids, &change).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            s.status = match result {
+                Ok(_) => {
+                    s.unpublished = true;
+                    s.undo = None;
+                    Status { text: tf("{count} offers changed. Publish to show it in the hotel.", &[("count", &form.ids.len().to_string())]), error: false }
+                }
+                Err(error) => Status { text: error.to_string(), error: true },
+            };
+        });
+        self.load_offers(form.page).await;
+    }
+
+    /// A new offer at the end of the page that sells the chat style, pointed at in chat_bubbles.
+    async fn new_chat_style_offer(self, page: i64, style: u32) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let (choice, price, order, caption) = {
+            let s = self.lock();
+            let choice = s.chat_styles.choices().into_iter().find(|c| c.style == style);
+            let order = s.offers.get(&page).and_then(|o| o.iter().map(|o| o.order_number).max()).unwrap_or(0) + 1;
+            (choice, s.chat_style_picker.map(|(_, price)| price).unwrap_or(s.new_price), order, s.page(page).map(|p| p.caption.clone()).unwrap_or_default())
+        };
+        let Some(choice) = choice else { return };
+        self.with(generation, |s| {
+            s.busy = true;
+            s.chat_style_picker = None;
+        });
+        let result = catalog_admin::new_chat_style_offer(&session, &database, page, style, (&choice.name, choice.overridable, choice.talking), price, order).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            s.unpublished = true;
+            s.status = match &result {
+                Ok(_) => Status {
+                    text: tf(
+                        "The chat bubble {name} is sold on {page}. Publish, then type :update_chat_bubbles in the hotel (or restart the emulator).",
+                        &[("name", &s.chat_styles.name(style).unwrap_or_else(|| format!("#{style}"))), ("page", &caption)],
+                    ),
+                    error: false,
+                },
+                Err(error) => Status { text: error.to_string(), error: true },
+            };
+        });
+        self.load_chat_styles().await;
+        self.load_offers(page).await;
+    }
+
+    async fn load_sold_habbicons(&self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let sold = catalog_admin::sold_habbicons(&session, &database).await;
+        self.with(generation, |s| {
+            if let Some(picker) = s.habbicon_picker.as_mut() {
+                picker.sold = Some(sold);
+            }
+        });
+    }
+
+    async fn new_habbicon_offer(self, page: i64, habbicon: i64, name: String) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let (price, order, caption) = {
+            let s = self.lock();
+            let order = s.offers.get(&page).and_then(|o| o.iter().map(|o| o.order_number).max()).unwrap_or(0) + 1;
+            (s.habbicon_picker.as_ref().map(|p| p.price).unwrap_or(s.new_price), order, s.page(page).map(|p| p.caption.clone()).unwrap_or_default())
+        };
+        self.with(generation, |s| {
+            s.busy = true;
+            s.habbicon_picker = None;
+        });
+        let result = catalog_admin::new_habbicon_offer(&session, &database, page, habbicon, &name, price, order).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            s.unpublished = true;
+            s.status = match &result {
+                Ok(_) => Status { text: tf("The habbicon {name} is sold on {page}. Publish to show it in the hotel.", &[("name", &name), ("page", &caption)]), error: false },
+                Err(error) => Status { text: error.to_string(), error: true },
+            };
+        });
+        self.load_offers(page).await;
     }
 
     /// Furni without an offer dropped on a page: an offer each.
@@ -831,7 +1327,7 @@ impl Ctl {
             s.unoffered_loading = false;
             match (furni, offers) {
                 (Ok(furni), Ok(offers)) => {
-                    let mut list = catalog_admin::unoffered_furni(&furni, &offers);
+                    let mut list: Vec<Furni> = catalog_admin::unoffered_furni(&furni, &offers).into_iter().map(|f| named(f, &s.furnidata_names)).collect();
                     list.sort_by_key(|a| a.item_name.to_lowercase());
                     s.unoffered = Some(Arc::new(list));
                 }
@@ -900,8 +1396,9 @@ impl Ctl {
                 return;
             }
             let pages = s.pages.clone();
+            let styles = if s.cat == Catalogue::Normal { s.chat_styles.clone() } else { Arc::default() };
             let Some(editor) = s.editor.as_mut() else { return };
-            if let Some(problem) = editor.row_problem(&columns, &pages) {
+            if let Some(problem) = editor.row_problem(&columns, &pages, &styles) {
                 editor.status = Status { text: problem, error: true };
                 return;
             }
@@ -971,7 +1468,7 @@ impl Ctl {
                             *entry = furni.clone();
                         }
                     }
-                    s.furni.insert(furni.id, furni);
+                    s.furni.insert(furni.id, named(furni, &s.furnidata_names));
                 }
             });
             if table == "catalog_items" {
@@ -1019,6 +1516,25 @@ impl Ctl {
         };
         let generation = self.lock().generation;
         let folder = format!("{}/catalogue", aio_remote::octane::gamedata_path("images"));
+        let icons = aio_remote::octane::gamedata_path("icons");
+        let bubbles = format!("{}/src/assets/images/chat/chatbubbles", aio_remote::octane::octane());
+        let wallet = format!("{}/images/wallet", aio_remote::octane::gamedata().trim_end_matches('/'));
+        let habbicons = format!("{}/public/habbicons/default", aio_remote::octane::octane());
+        // A furni icon's key starts with ICON_KEY, a chat bubble's with BUBBLE_KEY; the others are files of
+        // c_images/catalogue.
+        let remote = |key: &str| {
+            if let Some(file) = key.strip_prefix(ICON_KEY) {
+                format!("{icons}/{file}")
+            } else if let Some(file) = key.strip_prefix(BUBBLE_KEY) {
+                format!("{bubbles}/{file}")
+            } else if let Some(file) = key.strip_prefix(WALLET_KEY) {
+                format!("{wallet}/{file}")
+            } else if let Some(file) = key.strip_prefix(HABBICON_KEY) {
+                format!("{habbicons}/{file}")
+            } else {
+                format!("{folder}/{key}")
+            }
+        };
         let temp = std::env::temp_dir().join(format!("all-in-1-catalogue-{}", std::process::id()));
         loop {
             let batch: Vec<String> = {
@@ -1028,7 +1544,7 @@ impl Ctl {
                 }
                 let mut batch: Vec<String> = Vec::new();
                 for file in s.fetch_wanted.iter() {
-                    if !s.fetched.contains_key(file) && !batch.contains(file) && batch.len() < 12 {
+                    if s.may_fetch(file, Instant::now()) && !batch.contains(file) && batch.len() < 12 {
                         batch.push(file.clone());
                     }
                 }
@@ -1038,23 +1554,23 @@ impl Ctl {
                 }
                 batch
             };
-            let pairs: Vec<(String, PathBuf)> = batch.iter().map(|f| (format!("{folder}/{f}"), temp.join(f))).collect();
+            let pairs: Vec<(String, PathBuf)> = batch.iter().map(|f| (remote(f), temp.join(f.replace('/', "_")))).collect();
             let together = server.download_files(&pairs, &|_| {}, tokio_util::sync::CancellationToken::new()).await.is_ok();
             let mut results = Vec::new();
             for (file, (remote, local)) in batch.iter().zip(&pairs) {
-                let bytes = if together {
-                    std::fs::read(local).ok()
+                let result = if together {
+                    std::fs::read(local).map(Some).map_err(anyhow::Error::from)
                 } else {
                     // One missing file stops a batch: then one by one.
-                    server.read_file(remote, 8 << 20).await.ok().flatten()
+                    server.read_file(remote, 8 << 20).await
                 };
                 let _ = std::fs::remove_file(local);
-                results.push((file.clone(), bytes.map(Arc::new)));
+                results.push((file.clone(), fetch_outcome(result)));
             }
             if self
                 .with(generation, |s| {
-                    for (file, bytes) in results {
-                        s.fetched.insert(file, bytes);
+                    for (file, outcome) in results {
+                        s.keep_fetched(file, outcome, Instant::now());
                     }
                 })
                 .is_none()
@@ -1166,7 +1682,11 @@ impl Ctl {
             self.with(generation, |s| s.status = Status { text: problem, error: true });
             return;
         }
-        let message = tf("The page {name} and its {count} offers are deleted from the database. This cannot be undone.", &[("name", &page.caption), ("count", &offers.len().to_string())]);
+        let linked = self.linked_chat_styles(&offers);
+        let mut message = tf("The page {name} and its {count} offers are deleted from the database. This cannot be undone.", &[("name", &page.caption), ("count", &offers.len().to_string())]);
+        if !linked.is_empty() {
+            message = format!("{message} {}", t("The chat bubbles they sell are no longer sold (chat_bubbles.catalog_item_id goes back to 0); players who bought one keep it."));
+        }
         let options = vec![Choice::new(t("Delete the page"), t("Delete it and its offers."), true).primary(), Choice::new(t("Cancel"), t("Keep the page."), false)];
         if !self.shared.dialogs.choose(t("Are you sure?"), &tf("Delete {name}?", &[("name", &page.caption)]), &message, false, options).await {
             return;
@@ -1180,6 +1700,7 @@ impl Ctl {
                     s.unpublished = true;
                     s.undo = None;
                     s.status = Status { text: tf("Page {name} deleted. Publish to take it out of the hotel.", &[("name", &page.caption)]), error: false };
+                    unlink_status(s, &linked);
                     // A window on the page goes to the page above it.
                     for pane in s.panes.iter_mut() {
                         if pane.page == Some(id) {
@@ -1191,7 +1712,19 @@ impl Ctl {
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
             }
         });
+        if !linked.is_empty() {
+            self.load_chat_styles().await;
+        }
         self.load_pages().await;
+    }
+
+    /// The offers among these that chat_bubbles points a chat style at (none in the Builders Club warehouse).
+    fn linked_chat_styles(&self, offers: &[Offer]) -> Vec<i64> {
+        let s = self.lock();
+        if s.cat != Catalogue::Normal {
+            return Vec::new();
+        }
+        offers.iter().map(|o| o.id).filter(|id| s.chat_styles.by_offer.contains_key(id)).collect()
     }
 
     /// Asks first, then deletes these offers of `page` (never one with limited sales: its record of who has which
@@ -1208,8 +1741,12 @@ impl Ctl {
         }
         let heading = if offers.len() == 1 { tf("Delete {name}?", &[("name", &offers[0].catalog_name)]) } else { tf("Delete {count} offers?", &[("count", &offers.len().to_string())]) };
         let options = vec![Choice::new(t("Delete"), t("Take them off the page for good."), true).primary(), Choice::new(t("Cancel"), t("Keep them."), false)];
-        let message = t("The offers are deleted from the database. Furni players already bought stays theirs. This cannot be undone.");
-        if !self.shared.dialogs.choose(t("Are you sure?"), &heading, message, false, options).await {
+        let linked = self.linked_chat_styles(&offers);
+        let mut message = t("The offers are deleted from the database. Furni players already bought stays theirs. This cannot be undone.").to_string();
+        if !linked.is_empty() {
+            message = format!("{message} {}", t("The chat bubbles they sell are no longer sold (chat_bubbles.catalog_item_id goes back to 0); players who bought one keep it."));
+        }
+        if !self.shared.dialogs.choose(t("Are you sure?"), &heading, &message, false, options).await {
             return;
         }
         self.with(generation, |s| s.busy = true);
@@ -1226,10 +1763,14 @@ impl Ctl {
                         pane.selected.retain(|id| !ids.contains(id));
                     }
                     s.status = Status { text: tf("{count} offers deleted. Publish to take them out of the hotel.", &[("count", &ids.len().to_string())]), error: false };
+                    unlink_status(s, &linked);
                 }
                 Err(error) => s.status = Status { text: error.to_string(), error: true },
             }
         });
+        if !linked.is_empty() {
+            self.load_chat_styles().await;
+        }
         self.load_offers(page).await;
     }
 
@@ -1242,6 +1783,20 @@ impl Ctl {
             self.place(order, page, None, false).await;
             let generation = ctl.lock().generation;
             ctl.with(generation, |s| s.status = Status { text: t("The furni of the page are in the order of their names. Publish to show it in the hotel.").into(), error: false });
+        }
+    }
+
+    /// Puts the page's offers in this order (Undo puts the old order back).
+    async fn sort_offers(self, order: Vec<i64>, page: i64, sort: OfferSort) {
+        if order.len() > 1 {
+            let ctl = self.clone();
+            self.place(order, page, None, false).await;
+            let generation = ctl.lock().generation;
+            let text = match sort {
+                OfferSort::NameUp | OfferSort::NameDown => t("The offers are in the order of their names. Publish to show it in the hotel."),
+                OfferSort::Cheapest | OfferSort::Dearest => t("The offers are in the order of their price. Publish to show it in the hotel."),
+            };
+            ctl.with(generation, |s| s.status = Status { text: text.into(), error: false });
         }
     }
 
@@ -1323,6 +1878,7 @@ impl Ctl {
         match catalog_admin::search_furni(&session, &database, &text).await {
             Ok(found) => {
                 self.with(generation, |s| {
+                    let found: Vec<Furni> = found.into_iter().map(|f| named(f, &s.furnidata_names)).collect();
                     for furni in &found {
                         s.furni.insert(furni.id, furni.clone());
                     }
@@ -1407,15 +1963,45 @@ impl View for CatalogExplorerView {
             let s = &mut *guard;
             // The server images on screen this frame: the fetcher takes them from here.
             s.fetch_wanted.clear();
+            self.images.wanted.clear();
+            self.images.take_fetched(s.generation, &s.fetched);
+            self.images.chat_styles = if s.cat == Catalogue::Normal { s.chat_styles.clone() } else { Arc::default() };
+            self.images.habbicons = if s.cat == Catalogue::Normal { s.habbicons.clone() } else { Arc::default() };
             editor_window(&ctx, palette, s, &mut self.images, &mut actions);
             picker_window(&ctx, palette, s, &mut self.images);
-            if !s.fetch_wanted.is_empty() && !s.fetch_running && !s.sample {
-                s.fetch_running = true;
-                actions.push(Action::FetchFiles);
-            }
             html_window(&ctx, palette, s);
             translator_window(&ctx, palette, s, &mut actions);
             builder_window(&ctx, palette, s, &mut actions);
+            chat_style_window(&ctx, palette, s, &mut self.images, &mut actions);
+            habbicon_window(&ctx, palette, s, &mut self.images, &mut actions);
+            offer_change_window(&ctx, palette, s, &mut self.images, &mut actions);
+            move_offers_window(&ctx, palette, s, &mut self.images, &mut actions);
+            // Ctrl+C copies the offers selected in a window, Ctrl+V pastes a copy of them at the end of the page of the
+            // window under the pointer. The system clipboard carries a line naming them, which is how the paste key
+            // reaches the app; the paste itself takes the offers this connection copied.
+            let modal = s.editor.is_some() || s.builder.is_some() || s.move_offers.is_some() || s.offer_change.is_some() || s.chat_style_picker.is_some() || s.habbicon_picker.is_some() || s.prompt.is_some();
+            if !modal && !ctx.wants_keyboard_input() {
+                let (copied, pasted) = ctx.input(|i| (i.events.iter().any(|e| matches!(e, egui::Event::Copy)), i.events.iter().any(|e| matches!(e, egui::Event::Paste(text) if text.starts_with(CLIPBOARD_MARK)))));
+                let count = if s.two { 2 } else { 1 };
+                let order: Vec<usize> = s.pointer_pane.into_iter().chain(0..count).filter(|i| *i < count).collect();
+                if copied {
+                    let selection = order.iter().map(|i| &s.panes[*i]).find(|p| !p.selected.is_empty() && p.page.is_some()).map(|p| (p.page.unwrap_or_default(), p.selected.clone()));
+                    if let Some((page, selected)) = selection {
+                        let ids: Vec<i64> = s.offers.get(&page).map(|o| o.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect()).unwrap_or_default();
+                        if !ids.is_empty() {
+                            ctx.copy_text(clipboard_text(&ids));
+                            copy_offers(s, ids);
+                        }
+                    }
+                }
+                if pasted {
+                    if let (Some(page), Some(ids)) = (order.first().and_then(|i| s.panes[*i].page), paste_ids(s)) {
+                        if s.page(page).is_some_and(|p| !is_front_page(p)) {
+                            actions.push(Action::Place { ids, page, before: None, copy: true });
+                        }
+                    }
+                }
+            }
             // The Delete key deletes the furni selected in a window (asks first).
             if s.editor.is_none() && s.builder.is_none() && !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
                 let count = if s.two { 2 } else { 1 };
@@ -1475,6 +2061,25 @@ impl View for CatalogExplorerView {
                     actions.push(Action::FurniNames(missing));
                 }
             }
+            // The furni and page icons drawn this frame that this computer lacks come from the server, with the images
+            // of the picker: only what is on screen, a few at a time.
+            for key in self.images.wanted.drain(..) {
+                if !s.fetched.contains_key(&key) && !s.fetch_wanted.contains(&key) {
+                    s.fetch_wanted.push(key);
+                }
+            }
+            // What failed a moment ago waits; the window draws again when its time has come.
+            let now = Instant::now();
+            if let Some(from) = s.fetch_wanted.iter().filter_map(|f| s.fetch_failed.get(f)).filter(|from| **from > now).min() {
+                ctx.request_repaint_after(*from - now);
+            }
+            let mut wanted = std::mem::take(&mut s.fetch_wanted);
+            wanted.retain(|f| s.may_fetch(f, now));
+            s.fetch_wanted = wanted;
+            if !s.fetch_wanted.is_empty() && !s.fetch_running && !s.sample {
+                s.fetch_running = true;
+                actions.push(Action::FetchFiles);
+            }
         }
         let ctl = self.ctl(shared);
         for action in actions {
@@ -1501,10 +2106,49 @@ impl View for CatalogExplorerView {
                 Action::DeletePage(id) => ctl.spawn(move |c| c.delete_page(id)),
                 Action::DeleteOffers { ids, page } => ctl.spawn(move |c| c.delete_offers(ids, page)),
                 Action::SortByName(page) => ctl.spawn(move |c| c.sort_by_name(page)),
+                Action::SortOffers { ids, page, sort } => {
+                    let order = {
+                        let s = self.state.lock();
+                        // By the name the windows show (the habbicon's, the furni's, the chat bubble's), as players read it.
+                        let sprites = self.images.habbicon_sprites.as_ref();
+                        let named = |o: &Offer| match s.habbicons.get(&o.id).and_then(|h| sprites?.get(h)) {
+                            Some(sprite) => sprite.name.clone(),
+                            None => offer_name(o, first_furni(o).and_then(|id| s.furni.get(&id)), &s.chat_styles),
+                        };
+                        s.offers.get(&page).map(|offers| sorted_offers(offers, &ids, sort, named)).unwrap_or_default()
+                    };
+                    if self.state.lock().sample {
+                        sample_place(&mut self.state.lock(), &order, page, None, false);
+                    } else {
+                        ctl.spawn(move |c| c.sort_offers(order, page, sort));
+                    }
+                }
                 Action::OpenBuilder(parent) => {
                     let mut s = self.state.lock();
                     s.builder = Some(Builder { parent, caption: String::new(), prefix: String::new(), only_new: true, price: s.new_price, found: None });
                 }
+                Action::OpenOfferChange { ids, page } => {
+                    let mut s = self.state.lock();
+                    let first = s.offers.get(&page).and_then(|o| o.iter().find(|o| ids.contains(&o.id))).cloned().unwrap_or_default();
+                    s.offer_change = Some(OfferChangeForm::of(ids, page, &first));
+                }
+                Action::ChangeOffers => ctl.spawn(|c| c.change_offers()),
+                Action::OpenMoveOffers { ids, page, copy } => {
+                    self.state.lock().move_offers = Some(MoveOffers { ids, from: page, search: String::new(), copy });
+                }
+                Action::OpenChatStylePicker(page) => {
+                    let mut s = self.state.lock();
+                    s.chat_style_picker = Some((page, s.new_price));
+                }
+                Action::NewChatStyleOffer { page, style } => ctl.spawn(move |c| c.new_chat_style_offer(page, style)),
+                Action::OpenHabbiconPicker(page) => {
+                    {
+                        let mut s = self.state.lock();
+                        s.habbicon_picker = Some(HabbiconPicker { page, price: s.new_price, search: String::new(), sold: None });
+                    }
+                    ctl.spawn(|c| async move { c.load_sold_habbicons().await });
+                }
+                Action::NewHabbiconOffer { page, habbicon, name } => ctl.spawn(move |c| c.new_habbicon_offer(page, habbicon, name)),
                 Action::BuilderFind => ctl.spawn(|c| async move { c.builder_find().await }),
                 Action::BuilderBuild => ctl.spawn(|c| c.builder_build()),
                 Action::SearchFurni(text) => ctl.spawn(move |c| async move { c.search_furni(text).await }),
@@ -1696,14 +2340,22 @@ fn light_fields(ui: &mut egui::Ui) {
 /// on the screen's pixel grid, so the icons stay sharp at every display scale (125 %, 150 %, ...). An image larger
 /// than `room` is made smaller to fit.
 fn sharp_image(painter: &egui::Painter, texture: &egui::TextureHandle, center: egui::Pos2, room: egui::Vec2, zoom: u32) {
+    let [w, h] = texture.size().map(|v| v as f32);
+    sharp_part(painter, texture, [0.0, 0.0, w, h], center, room, zoom);
+}
+
+/// [`sharp_image`] of a part of a texture (x, y, width, height in its pixels), such as one sprite of a sheet.
+fn sharp_part(painter: &egui::Painter, texture: &egui::TextureHandle, part: [f32; 4], center: egui::Pos2, room: egui::Vec2, zoom: u32) {
     let ppp = painter.ctx().pixels_per_point();
-    let [w, h] = texture.size().map(|v| v.max(1) as f32);
+    let [tw, th] = texture.size().map(|v| v.max(1) as f32);
+    let (w, h) = (part[2].max(1.0), part[3].max(1.0));
     let fits = ((room.x * ppp) / w).min((room.y * ppp) / h);
     let factor = if fits >= 1.0 { fits.floor().clamp(1.0, zoom.max(1) as f32) } else { fits };
     let size = egui::vec2(w * factor / ppp, h * factor / ppp);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let min = egui::pos2(snap(center.x - size.x / 2.0), snap(center.y - size.y / 2.0));
-    painter.image(texture.id(), egui::Rect::from_min_size(min, size), uv(), Color32::WHITE);
+    let uv = egui::Rect::from_min_size(egui::pos2(part[0] / tw, part[1] / th), egui::vec2(w / tw, h / th));
+    painter.image(texture.id(), egui::Rect::from_min_size(min, size), uv, Color32::WHITE);
 }
 
 fn uv() -> egui::Rect {
@@ -1749,6 +2401,9 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
                 ui.add(egui::DragValue::new(&mut price.2).range(0..=1000));
                 ui.end_row();
             });
+            // As the new offers' tiles will show it.
+            let (credits, points, points_type) = s.new_price;
+            editor_prices(ui, images, &Offer { cost_credits: credits, cost_points: points, points_type, ..Offer::default() }, false);
             return;
         }
         ui.add(egui::TextEdit::singleline(&mut s.panes[index].search).hint_text(RichText::new(t("Search pages")).italics()).desired_width(NAV_WIDTH - 12.0));
@@ -1921,11 +2576,13 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
         let info_height = 96.0;
         let grid_height = (ui.available_height() - info_height - 8.0).max(120.0);
         let width = ui.available_width();
-        let (area, area_response) = ui.allocate_exact_size(egui::vec2(width, grid_height), Sense::hover());
+        // Clicks: a right-click on the page's empty room opens its menu (the furni, drawn later, take their own).
+        let (area, area_response) = ui.allocate_exact_size(egui::vec2(width, grid_height), Sense::click());
         let mut grid = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let mut hovered_before: Option<(i64, egui::Rect)> = None;
         egui::ScrollArea::vertical().id_salt(("catalog-grid", index, page_id)).auto_shrink([false, false]).show(&mut grid, |ui| {
             let columns = ((width - 4.0) / (TILE + 6.0)).floor().max(1.0) as usize;
+            let price_height = if s.cat == Catalogue::Normal { PRICE_HEIGHT } else { 0.0 };
             if offers.is_empty() {
                 ui.label(RichText::new(t("No furni on this page: drop some here.")).color(game::MUTED));
             }
@@ -1933,24 +2590,39 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for offer in row {
-                        let (rect, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE), Sense::click_and_drag());
+                        // In the catalogue the price goes under the tile, as in the client (two lines for two prices).
+                        let (cell, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE + price_height), Sense::click_and_drag());
                         // Only the tiles on screen are drawn, and only their icons are loaded.
-                        if !ui.is_rect_visible(rect) {
+                        if !ui.is_rect_visible(cell) {
                             continue;
                         }
+                        let rect = egui::Rect::from_min_size(cell.min, egui::vec2(TILE, TILE));
                         let selected = s.panes[index].selected.contains(&offer.id);
                         let painter = ui.painter();
                         painter.rect_filled(rect, CornerRadius::same(6), if selected { game::tile_selected() } else { game::TILE });
                         painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { game::accent() } else { game::TILE_EDGE }), egui::StrokeKind::Inside);
                         let furni = first_furni(offer).and_then(|id| s.furni.get(&id)).cloned();
                         draw_furni(painter, ctx, images, furni.as_ref(), offer, rect.shrink(4.0), 1);
+                        let club = offer.club_only && s.cat == Catalogue::Normal;
                         if offer.limited_stack > 0 {
-                            painter.text(rect.right_top() + egui::vec2(-4.0, 3.0), egui::Align2::RIGHT_TOP, "LTD", egui::FontId::proportional(9.0), game::DROP);
+                            // Under the HC marker when there is one.
+                            let at = if club { rect.right_bottom() + egui::vec2(-4.0, -3.0) } else { rect.right_top() + egui::vec2(-4.0, 3.0) };
+                            let align = if club { egui::Align2::RIGHT_BOTTOM } else { egui::Align2::RIGHT_TOP };
+                            painter.text(at, align, "LTD", egui::FontId::proportional(9.0), game::DROP);
+                        }
+                        if club {
+                            if let Some(hc) = images.hc() {
+                                let hc_rect = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-19.0, 3.0), egui::vec2(15.0, 15.0));
+                                painter.image(hc.id(), hc_rect, uv(), Color32::WHITE);
+                            }
+                        }
+                        if price_height > 0.0 {
+                            draw_prices(painter, images, offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
                         }
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
                             painter.text(rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, "+", egui::FontId::proportional(11.0), game::accent());
                         }
-                        let response = response.on_hover_text(furni.as_ref().map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone()));
+                        let response = response.on_hover_text(shown_name(images, offer, furni.as_ref()));
                         let bundle: Vec<i64> = catalog_admin::item_ids(&offer.item_ids).unwrap_or_default();
                         response.context_menu(|ui| {
                             if ui.button(t("Edit offer (catalog_items) ...")).clicked() {
@@ -1970,6 +2642,63 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             // The selection when this furni is in it, else this one.
                             let selected = &s.panes[index].selected;
                             let ids: Vec<i64> = if selected.contains(&offer.id) { offers.iter().map(|o| o.id).filter(|id| selected.contains(id)).collect() } else { vec![offer.id] };
+                            let label = if ids.len() > 1 { tf("Move {count} offers to another page ...", &[("count", &ids.len().to_string())]) } else { t("Move to another page ...").to_string() };
+                            if ui.button(label).clicked() {
+                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: false });
+                                ui.close_menu();
+                            }
+                            let label = if ids.len() > 1 { tf("Copy {count} offers (Ctrl+C)", &[("count", &ids.len().to_string())]) } else { t("Copy (Ctrl+C)").to_string() };
+                            if ui.button(label).clicked() {
+                                ui.ctx().copy_text(clipboard_text(&ids));
+                                copy_offers(s, ids.clone());
+                                ui.close_menu();
+                            }
+                            if let Some(paste) = paste_ids(s) {
+                                if ui.button(tf("Paste {count} offers here", &[("count", &paste.len().to_string())])).clicked() {
+                                    actions.push(Action::Place { ids: paste, page: page_id, before: Some(offer.id), copy: true });
+                                    ui.close_menu();
+                                }
+                            }
+                            let label = if ids.len() > 1 { tf("Copy {count} offers to a page ...", &[("count", &ids.len().to_string())]) } else { t("Copy to a page ...").to_string() };
+                            if ui.button(label).clicked() {
+                                actions.push(Action::OpenMoveOffers { ids: ids.clone(), page: page_id, copy: true });
+                                ui.close_menu();
+                            }
+                            // Sorting: the selection among its own places, or the whole page for one offer.
+                            let sorted: Vec<i64> = if ids.len() > 1 { ids.clone() } else { offers.iter().map(|o| o.id).collect() };
+                            let count = ids.len().to_string();
+                            let mut sorts = Vec::new();
+                            if ids.len() > 1 {
+                                sorts.push((tf("Sort {count} offers by name, A to Z", &[("count", &count)]), OfferSort::NameUp));
+                                sorts.push((tf("Sort {count} offers by name, Z to A", &[("count", &count)]), OfferSort::NameDown));
+                            } else {
+                                sorts.push((t("Sort the page by name, A to Z").to_string(), OfferSort::NameUp));
+                                sorts.push((t("Sort the page by name, Z to A").to_string(), OfferSort::NameDown));
+                            }
+                            if s.cat == Catalogue::Normal {
+                                if ids.len() > 1 {
+                                    sorts.push((tf("Sort {count} offers by price, cheapest first", &[("count", &count)]), OfferSort::Cheapest));
+                                    sorts.push((tf("Sort {count} offers by price, most expensive first", &[("count", &count)]), OfferSort::Dearest));
+                                } else {
+                                    sorts.push((t("Sort the page by price, cheapest first").to_string(), OfferSort::Cheapest));
+                                    sorts.push((t("Sort the page by price, most expensive first").to_string(), OfferSort::Dearest));
+                                }
+                            }
+                            ui.menu_button(t("Sort"), |ui| {
+                                for (label, sort) in sorts {
+                                    if ui.button(label).clicked() {
+                                        actions.push(Action::SortOffers { ids: sorted.clone(), page: page_id, sort });
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            if s.cat == Catalogue::Normal && !s.sample {
+                                let label = if ids.len() > 1 { tf("Change price, amount and HC of {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Change price, amount and HC ...").to_string() };
+                                if ui.button(label).clicked() {
+                                    actions.push(Action::OpenOfferChange { ids: ids.clone(), page: page_id });
+                                    ui.close_menu();
+                                }
+                            }
                             let label = if ids.len() > 1 { tf("Delete {count} offers ...", &[("count", &ids.len().to_string())]) } else { t("Delete offer ...").to_string() };
                             if ui.button(label).clicked() {
                                 actions.push(Action::DeleteOffers { ids, page: page_id });
@@ -2010,6 +2739,54 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
             ui.painter().line_segment([rect.left_top() + egui::vec2(-3.5, 2.0), rect.left_bottom() + egui::vec2(-3.5, -2.0)], Stroke::new(3.0_f32, game::DROP));
         } else if area_response.dnd_hover_payload::<DragOffers>().is_some() || area_response.dnd_hover_payload::<DragFurni>().is_some() {
             ui.painter().rect_stroke(area, CornerRadius::same(6), Stroke::new(2.0_f32, game::DROP), egui::StrokeKind::Inside);
+        }
+        if area_response.contains_pointer() {
+            s.pointer_pane = Some(index);
+        }
+        let paste = paste_ids(s).filter(|_| !is_front_page(&page));
+        let chat_style = s.cat == Catalogue::Normal && !s.sample;
+        let habbicons = habbicon_offers(s, page_id);
+        if paste.is_some() || chat_style {
+            area_response.context_menu(|ui| {
+                if let Some(ids) = &paste {
+                    if ui.button(tf("Paste {count} offers here", &[("count", &ids.len().to_string())])).clicked() {
+                        actions.push(Action::Place { ids: ids.clone(), page: page_id, before: None, copy: true });
+                        ui.close_menu();
+                    }
+                }
+                if chat_style && ui.button(t("New chat style offer ...")).clicked() {
+                    actions.push(Action::OpenChatStylePicker(page_id));
+                    ui.close_menu();
+                }
+                if chat_style && ui.button(t("New habbicon offer ...")).clicked() {
+                    actions.push(Action::OpenHabbiconPicker(page_id));
+                    ui.close_menu();
+                }
+                if chat_style && !habbicons.is_empty() && ui.button(tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::OpenOfferChange { ids: habbicons.clone(), page: page_id });
+                    ui.close_menu();
+                }
+                if !habbicons.is_empty() && ui.button(tf("Move the {count} habbicon offers to another page ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::OpenMoveOffers { ids: habbicons.clone(), page: page_id, copy: false });
+                    ui.close_menu();
+                }
+                if !habbicons.is_empty() && ui.button(tf("Copy the {count} habbicon offers to a page ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::OpenMoveOffers { ids: habbicons.clone(), page: page_id, copy: true });
+                    ui.close_menu();
+                }
+                if habbicons.len() > 1 {
+                    for (label, sort) in habbicon_sorts(habbicons.len()) {
+                        if ui.button(label).clicked() {
+                            actions.push(Action::SortOffers { ids: habbicons.clone(), page: page_id, sort });
+                            ui.close_menu();
+                        }
+                    }
+                }
+                if chat_style && !habbicons.is_empty() && ui.button(tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::DeleteOffers { ids: habbicons.clone(), page: page_id });
+                    ui.close_menu();
+                }
+            });
         }
         if hovered_before.is_none() {
             if let Some(payload) = released::<DragOffers>(&area_response) {
@@ -2053,21 +2830,29 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
         let width = ui.available_width();
         egui::ScrollArea::vertical().id_salt(("catalog-unoffered", index)).auto_shrink([false, false]).show(ui, |ui| {
             let columns = ((width - 4.0) / (TILE + 6.0)).floor().max(1.0) as usize;
+            // Under each furni the price its new offer gets (the window's Price of the new offers).
+            let price_height = if s.cat == Catalogue::Normal { PRICE_HEIGHT } else { 0.0 };
+            let (credits, points, points_type) = s.new_price;
+            let new_offer = Offer { cost_credits: credits, cost_points: points, points_type, ..Offer::default() };
             for row in shown.chunks(columns) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     for furni in row {
-                        let (rect, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE), Sense::click_and_drag());
+                        let (cell, response) = ui.allocate_exact_size(egui::vec2(TILE, TILE + price_height), Sense::click_and_drag());
                         // Only the tiles on screen are drawn, and only their icons are loaded.
-                        if !ui.is_rect_visible(rect) {
+                        if !ui.is_rect_visible(cell) {
                             continue;
                         }
+                        let rect = egui::Rect::from_min_size(cell.min, egui::vec2(TILE, TILE));
                         let selected = s.panes[index].furni_selected.contains(&furni.id);
                         let painter = ui.painter();
                         painter.rect_filled(rect, CornerRadius::same(6), if selected { game::tile_selected() } else { game::TILE });
                         painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(if selected { 2.0_f32 } else { 1.0 }, if selected { game::accent() } else { game::TILE_EDGE }), egui::StrokeKind::Inside);
                         let offer = Offer { catalog_name: furni.item_name.clone(), ..Offer::default() };
                         draw_furni(painter, ctx, images, Some(furni), &offer, rect.shrink(4.0), 1);
+                        if price_height > 0.0 {
+                            draw_prices(painter, images, &new_offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
+                        }
                         let name = if furni.public_name.is_empty() { furni.item_name.clone() } else { format!("{} ({})", furni.public_name, furni.item_name) };
                         let response = response.on_hover_text(name);
                         response.context_menu(|ui| {
@@ -2120,18 +2905,35 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
     let offer_name = columns.iter().position(|c| c.name == "catalog_name").and_then(|i| editor.values.get(i).cloned());
     let mut close = false;
     let changed = editor.changes(&columns).len();
-    let row_issue = if editor.original.is_some() { editor.row_problem(&columns, &s.pages) } else { None };
+    let row_issue = if editor.original.is_some() { editor.row_problem(&columns, &s.pages, &images.chat_styles) } else { None };
     egui::Modal::new(egui::Id::new("catalog-furni-editor")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
         ui.set_width(640.0);
+        // An offer that sells a chat style (by its id, or by the name and furni being typed) shows the bubble.
+        let value = |name: &str| columns.iter().position(|c| c.name == name).and_then(|i| editor.values.get(i).cloned());
+        let style = (editor.table == "catalog_items")
+            .then(|| Offer { id: editor.id, catalog_name: offer_name.clone().unwrap_or_default(), item_ids: value("item_ids").unwrap_or_default(), ..Offer::default() })
+            .and_then(|offer| chat_style(&offer, &images.chat_styles));
+        // An offer that sells a habbicon (habbicon_id as typed) shows it.
+        let habbicon = (editor.table == "catalog_items").then(|| value("habbicon_id")).flatten().and_then(|v| v.trim().parse::<i64>().ok()).filter(|h| *h > 0);
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 72.0), Sense::hover());
+            // A bubble is wide: twice its size needs a wider box.
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(if style.is_some() { 140.0 } else { 72.0 }, 72.0), Sense::hover());
             ui.painter().rect_filled(rect, CornerRadius::same(6), game::page_bar());
-            let value = |name: &str| columns.iter().position(|c| c.name == name).and_then(|i| editor.values.get(i).cloned());
             if editor.table == "catalog_pages" {
                 let icon = value("icon_image").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
                 if let Some(texture) = images.page(ctx, icon) {
                     sharp_image(ui.painter(), &texture, rect.center(), rect.size() - egui::vec2(8.0, 8.0), 2);
                 }
+            } else if let Some(id) = habbicon {
+                match images.habbicon(id) {
+                    Some((sheet, sprite)) => sharp_part(ui.painter(), &sheet, sprite.rect, rect.center(), rect.size() - egui::vec2(8.0, 8.0), 2),
+                    None => {
+                        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{id}"), egui::FontId::proportional(15.0), game::MUTED);
+                    }
+                }
+            } else if let Some(style) = style {
+                let offer = Offer { catalog_name: format!("chat_style_{style}"), ..Offer::default() };
+                draw_furni(ui.painter(), ctx, images, None, &offer, rect.shrink(4.0), 2);
             } else {
                 let offer = Offer { catalog_name: furni.as_ref().map(|f| f.item_name.clone()).unwrap_or_default(), ..Offer::default() };
                 draw_furni(ui.painter(), ctx, images, furni.as_ref(), &offer, rect.shrink(4.0), 2);
@@ -2148,7 +2950,23 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                     }
                 } else if editor.table == "catalog_items" {
                     ui.label(RichText::new(offer_name.clone().filter(|n| !n.is_empty()).unwrap_or(furni_name)).size(17.0).strong());
-                    ui.label(RichText::new(format!("{} id {}", real_table(s.cat, "catalog_items"), editor.id)).size(12.0).color(palette.muted));
+                    let mut about = format!("{} id {}", real_table(s.cat, "catalog_items"), editor.id);
+                    if let Some(style) = style {
+                        let name = images.chat_styles.name(style).unwrap_or_else(|| format!("#{style}"));
+                        about = format!("{about} · {} · {}", tf("Chat bubble {name}", &[("name", &name)]), tf("chat style {number}", &[("number", &style.to_string())]));
+                    }
+                    if let Some(id) = habbicon {
+                        let name = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
+                        about = format!("{about} · {}", tf("Habbicon {name} #{id}", &[("name", &name), ("id", &id.to_string())]));
+                    }
+                    ui.label(RichText::new(about).size(12.0).color(palette.muted));
+                    if s.cat == Catalogue::Normal {
+                        // The price as the tile shows it, as typed.
+                        let number = |name: &str| value(name).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
+                        let typed = Offer { cost_credits: number("cost_credits"), cost_points: number("cost_points"), points_type: number("points_type"), ..Offer::default() };
+                        let club = value("club_only").is_some_and(|v| v.trim() == "1");
+                        editor_prices(ui, images, &typed, club);
+                    }
                     let about = if s.cat == Catalogue::Builders {
                         t("Every column of the offer's catalog_items_bc row: name, furni, page, order and extra data (Builders Club offers have no price). Changed values are marked; Save writes only those.")
                     } else {
@@ -2737,11 +3555,403 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     ui.separator();
     pick(ui, t("New page here"), Action::NewPage(id));
     pick(ui, t("Build page from a furni line ..."), Action::OpenBuilder(id));
+    if s.cat == Catalogue::Normal && !s.sample {
+        pick(ui, t("New chat style offer ..."), Action::OpenChatStylePicker(id));
+        pick(ui, t("New habbicon offer ..."), Action::OpenHabbiconPicker(id));
+        let habbicons = habbicon_offers(s, id);
+        if !habbicons.is_empty() {
+            pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons.clone(), page: id });
+            pick(ui, &tf("Move the {count} habbicon offers to another page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: false });
+            pick(ui, &tf("Copy the {count} habbicon offers to a page ...", &[("count", &habbicons.len().to_string())]), Action::OpenMoveOffers { ids: habbicons.clone(), page: id, copy: true });
+            if habbicons.len() > 1 {
+                for (label, sort) in habbicon_sorts(habbicons.len()) {
+                    pick(ui, &label, Action::SortOffers { ids: habbicons.clone(), page: id, sort });
+                }
+            }
+            pick(ui, &tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::DeleteOffers { ids: habbicons, page: id });
+        }
+    }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {
         pick(ui, t("Sort the furni by name"), Action::SortByName(id));
     }
     ui.separator();
     pick(ui, t("Delete page ..."), Action::DeletePage(id));
+}
+
+/// The offers copied, with the catalogue and connection they are of.
+#[derive(Debug, Clone, PartialEq)]
+struct OfferClipboard {
+    cat: Catalogue,
+    generation: u64,
+    ids: Vec<i64>,
+}
+
+/// What Ctrl+C puts on the system clipboard: a line that names the offers (so Ctrl+V reaches the app as a paste).
+const CLIPBOARD_MARK: &str = "all-in-1 catalogue offers:";
+
+fn clipboard_text(ids: &[i64]) -> String {
+    format!("{CLIPBOARD_MARK} {}", ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(","))
+}
+
+fn copy_offers(s: &mut State, ids: Vec<i64>) {
+    s.status = Status { text: tf("{count} offers copied: Paste (Ctrl+V or right-click) puts a copy of them on a page.", &[("count", &ids.len().to_string())]), error: false };
+    s.clipboard = Some(OfferClipboard { cat: s.cat, generation: s.generation, ids });
+}
+
+/// The offers to paste here: copied in this catalogue, on this connection, and still there.
+fn paste_ids(s: &State) -> Option<Vec<i64>> {
+    let clip = s.clipboard.as_ref().filter(|c| c.cat == s.cat && c.generation == s.generation)?;
+    let ids: Vec<i64> = clip.ids.iter().copied().filter(|id| s.offers.values().flatten().any(|o| o.id == *id)).collect();
+    (!ids.is_empty()).then_some(ids)
+}
+
+/// The page picker of a selection of offers: they go (or, with copy, a copy of them goes) to the end of the page clicked.
+#[derive(Debug, Clone, PartialEq)]
+struct MoveOffers {
+    ids: Vec<i64>,
+    from: i64,
+    search: String,
+    copy: bool,
+}
+
+/// The pages a selection can go to: every page but the one it is on (`from`, 0 for none) and the front pages, matching the search (caption,
+/// internal name or id), as "parent › page".
+fn move_targets(pages: &[Page], from: i64, search: &str) -> Vec<(i64, String)> {
+    let search = search.trim().to_lowercase();
+    let caption = |id: i64| pages.iter().find(|p| p.id == id).map(|p| p.caption.clone());
+    let mut list: Vec<(i64, String)> = pages
+        .iter()
+        .filter(|p| p.id != from && !is_front_page(p))
+        .filter(|p| search.is_empty() || p.caption.to_lowercase().contains(&search) || p.caption_save.to_lowercase().contains(&search) || p.id.to_string() == search)
+        .map(|p| {
+            let name = match caption(p.parent_id) {
+                Some(parent) => format!("{parent} › {}", p.caption),
+                None => p.caption.clone(),
+            };
+            (p.id, name)
+        })
+        .collect();
+    list.sort_by_key(|a| a.1.to_lowercase());
+    list
+}
+
+fn move_offers_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let busy = s.busy;
+    let Some(form) = s.move_offers.as_mut() else { return };
+    // A copy may also go on the page it is on (a second offer of the same furni there).
+    let targets = move_targets(&s.pages, if form.copy { 0 } else { form.from }, &form.search);
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-move-offers")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(480.0);
+        let title = if form.copy { tf("Copy {count} offers", &[("count", &form.ids.len().to_string())]) } else { tf("Move {count} offers", &[("count", &form.ids.len().to_string())]) };
+        ui.label(RichText::new(title).size(17.0).strong());
+        ui.label(RichText::new(t("Click the page they go to: they are put at its end. Dragging them onto a page in the tree does the same.")).size(12.0).color(palette.muted));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut form.search).hint_text(RichText::new(t("Find a page by name or id")).italics()).desired_width(260.0));
+            ui.checkbox(&mut form.copy, t("Copy instead (the offers stay here too)"));
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+            if targets.is_empty() {
+                ui.label(RichText::new(t("No page matches.")).color(palette.muted));
+            }
+            for (id, name) in targets.iter().take(300) {
+                let icon = s.pages.iter().find(|p| p.id == *id).map(|p| p.icon_image).unwrap_or(0);
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                    if let Some(texture) = images.page(ctx, icon) {
+                        sharp_image(ui.painter(), &texture, rect.center(), rect.size(), 1);
+                    }
+                    let button = egui::Button::new(RichText::new(format!("{name}  #{id}")).size(12.5)).frame(false);
+                    if ui.add_enabled(!busy, button).clicked() {
+                        actions.push(Action::Place { ids: form.ids.clone(), page: *id, before: None, copy: form.copy });
+                        close = true;
+                    }
+                });
+            }
+        });
+        ui.add_space(10.0);
+        if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        s.move_offers = None;
+    }
+}
+
+/// The change window of a selection: per column whether it changes (ticked) and to what, filled in from the first
+/// offer.
+#[derive(Debug, Clone, PartialEq)]
+struct OfferChangeForm {
+    ids: Vec<i64>,
+    page: i64,
+    credits: (bool, i64),
+    points: (bool, i64),
+    points_type: (bool, i64),
+    amount: (bool, i64),
+    club_only: (bool, bool),
+}
+
+impl OfferChangeForm {
+    fn of(ids: Vec<i64>, page: i64, first: &Offer) -> Self {
+        OfferChangeForm {
+            ids,
+            page,
+            credits: (false, first.cost_credits),
+            points: (false, first.cost_points),
+            points_type: (false, first.points_type),
+            amount: (false, first.amount.max(1)),
+            club_only: (false, first.club_only),
+        }
+    }
+
+    fn change(&self) -> catalog_admin::OfferChange {
+        let pick = |(on, value): (bool, i64)| on.then_some(value);
+        catalog_admin::OfferChange {
+            cost_credits: pick(self.credits),
+            cost_points: pick(self.points),
+            points_type: pick(self.points_type),
+            amount: pick(self.amount),
+            club_only: self.club_only.0.then_some(self.club_only.1),
+        }
+    }
+}
+
+/// The change window: the ticked columns are written to every offer of the selection.
+fn offer_change_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let busy = s.busy;
+    let Some(form) = s.offer_change.as_mut() else { return };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-offer-change")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.label(RichText::new(tf("Change {count} offers", &[("count", &form.ids.len().to_string())])).size(17.0).strong());
+        ui.label(RichText::new(t("Tick what changes: every selected offer gets that value, the rest of each offer stays as it is.")).size(12.0).color(palette.muted));
+        ui.add_space(10.0);
+        egui::Grid::new("catalog-offer-change-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
+            for (label, field, max) in [
+                ("cost_credits", &mut form.credits, 1_000_000_000),
+                ("cost_points", &mut form.points, 1_000_000_000),
+                ("points_type", &mut form.points_type, 1000),
+                ("amount", &mut form.amount, 10_000),
+            ] {
+                ui.checkbox(&mut field.0, label);
+                ui.add_enabled(field.0, egui::DragValue::new(&mut field.1).range(if label == "amount" { 1 } else { 0 }..=max));
+                ui.end_row();
+            }
+            ui.checkbox(&mut form.club_only.0, "club_only");
+            ui.add_enabled(form.club_only.0, egui::Checkbox::new(&mut form.club_only.1, t("Habbo Club only")));
+            ui.end_row();
+        });
+        ui.add_space(6.0);
+        // The price the ticked columns give (an unticked one as the first offer has it).
+        let preview = Offer {
+            cost_credits: form.credits.1,
+            cost_points: form.points.1,
+            points_type: form.points_type.1,
+            ..Offer::default()
+        };
+        editor_prices(ui, images, &preview, form.club_only.1);
+        let change = form.change();
+        let problem = change.problem().map(|p| row_problem_text(&p));
+        if let Some(problem) = &problem {
+            ui.label(RichText::new(problem).size(12.0).color(palette.error_text));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let ready = !change.is_empty() && problem.is_none() && !busy;
+            if ui.add_enabled(ready, widgets::primary_button(&tf("Change {count} offers", &[("count", &form.ids.len().to_string())]))).clicked() {
+                actions.push(Action::ChangeOffers);
+            }
+            if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        s.offer_change = None;
+    }
+}
+
+/// Adds to the status that the chat bubbles of deleted offers are no longer sold (the delete cleared their links).
+fn unlink_status(s: &mut State, linked: &[i64]) {
+    if !linked.is_empty() {
+        s.status.text = format!("{} {}", s.status.text, tf("{count} chat bubbles are no longer sold: type :update_chat_bubbles in the hotel.", &[("count", &linked.len().to_string())]));
+    }
+}
+
+/// The chat styles a new offer on the page can sell, as bubbles: a click adds the offer. A style another offer sells
+/// already is shown but cannot be chosen (chat_bubbles points at one offer per style).
+fn chat_style_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let Some((page, _)) = s.chat_style_picker else { return };
+    let caption = s.page(page).map(|p| p.caption.clone()).unwrap_or_default();
+    let choices = s.chat_styles.choices();
+    let busy = s.busy;
+    let Some((_, price)) = s.chat_style_picker.as_mut() else { return };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-chat-style-picker")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(640.0);
+        ui.label(RichText::new(t("New chat style offer")).size(17.0).strong());
+        ui.label(RichText::new(tf("An offer on {page} that sells the chat bubble you click (chat_style_<number>, no furni), pointed at in chat_bubbles.", &[("page", &caption)])).size(12.0).color(palette.muted));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(t("Credits"));
+            ui.add(egui::DragValue::new(&mut price.0).range(0..=1_000_000_000));
+            ui.label(t("Points"));
+            ui.add(egui::DragValue::new(&mut price.1).range(0..=1_000_000_000));
+            ui.label(t("Points type"));
+            ui.add(egui::DragValue::new(&mut price.2).range(0..=1000));
+        });
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for choice in &choices {
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 74.0), Sense::click());
+                    let sold = choice.sold_by > 0;
+                    let painter = ui.painter();
+                    let fill = if response.hovered() && !sold { game::tile_selected() } else { game::TILE };
+                    painter.rect_filled(rect, CornerRadius::same(6), fill);
+                    painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, game::TILE_EDGE), egui::StrokeKind::Inside);
+                    let bubble = egui::Rect::from_min_size(rect.left_top() + egui::vec2(4.0, 4.0), egui::vec2(rect.width() - 8.0, 46.0));
+                    let offer = Offer { catalog_name: format!("chat_style_{}", choice.style), ..Offer::default() };
+                    draw_furni(painter, ctx, images, None, &offer, bubble, 1);
+                    let name = s.chat_styles.name(choice.style).unwrap_or_else(|| format!("#{}", choice.style));
+                    let label = if sold { tf("offer {id}", &[("id", &choice.sold_by.to_string())]) } else { name.clone() };
+                    painter.text(egui::pos2(rect.center().x, rect.bottom() - 12.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(10.5), game::MUTED);
+                    if sold {
+                        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_white_alpha(110));
+                    }
+                    let hover = if sold {
+                        tf("{name} (chat style {number}) is sold by offer {id} already.", &[("name", &name), ("number", &choice.style.to_string()), ("id", &choice.sold_by.to_string())])
+                    } else {
+                        tf("{name}: chat style {number}", &[("name", &name), ("number", &choice.style.to_string())])
+                    };
+                    if response.on_hover_text(hover).clicked() && !sold && !busy {
+                        actions.push(Action::NewChatStyleOffer { page, style: choice.style });
+                    }
+                }
+            });
+        });
+        ui.add_space(10.0);
+        if ui.add(widgets::secondary_button(t("Close"))).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        s.chat_style_picker = None;
+    }
+}
+
+/// The menu entries that sort a page's habbicon offers by their habbicon's name or by price, in the places they have.
+fn habbicon_sorts(count: usize) -> [(String, OfferSort); 4] {
+    let count = count.to_string();
+    [
+        (tf("Sort the {count} habbicon offers by name, A to Z", &[("count", &count)]), OfferSort::NameUp),
+        (tf("Sort the {count} habbicon offers by name, Z to A", &[("count", &count)]), OfferSort::NameDown),
+        (tf("Sort the {count} habbicon offers by price, cheapest first", &[("count", &count)]), OfferSort::Cheapest),
+        (tf("Sort the {count} habbicon offers by price, most expensive first", &[("count", &count)]), OfferSort::Dearest),
+    ]
+}
+
+/// The offers of a page that sell a habbicon, in the page's order.
+fn habbicon_offers(s: &State, page: i64) -> Vec<i64> {
+    s.offers.get(&page).map(|o| o.iter().map(|o| o.id).filter(|id| s.habbicons.contains_key(id)).collect()).unwrap_or_default()
+}
+
+/// The habbicon picker of a page: the price, a search, and the hotel's habbicons.
+#[derive(Debug, Clone, PartialEq)]
+struct HabbiconPicker {
+    page: i64,
+    price: (i64, i64, i64),
+    search: String,
+    /// habbicon_id -> the offer that sells it, once read.
+    sold: Option<HashMap<i64, i64>>,
+}
+
+/// The habbicons of habbicons.json that match the search (name or id), by id.
+fn habbicon_choices(sprites: &HashMap<i64, HabbiconSprite>, search: &str) -> Vec<(i64, HabbiconSprite)> {
+    let search = search.trim().to_lowercase();
+    let mut list: Vec<(i64, HabbiconSprite)> = sprites
+        .iter()
+        .filter(|(id, s)| search.is_empty() || s.name.to_lowercase().contains(&search) || id.to_string() == search)
+        .map(|(id, s)| (*id, s.clone()))
+        .collect();
+    list.sort_by_key(|(id, _)| *id);
+    list
+}
+
+/// The habbicons a new offer on the page can sell, from the Octane client's habbicons.json: a click adds the offer
+/// (named after the habbicon, item_ids 0). One another offer sells already is marked; it can be sold twice.
+fn habbicon_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Images, actions: &mut Vec<Action>) {
+    let Some(page) = s.habbicon_picker.as_ref().map(|p| p.page) else { return };
+    let caption = s.page(page).map(|p| p.caption.clone()).unwrap_or_default();
+    let busy = s.busy;
+    // Asks for habbicons.json while it has not come.
+    let _ = images.habbicon(0);
+    let sprites = images.habbicon_sprites.clone();
+    let Some(picker) = s.habbicon_picker.as_mut() else { return };
+    let mut close = false;
+    egui::Modal::new(egui::Id::new("catalog-habbicon-picker")).frame(widgets::card_frame(palette).inner_margin(egui::Margin::symmetric(22, 18))).show(ctx, |ui| {
+        ui.set_width(640.0);
+        ui.label(RichText::new(t("New habbicon offer")).size(17.0).strong());
+        ui.label(RichText::new(tf("An offer on {page} that sells the habbicon you click (habbicon_id, item_ids 0, no furni), named after it.", &[("page", &caption)])).size(12.0).color(palette.muted));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(t("Credits"));
+            ui.add(egui::DragValue::new(&mut picker.price.0).range(0..=1_000_000_000));
+            ui.label(t("Points"));
+            ui.add(egui::DragValue::new(&mut picker.price.1).range(0..=1_000_000_000));
+            ui.label(t("Points type"));
+            ui.add(egui::DragValue::new(&mut picker.price.2).range(0..=1000));
+        });
+        ui.add(egui::TextEdit::singleline(&mut picker.search).hint_text(RichText::new(t("Find a habbicon by name or id")).italics()).desired_width(260.0));
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+            let Some(sprites) = &sprites else {
+                ui.label(RichText::new(t("Reading habbicons.json from the Octane client on the server ...")).color(palette.muted));
+                return;
+            };
+            let choices = habbicon_choices(sprites, &picker.search);
+            if choices.is_empty() {
+                ui.label(RichText::new(t("No habbicon matches.")).color(palette.muted));
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for (id, sprite) in choices {
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(96.0, 74.0), Sense::click());
+                    let sold = picker.sold.as_ref().and_then(|m| m.get(&id)).copied();
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, CornerRadius::same(6), if response.hovered() { game::tile_selected() } else { game::TILE });
+                    painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, game::TILE_EDGE), egui::StrokeKind::Inside);
+                    let icon = egui::Rect::from_min_size(rect.left_top() + egui::vec2(4.0, 4.0), egui::vec2(rect.width() - 8.0, 46.0));
+                    if let Some((sheet, _)) = images.habbicon(id) {
+                        sharp_part(painter, &sheet, sprite.rect, icon.center(), icon.size(), 1);
+                    }
+                    let label = match sold {
+                        Some(offer) => tf("offer {id}", &[("id", &offer.to_string())]),
+                        None => sprite.name.clone(),
+                    };
+                    painter.text(egui::pos2(rect.center().x, rect.bottom() - 12.0), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(10.5), game::MUTED);
+                    let hover = match sold {
+                        Some(offer) => tf("{name} (habbicon {id}) is sold by offer {offer} already; a click adds another offer.", &[("name", &sprite.name), ("id", &id.to_string()), ("offer", &offer.to_string())]),
+                        None => tf("{name}: habbicon {id}", &[("name", &sprite.name), ("id", &id.to_string())]),
+                    };
+                    if response.on_hover_text(hover).clicked() && !busy {
+                        actions.push(Action::NewHabbiconOffer { page, habbicon: id, name: sprite.name.clone() });
+                    }
+                }
+            });
+        });
+        ui.add_space(10.0);
+        if ui.add(widgets::secondary_button(t("Close"))).clicked() {
+            close = true;
+        }
+    });
+    if close {
+        s.habbicon_picker = None;
+    }
 }
 
 /// The page builder: a new page under the chosen one with an offer for every floor and wall furni of a furni line
@@ -2840,8 +4050,28 @@ fn select(pane: &mut Pane, offers: &[Offer], id: i64, ctx: &egui::Context) {
     pane.anchor = Some(id);
 }
 
-/// The furni's icon centred in `rect` (at its own size, or smaller to fit), or its initials while there is none.
+/// The furni's icon centred in `rect` (at its own size, or smaller to fit), or its initials while there is none. A
+/// chat style offer shows its bubble, or its style number while there is none.
 fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images, furni: Option<&Furni>, offer: &Offer, rect: egui::Rect, zoom: u32) {
+    if let Some(id) = images.habbicons.get(&offer.id).copied() {
+        match images.habbicon(id) {
+            Some((sheet, sprite)) => sharp_part(painter, &sheet, sprite.rect, rect.center(), rect.size(), zoom),
+            None => {
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{id}"), egui::FontId::proportional(15.0), game::MUTED);
+            }
+        }
+        return;
+    }
+    if let Some(style) = chat_style(offer, &images.chat_styles) {
+        match images.bubble(style) {
+            // Twice what a furni may grow to: a bubble is small; the room it has still limits it.
+            Some(texture) => sharp_image(painter, &texture, rect.center(), rect.size(), zoom * 2),
+            None => {
+                painter.text(rect.center(), egui::Align2::CENTER_CENTER, format!("#{style}"), egui::FontId::proportional(15.0), game::MUTED);
+            }
+        }
+        return;
+    }
     let name = furni.map(|f| f.item_name.as_str()).unwrap_or(offer.catalog_name.as_str());
     if let Some(texture) = images.furni(ctx, name) {
         sharp_image(painter, &texture, rect.center(), rect.size(), zoom);
@@ -2849,6 +4079,113 @@ fn draw_furni(painter: &egui::Painter, ctx: &egui::Context, images: &mut Images,
         let initials: String = name.split(['_', '*', ' ']).filter(|p| !p.is_empty()).take(2).filter_map(|p| p.chars().next()).collect::<String>().to_uppercase();
         painter.text(rect.center(), egui::Align2::CENTER_CENTER, initials, egui::FontId::proportional(15.0), game::MUTED);
     }
+}
+
+/// An offer's name as the windows show it: the chat bubble it sells, else its furni's public_name, else its
+/// catalog_name.
+fn offer_name(offer: &Offer, furni: Option<&Furni>, styles: &ChatStyles) -> String {
+    match chat_style(offer, styles) {
+        Some(style) => tf("Chat bubble {name}", &[("name", &styles.name(style).unwrap_or_else(|| format!("#{style}")))]),
+        None => furni.map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone()),
+    }
+}
+
+/// The name the tooltip and the info box give an offer: its habbicon's (Habbicon duck_happy #29), else [`offer_name`].
+fn shown_name(images: &Images, offer: &Offer, furni: Option<&Furni>) -> String {
+    match images.habbicons.get(&offer.id).copied() {
+        Some(id) => {
+            let sprite = images.habbicon_sprites.as_ref().and_then(|s| s.get(&id)).map(|s| s.name.clone()).unwrap_or_default();
+            tf("Habbicon {name} #{id}", &[("name", &sprite), ("id", &id.to_string())])
+        }
+        None => offer_name(offer, furni, &images.chat_styles),
+    }
+}
+
+/// How a selection of offers is sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OfferSort {
+    NameUp,
+    NameDown,
+    Cheapest,
+    Dearest,
+}
+
+/// The page's offers in their new order: the ones of `ids` sorted in the places they had, the others where they are.
+/// By name (`name`: as the windows show it, case blind), or by price (credits, then points, then name); then by id.
+fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String) -> Vec<i64> {
+    let mut chosen: Vec<(&Offer, String)> = offers.iter().filter(|o| ids.contains(&o.id)).map(|o| (o, name(o).to_lowercase())).collect();
+    chosen.sort_by(|(a, a_name), (b, b_name)| {
+        let price = |o: &Offer| (o.cost_credits, o.cost_points);
+        let first = match sort {
+            OfferSort::NameUp => a_name.cmp(b_name),
+            OfferSort::NameDown => b_name.cmp(a_name),
+            OfferSort::Cheapest => price(a).cmp(&price(b)).then(a_name.cmp(b_name)),
+            OfferSort::Dearest => price(b).cmp(&price(a)).then(a_name.cmp(b_name)),
+        };
+        first.then(a.id.cmp(&b.id))
+    });
+    let chosen: Vec<&Offer> = chosen.into_iter().map(|(o, _)| o).collect();
+    let mut next = chosen.into_iter();
+    offers.iter().map(|o| if ids.contains(&o.id) { next.next().map(|c| c.id).unwrap_or(o.id) } else { o.id }).collect()
+}
+
+/// The prices of an offer, as the client's catalogue shows them under a tile: the credits, then the points in their
+/// currency, each with its icon; a second price on its own line after a "+". Nothing for a free offer.
+fn offer_prices(offer: &Offer) -> Vec<(i64, i64)> {
+    let mut prices = Vec::new();
+    if offer.cost_credits > 0 {
+        prices.push((offer.cost_credits, -1));
+    }
+    if offer.cost_points > 0 {
+        prices.push((offer.cost_points, offer.points_type));
+    }
+    prices
+}
+
+fn draw_prices(painter: &egui::Painter, images: &mut Images, offer: &Offer, rect: egui::Rect) {
+    let font = egui::FontId::proportional(11.0);
+    for (line, (amount, kind)) in offer_prices(offer).into_iter().enumerate() {
+        let text = if line > 0 { format!("+ {amount}") } else { amount.to_string() };
+        let galley = painter.layout_no_wrap(text, font.clone(), game::TEXT);
+        let icon = images.currency(kind);
+        let icon_size = 13.0;
+        let width = galley.size().x + if icon.is_some() { icon_size + 3.0 } else { 0.0 };
+        let y = rect.top() + line as f32 * 14.0;
+        let x = rect.center().x - width / 2.0;
+        let text_height = galley.size().y;
+        painter.galley(egui::pos2(x, y + (icon_size - text_height) / 2.0), galley, game::TEXT);
+        if let Some(icon) = icon {
+            let at = egui::Rect::from_min_size(egui::pos2(x + width - icon_size, y), egui::vec2(icon_size, icon_size));
+            painter.image(icon.id(), at, uv(), Color32::WHITE);
+        }
+    }
+}
+
+/// The offer editor's price line: each price with its currency icon ("+" before the second), "Free" without one, and
+/// the HC marker of a club_only offer.
+fn editor_prices(ui: &mut egui::Ui, images: &mut Images, offer: &Offer, club: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let prices = offer_prices(offer);
+        if prices.is_empty() {
+            ui.label(RichText::new(t("Free")).size(13.0).strong());
+        }
+        for (index, (amount, kind)) in prices.into_iter().enumerate() {
+            if index > 0 {
+                ui.label(RichText::new("+").size(13.0));
+            }
+            ui.label(RichText::new(amount.to_string()).size(13.0).strong());
+            if let Some(icon) = images.currency(kind) {
+                ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(15.0, 15.0)));
+            }
+        }
+        if club {
+            if let Some(hc) = images.hc() {
+                ui.add_space(6.0);
+                ui.add(egui::Image::new(&hc).fit_to_exact_size(egui::vec2(15.0, 15.0))).on_hover_text("Habbo Club");
+            }
+        }
+    });
 }
 
 /// The selected furni as the game's catalogue shows it: a large icon, the name and the price.
@@ -2863,13 +4200,19 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
         return;
     };
     let furni = first_furni(offer).and_then(|id| s.furni.get(&id));
-    let preview = egui::Rect::from_min_size(rect.left_top() + egui::vec2(8.0, 8.0), egui::vec2(height - 16.0, height - 16.0));
+    let style = chat_style(offer, &images.chat_styles);
+    // A chat bubble is wide: its preview too, so the bubble shows at twice its size (63 pixels wide at most).
+    let width = if style.is_some() { 150.0 } else { height - 16.0 };
+    let preview = egui::Rect::from_min_size(rect.left_top() + egui::vec2(8.0, 8.0), egui::vec2(width, height - 16.0));
     painter.rect_filled(preview, CornerRadius::same(6), game::page_bar());
     draw_furni(painter, ctx, images, furni, offer, preview.shrink(6.0), 2);
     let x = preview.right() + 12.0;
-    let name = furni.map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| offer.catalog_name.clone());
+    let name = shown_name(images, offer, furni);
     painter.text(egui::pos2(x, rect.top() + 12.0), egui::Align2::LEFT_TOP, name, egui::FontId::proportional(15.0), game::TEXT);
     let mut facts = vec![offer.catalog_name.clone(), format!("{} {}", t("offer"), offer.id)];
+    if let Some(style) = style {
+        facts.push(tf("chat style {number}", &[("number", &style.to_string())]));
+    }
     if let Some(furni) = furni {
         facts.push(format!("{} ({})", furni.item_name, furni.id));
     }
@@ -2880,12 +4223,20 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
     // The price: credits, then the points in their currency.
     let mut px = x;
     let y = rect.bottom() - 22.0;
-    let mut coin = |amount: i64, color: Color32, label: &str| {
+    let mut coin = |amount: i64, color: Color32, label: &str, kind: i64| {
         if amount <= 0 {
             return;
         }
-        painter.circle_filled(egui::pos2(px + 7.0, y), 7.0, color);
-        painter.circle_stroke(egui::pos2(px + 7.0, y), 7.0, Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
+        // The currency's icon, as in the grid; a coin of its colour while there is none.
+        match images.currency(kind) {
+            Some(icon) => {
+                painter.image(icon.id(), egui::Rect::from_center_size(egui::pos2(px + 7.0, y), egui::vec2(15.0, 15.0)), uv(), Color32::WHITE);
+            }
+            None => {
+                painter.circle_filled(egui::pos2(px + 7.0, y), 7.0, color);
+                painter.circle_stroke(egui::pos2(px + 7.0, y), 7.0, Stroke::new(1.0_f32, Color32::from_black_alpha(90)));
+            }
+        }
         let text = format!("{amount} {label}");
         let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), game::TEXT);
         let w = galley.size().x;
@@ -2898,13 +4249,13 @@ fn info_box(ui: &mut egui::Ui, ctx: &egui::Context, s: &State, images: &mut Imag
         painter.text(egui::pos2(px + 18.0, y), egui::Align2::LEFT_CENTER, t("Builders Club"), egui::FontId::proportional(13.0), game::TEXT);
         return;
     }
-    coin(offer.cost_credits, game::CREDITS, t("credits"));
+    coin(offer.cost_credits, game::CREDITS, t("credits"), -1);
     let (color, label) = match offer.points_type {
         0 => (game::DUCKETS, t("duckets")),
         5 => (game::DIAMONDS, t("diamonds")),
         _ => (game::DIAMONDS, t("points")),
     };
-    coin(offer.cost_points, color, label);
+    coin(offer.cost_points, color, label, offer.points_type);
     if offer.cost_credits <= 0 && offer.cost_points <= 0 {
         painter.text(egui::pos2(x, y), egui::Align2::LEFT_CENTER, t("Free"), egui::FontId::proportional(13.0), game::TEXT);
     }
@@ -3152,7 +4503,7 @@ fn sample_place(s: &mut State, ids: &[i64], page: i64, before: Option<i64>, copy
     for id in ids {
         if let Some(mut offer) = all.iter().find(|o| o.id == *id).cloned() {
             if copy {
-                offer.id = all.iter().map(|o| o.id).max().unwrap_or(0) + 1 + placed.len() as i64;
+                offer = Offer { id: all.iter().map(|o| o.id).max().unwrap_or(0) + 1 + placed.len() as i64, ..catalog_admin::copy_of(&offer, page) };
             } else {
                 for offers in s.offers.values_mut() {
                     offers.retain(|o| o.id != *id);
@@ -3236,6 +4587,194 @@ fn translator_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws the page icon 12 until it is there, as frames do.
+    fn page_icon(images: &mut Images, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        (0..100).find_map(|_| {
+            images.loader.poll(ctx);
+            let texture = images.page(ctx, 12);
+            if texture.is_none() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            texture
+        })
+    }
+
+    #[test]
+    fn another_server_shows_its_own_icons() {
+        let icon = |width: u32| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(width, 1).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            HashMap::from([("icon_12.png".to_string(), Some(Arc::new(png.into_inner())))])
+        };
+        let ctx = egui::Context::default();
+        let mut images = Images::default();
+        images.take_fetched(1, &icon(3));
+        assert_eq!(page_icon(&mut images, &ctx).unwrap().size(), [3, 1]);
+        // The next server: nothing of the first shows, and its own icon is asked for.
+        images.take_fetched(2, &HashMap::new());
+        images.wanted.clear();
+        assert!(images.page(&ctx, 12).is_none(), "the icon of the server before");
+        assert_eq!(images.wanted, ["icon_12.png"]);
+        images.take_fetched(2, &icon(5));
+        assert_eq!(page_icon(&mut images, &ctx).unwrap().size(), [5, 1]);
+        // In the picker and the editor too.
+        let (texture, _) = images.catalogue_file(&ctx, "icon_12.png", &icon(5));
+        assert_eq!(texture.unwrap().size(), [5, 1]);
+    }
+
+    #[test]
+    fn an_icon_that_could_not_be_fetched_is_asked_for_again() {
+        let now = Instant::now();
+        let mut s = State::default();
+        s.keep_fetched("lost.png".into(), fetch_outcome(Err(aio_remote::server::ServerError("connection lost".into()).into())), now);
+        assert!(!s.may_fetch("lost.png", now), "not at once");
+        assert!(s.may_fetch("lost.png", now + FETCH_RETRY), "but after a while");
+        // A file the server does not have, or a too large one, is not asked for again.
+        s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
+        s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
+        assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn a_page_lists_its_habbicon_offers_in_order() {
+        let mut s = State::default();
+        s.offers.insert(4, [3, 1, 2, 7].map(|id| Offer { id, page_id: 4, ..Offer::default() }).to_vec());
+        s.habbicons = Arc::new(HashMap::from([(2, 29), (3, 70), (9, 28)]));
+        assert_eq!(habbicon_offers(&s, 4), [3, 2]);
+        assert!(habbicon_offers(&s, 5).is_empty());
+    }
+
+    #[test]
+    fn the_habbicon_picker_finds_by_name_or_id() {
+        let sprite = |name: &str| HabbiconSprite { name: name.into(), rect: [0.0, 0.0, 42.0, 42.0] };
+        let sprites = HashMap::from([(29, sprite("duck_happy")), (28, sprite("duck_duck")), (70, sprite("toast_flustered"))]);
+        let ids = |search: &str| habbicon_choices(&sprites, search).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(ids(""), [28, 29, 70]);
+        assert_eq!(ids("DUCK"), [28, 29]);
+        assert_eq!(ids("70"), [70]);
+    }
+
+    #[test]
+    fn habbicons_json_maps_each_id_to_its_sprite() {
+        let json = br#"{"habbicons":[{"x":42,"y":84,"id":29,"name":"duck_happy","dir":-1,"width":42,"height":40},{"id":"bad"}],"collectionIcons":[]}"#;
+        let sprites = habbicon_sprites(json);
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[&29], HabbiconSprite { name: "duck_happy".into(), rect: [42.0, 84.0, 42.0, 40.0] });
+        assert!(habbicon_sprites(b"not json").is_empty());
+    }
+
+    #[test]
+    fn the_selection_is_sorted_by_price_in_its_own_places() {
+        let offer = |id: i64, credits: i64, points: i64| Offer { id, catalog_name: format!("o{id}"), cost_credits: credits, cost_points: points, ..Offer::default() };
+        let page = [offer(1, 20, 0), offer(2, 99, 0), offer(3, 5, 0), offer(4, 5, 100), offer(5, 1, 0)];
+        // 2 and 5 stay; 1, 3 and 4 share their three places by price.
+        let name = |o: &Offer| o.catalog_name.clone();
+        assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::Cheapest, name), [3, 2, 4, 1, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::Dearest, name), [1, 2, 4, 3, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4, 5], OfferSort::Cheapest, name), [5, 3, 4, 1, 2]);
+        // By the name shown, case blind.
+        let shown = |o: &Offer| ["", "Zebra", "apple", "Mango", "banana", "cherry"][o.id as usize].to_string();
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameUp, shown), [2, 4, 3, 1, 5]);
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NameDown, shown), [1, 3, 4, 2, 5]);
+    }
+
+    #[test]
+    fn copied_offers_paste_only_in_their_own_catalogue_and_connection() {
+        let mut s = State { generation: 4, ..State::default() };
+        s.offers.insert(2, vec![Offer { id: 7, page_id: 2, ..Offer::default() }, Offer { id: 8, page_id: 2, ..Offer::default() }]);
+        copy_offers(&mut s, vec![7, 8, 99]);
+        assert_eq!(paste_ids(&s), Some(vec![7, 8]), "an offer deleted since is left out");
+        s.cat = Catalogue::Builders;
+        assert_eq!(paste_ids(&s), None);
+        s.cat = Catalogue::Normal;
+        s.generation = 5;
+        assert_eq!(paste_ids(&s), None, "another connection");
+        assert_eq!(clipboard_text(&[7, 8]), "all-in-1 catalogue offers: 7,8");
+    }
+
+    #[test]
+    fn offers_move_to_any_page_but_their_own_and_the_front_page() {
+        let page = |id: i64, parent: i64, caption: &str, layout: &str| Page { id, parent_id: parent, caption: caption.into(), layout: layout.into(), ..Page::default() };
+        let pages = vec![page(1, -1, "Front page", "frontpage4"), page(2, -1, "Shop", "default_3x3"), page(3, 2, "Rares", "default_3x3"), page(4, 2, "Chat styles", "default_3x3")];
+        let names: Vec<String> = move_targets(&pages, 4, "").into_iter().map(|(_, n)| n).collect();
+        assert_eq!(names, ["Shop", "Shop › Rares"]);
+        assert_eq!(move_targets(&pages, 4, "rar").len(), 1);
+        assert_eq!(move_targets(&pages, 4, "3")[0].0, 3, "by id");
+    }
+
+    #[test]
+    fn the_change_window_writes_only_the_ticked_columns() {
+        let first = Offer { cost_credits: 5, cost_points: 200, points_type: 101, amount: 1, club_only: true, ..Offer::default() };
+        let mut form = OfferChangeForm::of(vec![1, 2], 9, &first);
+        assert!(form.change().is_empty(), "nothing ticked");
+        form.credits = (true, 8);
+        form.club_only.0 = true;
+        form.club_only.1 = false;
+        assert_eq!(form.change(), catalog_admin::OfferChange { cost_credits: Some(8), club_only: Some(false), ..Default::default() });
+    }
+
+    #[test]
+    fn a_tile_shows_credits_then_points() {
+        let offer = |credits: i64, points: i64, kind: i64| Offer { cost_credits: credits, cost_points: points, points_type: kind, ..Offer::default() };
+        assert_eq!(offer_prices(&offer(5, 0, 0)), [(5, -1)]);
+        assert_eq!(offer_prices(&offer(5, 200, 101)), [(5, -1), (200, 101)]);
+        assert_eq!(offer_prices(&offer(0, 150, 5)), [(150, 5)]);
+        assert!(offer_prices(&offer(0, 0, 0)).is_empty(), "free");
+    }
+
+    #[test]
+    fn chat_style_offers_show_their_bubble() {
+        let offer = |name: &str, items: &str| Offer { catalog_name: name.into(), item_ids: items.into(), ..Offer::default() };
+        let none = ChatStyles::default();
+        assert_eq!(chat_style(&offer("chat_style_22", ""), &none), Some(22));
+        assert_eq!(chat_style(&offer("Chat_Style_5", "0"), &none), Some(5));
+        assert_eq!(chat_style(&offer("chat_style_22", "1234"), &none), None, "a furni");
+        assert_eq!(chat_style(&offer("chat_bubble", ""), &none), None);
+        // An offer chat_bubbles links to a style, whatever its name.
+        let linked = ChatStyles::of(vec![catalog_admin::ChatBubble { style: 24, name: String::new(), offer: 77 }, catalog_admin::ChatBubble { style: 200, name: "GOLD_SHINE".into(), offer: 0 }]);
+        assert_eq!(chat_style(&Offer { id: 77, ..offer("Bats bubble", "") }, &linked), Some(24));
+        assert_eq!(chat_style(&Offer { id: 78, ..offer("Bats bubble", "") }, &linked), None);
+        // Names: the hotel's, else the emulator's, as words.
+        assert_eq!(linked.name(200).as_deref(), Some("Gold shine"));
+        assert_eq!(linked.name(14).as_deref(), Some("Dark yellow"));
+        assert_eq!(linked.name(24).as_deref(), Some("Bats"));
+        assert_eq!(linked.name(999), None);
+        // The styles a new offer can sell: the built-in purchasable ones and the hotel's own, without system styles.
+        let hotel = ChatStyles::of(vec![
+            catalog_admin::ChatBubble { style: 24, name: "BATS".into(), offer: 77 },
+            catalog_admin::ChatBubble { style: 1000, name: "Nft habbo avatar bronze".into(), offer: 0 },
+            catalog_admin::ChatBubble { style: 2, name: "BOT".into(), offer: 0 },
+        ]);
+        let choices = hotel.choices();
+        assert_eq!(choices.first().map(|c| c.style), Some(5));
+        assert_eq!(choices.iter().find(|c| c.style == 24).map(|c| c.sold_by), Some(77));
+        assert!(choices.iter().any(|c| c.style == 1000 && c.sold_by == 0));
+        assert!(!choices.iter().any(|c| c.style == 2), "a system style");
+        assert_eq!((bubble_file(22).as_str(), bubble_file(31).as_str(), bubble_file(37).as_str()), ("bubble_22.png", "bubble_2.png", "bubble_35.png"));
+    }
+
+    /// A furni whose public_name is only its class name (or empty, or Habbo's placeholder) shows the furnidata's name;
+    /// a hotel's own name stays, and the furnidata's own placeholders are not used.
+    #[test]
+    fn class_names_give_way_to_the_furnidata_name() {
+        let json = r#"{"roomitemtypes":{"furnitype":[
+            {"id":1,"classname":"wf_trg_cine_skip_camera","name":"WIRED Trigger: User Skips Camera Control","description":"wf_trg_cine_skip_camera desc"},
+            {"id":2,"classname":"throne","name":"Throne"},
+            {"id":3,"classname":"hygge_c27_lamp","name":"hygge_c27_lamp name"}]},
+            "wallitemtypes":{"furnitype":[{"id":4,"classname":"poster*5","name":"Poster"}]}}"#;
+        let names = furnidata_names(json);
+        assert_eq!(names.len(), 3, "the placeholder name is left out: {names:?}");
+        let furni = |item: &str, public: &str| Furni { id: 1, item_name: item.into(), public_name: public.into(), kind: "s".into(), sprite_id: 1 };
+        assert_eq!(named(furni("wf_trg_cine_skip_camera", "wf_trg_cine_skip_camera"), &names).public_name, "WIRED Trigger: User Skips Camera Control");
+        assert_eq!(named(furni("WF_TRG_CINE_SKIP_CAMERA", ""), &names).public_name, "WIRED Trigger: User Skips Camera Control");
+        assert_eq!(named(furni("throne", "throne name"), &names).public_name, "Throne");
+        assert_eq!(named(furni("Poster*5", "poster*5"), &names).public_name, "Poster");
+        // The hotel's own name, and a furni the furnidata does not name, stay as they are.
+        assert_eq!(named(furni("throne", "Golden Throne"), &names).public_name, "Golden Throne");
+        assert_eq!(named(furni("hygge_c27_lamp", "hygge_c27_lamp"), &names).public_name, "hygge_c27_lamp");
+        assert!(furnidata_names("not furnidata").is_empty());
+    }
 
     #[test]
     fn the_page_index_finds_what_a_search_finds() {

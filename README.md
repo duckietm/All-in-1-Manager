@@ -1478,7 +1478,12 @@ whose id EffectMap.json does not have yet (such as `TestFX246`, `EnchantedBrooms
 libraries FigureMap.json does not list, and in FigureData.json the palettes, colours, set types and sets (by id) it does
 not have. They are added after the file's own entries, which stay as they are (the old file is kept as
 `<name>.bak-<time>`). Without that the new `.hab` files would reach `effect/` and `figure/` but the client, which only
-loads what these files list, would never know them. New furniture also
+loads what these files list, would never know them. In `FurnitureData.json` nothing is added, but Habbo's
+placeholders are blanked: a name that is only `<class name> name` and a description that is only `<class name> desc`
+(`wf_act_move_furni_towards desc`; Habbo has about 500 such names and 8,500 such descriptions, most Wired boxes among
+them) become empty, so the game shows nothing instead of that text. Real names and descriptions, your own texts and
+every other field stay; a file on one line stays on one line. The Habbo download
+blanks them too, for a new server or **Also replace config JSON files**. New furniture also
 needs its rows in `items_base` and `catalog_items`: **Import Assets** adds them (**Import custom furniture** for a
 retro's own furni). It reads each furni's `.hab`, or its `.nitro` when there is no `.hab`, and sets
 `interaction_type` from the bundle's logic type (dice, trophy, clothing, ...). Guild furni and badge displays can
@@ -1756,8 +1761,35 @@ Every change is one statement with its values sent separately, in a transaction;
 **One window**): the root pages as tabs, the page tree with its icons on the left (hidden pages grey, switched-off
 ones marked *off*), and the page's furni as a grid with an info box for the one selected: a large icon, its name,
 class name and offer, and the price in credits, duckets or diamonds (*LTD* marks a limited series, *+* a bundle).
-The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles), the furni names from
-`items_base`.
+As in the client, every tile shows its price underneath (credits, then *+* the points on a second line, each with its
+currency icon from the hotel's `images/wallet/<type>.png`, the installer's own while those load) and the HC marker on a
+`club_only` offer. Right-click a selection (or one offer) for **Change price, amount and HC of N offers ...**:
+tick the columns that change (`cost_credits`, `cost_points`, `points_type`, `amount`, `club_only`) and every selected
+offer gets those values in one go, one operation in the catalogue history (so Undo there puts them back).
+**Move N offers to another page ...** opens a page picker (search by name or id): the selection goes to the end of
+the page clicked, as dragging it onto that page in the tree does; tick *Copy instead* to keep them here too. **Copy N offers to a page ...** opens it
+as a copy straight away; a copy may also go on the page it is on. **Copy** (or Ctrl+C) remembers the selection; **Paste N offers here**
+(right-click a page's background, or an offer to put them before it) or Ctrl+V (onto the page of the window under the
+pointer) puts a copy of them there, LTD offers at 0 sold, with Undo. **Sort** sorts the selection by name (A to Z or Z to A, by the name shown: the furni's or
+the chat bubble's) or by price (cheapest or most expensive first: credits, then points), in the places it has on the
+page (the other offers stay); on one offer it sorts the whole page. Undo puts the old order back.
+The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
+(furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
+`icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's
+`c_images/catalogue` the same way, for the page tree and the tabs. A chat style offer (the one `chat_bubbles.catalog_item_id` links to a style, or `chat_style_<n>` without furni) shows its bubble from the Octane client on the server
+(`src/assets/images/chat/chatbubbles`), or `#<n>` while there is none. Its name in the tooltip and the info box is the bubble's
+(`chat_bubbles.name`, else the emulator's own, such as *Chat bubble Dark yellow*), with its style number. **New chat style offer ...** (right-click a page's empty grid or the page) shows the
+chat bubbles a new offer can sell: the client's purchasable built-in styles and the hotel's own `chat_bubbles`, not the
+system ones (staff, bots, Wired ...). A click adds the `chat_style_<n>` offer at the end of the page, without furni and
+at the price set there, and points `chat_bubbles.catalog_item_id` at it (a built-in style gets its row). A style
+another offer sells already cannot be chosen. Publish, then `:update_chat_bubbles` in the hotel. Deleting a chat style offer (or its page) sets that `catalog_item_id`
+back to 0, so the style is no longer sold; players who bought it keep it. The history entry of the delete keeps each offer's style, so
+**Undo** in the Catalogue manager's History points the style back at the offer it brings back (unless another offer
+sells that style by then); undoing that undo clears it again. An undo in Octane's Catalog Studio brings the offer back
+without its link. The furni names come from `items_base`; a furni whose `public_name`
+is only its class name (`wf_trg_cine_skip_camera`) shows the name of the server's FurnitureData.json instead, as the
+game does (read once when the window connects; `items_base` is not changed). A description such as
+`wf_act_move_furni_towards desc` in the game is Habbo's own: its furnidata has no description for most Wired boxes.
 
 A **front page** (layout `frontpage`, `frontpage4`, ...) holds promotions, not furni: it is locked here (no drops;
 its promotions are edited on the Catalogue page). The icons are drawn as the game does, each image pixel on whole
@@ -2396,7 +2428,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 | **Update emulator** | `git pull` in `/var/www/emulator` on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first) and the missing files of its `Assets/` copied into gamedata (see Deploy Assets → Images); settings the new `config.ini.example` has and your `config.ini` lacks are added to it with the example's value (your values stay, a `.bak-<date>` copy is made, see step 4 of the Emulator step); when there are new commits: `build.sh` and a restart. The start script runs the newest `target/*-jar-with-dependencies.jar`, so a new version number is picked up by itself; the result shows old → new version. It also points `items.figuredata.path` at the gamedata layout's FigureData.json (unless you set an `http(s)://` address there; see step 6 of the Octane step). No new commits: nothing is rebuilt, and the emulator restarts only when `config.ini` got new settings or that path changed |
 | **Update Octane** | `git pull` of Octane-Renderer and Octane, both on the branch chosen in **Settings → Repository branches** (a clone on another branch is switched over first), then in both `rm -rf node_modules` and `yarn install` with the repository's `yarn.lock` (immutable: the versions CI tested), then the configuration for the site (keeps AtomCMS' `/client` layout), `yarn build` and a test. The configuration step adds the settings a newer `config.example/` has and your `config/*.jsonc` lack (see step 11) |
 | **Refresh client cache** | `gamedata.version` set to the current Unix time (see the dashboard): every player's client loads the gamedata again at its next start. Also on the dashboard, and done by itself after deploying assets and updating Octane or the emulator |
-| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack, and any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
+| **Sync Octane configuration** | Without a `git pull` or a build: fetches the newest `config.example.jsonc` and `config.example/` of Octane's branch (`git fetch` and `git archive`; the code on the server does not change), adds the settings they have and your `config/*.jsonc` lack (also new fields inside a setting that is an object, such as a new `catalog.links` entry), updates a setting still at a default Octane has since changed (a value an older example had, found in Octane's git history; a value you chose stays), rewrites a comment Octane reworded (when yours is still one an older example had; comments you wrote stay), does the same for `UITexts.jsonc` (new texts come in, texts and comments you never changed take Octane's new wording, texts Octane dropped that you never changed are taken out, in the language it was installed in) and for the values of `client-mode.json`, and adds any file `config.example.jsonc` lists that `config.jsonc` lacks, then copies the configuration to `dist/configuration`, so players get it when they reload the hotel. Your own values, comments and settings stay; a changed file is kept as `.bak-<time>` |
 | **Update Octane CMS** | `git pull` in `/var/www/octane-cms` on the branch chosen in **Settings → Repository branches** (main or dev; a clone on another branch is switched over first), `.env` brought in line with the new `.env.example` (new settings added, this server's paths such as `AVATAR_*` filled in where empty, then checked; see [Octane CMS](#octane-cms)), `npm install`, `npm run build`, a restart of the `octane-cms` service and a test. Octane and the emulator are not touched |
 | **Update AtomCMS** | `git pull` in `/var/www/atomcms`, `composer install`, `php artisan migrate` (an installed AtomCMS only runs the new migrations; its settings and the hotel name stay) and the theme build. Octane is not touched |
 | **Update Traefik** | `docker compose pull` and `up -d` in `/opt/traefik`: the newest `traefik:v3` image, and a restart only when it changed (routes, settings and certificates stay; the players are disconnected for a few seconds). When Docker Hub does not answer nothing is changed, and it says so (also for Gitea and CrowdSec) |
@@ -2581,7 +2613,7 @@ commit `50dd986`.
 
 ### On GitHub
 
-`.github/workflows/ci.yml` tests and builds the program on every push to `main` and on every pull request, on
+`.github/workflows/ci.yml` tests and builds the program on every push to `main` or `dev` and on every pull request, on
 `windows-latest`, `ubuntu-latest` and `macos-latest`, and keeps them as workflow artifacts. The Mac build
 (`source/tools/package-macos.sh`) makes one program for Apple silicon and Intel (`lipo`), puts it in
 `All-in-1 Manager.app` with its icon and `Info.plist`, signs it ad hoc and zips it.

@@ -49,6 +49,36 @@ impl Entity {
     }
 }
 
+/// The key a deleted offer's snapshot gets for the chat style chat_bubbles pointed at it, so undoing the delete points
+/// the style back at it. The Manager's own key: the emulator's snapshots do not have it, and Gson leaves it alone.
+pub const CHAT_STYLE_KEY: &str = "chatStyle";
+
+/// Notes in the snapshot of each offer the chat style it sells ((offer, style) as chat_bubbles links them).
+pub fn mark_chat_styles(snapshot: &mut Snapshot, links: &[(i64, u32)]) {
+    mark(snapshot, CHAT_STYLE_KEY, &links.iter().map(|(offer, style)| (*offer, i64::from(*style))).collect::<Vec<_>>());
+}
+
+/// The key of an offer's snapshot that keeps the habbicon it sold (catalog_items.habbicon_id, which the emulator's
+/// snapshot leaves out), so undoing its deletion sells it again.
+pub const HABBICON_KEY: &str = "habbiconId";
+
+/// Marks the habbicon each offer sells, (offer id, habbicon_id), in its snapshot.
+pub fn mark_habbicons(snapshot: &mut Snapshot, habbicons: &[(i64, i64)]) {
+    mark(snapshot, HABBICON_KEY, habbicons);
+}
+
+fn mark(snapshot: &mut Snapshot, key: &str, links: &[(i64, i64)]) {
+    let Some(map) = snapshot.as_mut() else { return };
+    for (entity, value) in map.iter_mut() {
+        if entity.page || entity.builders {
+            continue;
+        }
+        if let (Some((_, marked)), Some(Value::Object(object))) = (links.iter().find(|(offer, _)| *offer == entity.id), value.as_mut()) {
+            object.insert(key.into(), json!(marked));
+        }
+    }
+}
+
 /// The entities as they were: their snapshot JSON, None when the row did not exist. None as a whole when the database
 /// has no history.
 pub type Snapshot = Option<BTreeMap<Entity, Option<Value>>>;
@@ -418,7 +448,7 @@ fn same(a: Option<&Value>, b: Option<&Value>) -> bool {
 pub fn still_as_left(after: Option<&Value>, now: Option<&Value>) -> bool {
     match (after, now) {
         (None, None) => true,
-        (Some(a), Some(n)) => a.as_object().is_some_and(|a| a.iter().all(|(k, v)| same(Some(v), n.get(k)))),
+        (Some(a), Some(n)) => a.as_object().is_some_and(|a| a.iter().filter(|(k, _)| *k != CHAT_STYLE_KEY && *k != HABBICON_KEY).all(|(k, v)| same(Some(v), n.get(k)))),
         _ => false,
     }
 }
@@ -586,6 +616,30 @@ pub fn undo_statements(database: &str, operation: &Operation) -> Vec<(String, Ve
         inverse.extend(entries(&before, &after));
     }
     let db = quote(database);
+    // A chat style offer that comes back sells its style again, unless another offer took it meanwhile; one that goes
+    // (undoing its return) no longer does.
+    let style = |value: &Option<Value>| value.as_ref().and_then(|v| v.get(CHAT_STYLE_KEY)).and_then(Value::as_i64);
+    for change in operation.entries.iter().filter(|c| !c.entity.page && !c.entity.builders) {
+        match (&change.before, &change.after) {
+            (Some(_), None) => {
+                if let Some(style) = style(&change.before) {
+                    let sql = format!("UPDATE {db}.chat_bubbles SET catalog_item_id = ? WHERE `type` = ? AND catalog_item_id = 0");
+                    statements.push((sql, vec![SqlValue::Int(change.entity.id), SqlValue::Int(style)]));
+                }
+                // A habbicon offer that comes back sells its habbicon again.
+                if let Some(habbicon) = change.before.as_ref().and_then(|v| v.get(HABBICON_KEY)).and_then(Value::as_i64) {
+                    statements.push((format!("UPDATE {db}.catalog_items SET habbicon_id = ? WHERE id = ?"), vec![SqlValue::Int(habbicon), SqlValue::Int(change.entity.id)]));
+                }
+            }
+            (None, Some(_)) => {
+                if let Some(style) = style(&change.after) {
+                    let sql = format!("UPDATE {db}.chat_bubbles SET catalog_item_id = 0 WHERE `type` = ? AND catalog_item_id = ?");
+                    statements.push((sql, vec![SqlValue::Int(style), SqlValue::Int(change.entity.id)]));
+                }
+            }
+            _ => {}
+        }
+    }
     let summary: String = format!("Undo operation #{}", operation.id).chars().take(255).collect();
     statements.push((format!("UPDATE {db}.catalog_manager_state SET revision = revision + 1 WHERE singleton_id = 1"), Vec::new()));
     statements.push((
@@ -671,6 +725,46 @@ mod tests {
         assert_eq!(sql, "DELETE FROM `hotel`.catalog_pages WHERE id = ?");
         let (sql, params) = write_statement("hotel", Entity::page(Catalogue::Normal, 3), Some(&json!({"caption": "x"})));
         assert_eq!(params.len(), sql.matches('?').count());
+    }
+
+    #[test]
+    fn undoing_a_deleted_habbicon_offer_sells_its_habbicon_again() {
+        let offer = Entity::offer(Catalogue::Normal, 15098);
+        let row = json!({"itemIds": "0", "pageId": 439, "catalogName": "toast_flustered", "orderNumber": 70});
+        let mut before: Snapshot = Some(BTreeMap::from([(offer, Some(row))]));
+        mark_habbicons(&mut before, &[(15098, 70)]);
+        let before = before.unwrap();
+        let deleted = BTreeMap::from([(offer, None)]);
+        let operation = Operation { id: 7, revision: 7, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
+        let statements = undo_statements("hotel", &operation);
+        let insert = statements.iter().position(|(sql, _)| sql.starts_with("INSERT INTO `hotel`.catalog_items")).expect("the offer comes back");
+        let set = statements.iter().position(|(sql, _)| sql.contains("SET habbicon_id")).expect("with its habbicon");
+        assert!(set > insert);
+        assert_eq!(statements[set].1, vec![SqlValue::Int(70), SqlValue::Int(15098)]);
+        // The key is no change of the row.
+        assert!(still_as_left(before[&offer].as_ref(), Some(&json!({"itemIds": "0", "pageId": 439, "catalogName": "toast_flustered", "orderNumber": 70}))));
+    }
+
+    #[test]
+    fn undoing_a_deleted_chat_style_offer_links_its_style_again() {
+        let offer = Entity::offer(Catalogue::Normal, 900);
+        let row = json!({"itemIds": "", "pageId": 592, "catalogName": "chat_style_24", "orderNumber": 1});
+        let mut before: Snapshot = Some(BTreeMap::from([(offer, Some(row))]));
+        mark_chat_styles(&mut before, &[(900, 24), (901, 25)]);
+        let before = before.unwrap();
+        assert_eq!(before[&offer].as_ref().unwrap()[CHAT_STYLE_KEY], 24);
+        let deleted = BTreeMap::from([(offer, None)]);
+        let operation = Operation { id: 5, revision: 5, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
+        let statements = undo_statements("hotel", &operation);
+        let link = statements.iter().find(|(sql, _)| sql.contains("chat_bubbles")).expect("the style is pointed at the offer again");
+        assert!(link.0.contains("SET catalog_item_id = ?") && link.0.contains("catalog_item_id = 0"), "only while no other offer took it");
+        assert_eq!(link.1, vec![SqlValue::Int(900), SqlValue::Int(24)]);
+        // Undoing that undo takes the link away again; and the key does not count as a change of the row.
+        let back = Operation { id: 6, entries: parse_changes(&Value::Array(entries(&deleted, &before)).to_string()), ..operation };
+        let unlink = undo_statements("hotel", &back).into_iter().find(|(sql, _)| sql.contains("chat_bubbles")).unwrap();
+        assert!(unlink.0.contains("SET catalog_item_id = 0"));
+        let now = json!({"itemIds": "", "pageId": 592, "catalogName": "chat_style_24", "orderNumber": 1});
+        assert!(still_as_left(before[&offer].as_ref(), Some(&now)));
     }
 
     #[test]

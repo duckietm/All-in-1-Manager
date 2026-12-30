@@ -624,6 +624,168 @@ pub async fn load_offers(session: &SqlSession, database: &str, cat: Catalogue, p
     Ok(rows.iter().map(|row| offer_from_row(row)).collect())
 }
 
+/// The habbicons the offers of a page sell: offer id -> habbicon_id (above 0). Empty where catalog_items has no
+/// habbicon_id column (a database from before habbicons), as the emulator then sells none.
+pub async fn habbicon_ids(session: &SqlSession, database: &str, page_id: i64) -> std::collections::HashMap<i64, i64> {
+    let sql = format!("SELECT id, habbicon_id FROM {} WHERE page_id = ? AND habbicon_id > 0", Catalogue::Normal.items(database));
+    session.select(&sql, vec![SqlValue::Int(page_id)]).await.unwrap_or_default().iter().map(|row| (int(row.first()), int(row.get(1)))).collect()
+}
+
+/// A row of chat_bubbles: a chat style, its name and the offer (catalog_items id) that sells it, 0 when none.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatBubble {
+    pub style: u32,
+    pub name: String,
+    pub offer: i64,
+}
+
+pub fn chat_bubbles_sql(database: &str, with_offer: bool) -> String {
+    let offer = if with_offer { "catalog_item_id" } else { "0" };
+    format!("SELECT `type`, name, {offer} FROM {}.chat_bubbles", quote(database))
+}
+
+/// The hotel's chat styles (chat_bubbles; catalog_item_id is what the emulator reads to sell one). Without that
+/// column, none is sold; without the table, there are none.
+pub async fn chat_bubbles(session: &SqlSession, database: &str) -> Vec<ChatBubble> {
+    let rows = match session.select(&chat_bubbles_sql(database, true), Vec::new()).await {
+        Ok(rows) => rows,
+        Err(_) => session.select(&chat_bubbles_sql(database, false), Vec::new()).await.unwrap_or_default(),
+    };
+    rows.iter()
+        .filter_map(|row| Some(ChatBubble { style: u32::try_from(int(row.first())).ok()?, name: text(row.get(1)), offer: int(row.get(2)) }))
+        .collect()
+}
+
+/// The built-in chat styles a hotel may sell (the purchasable ones of the client's ui-config), with what their
+/// chat_bubbles row repeats of the emulator's own definition: name, overridable, triggers_talking_furniture. A row for
+/// a built-in style replaces that definition, as chat_styles_catalog.sql does.
+pub const SELLABLE_CHAT_STYLES: &[(u32, &str, bool, bool)] = &[
+    (5, "YELLOW", true, true), (6, "GREEN", true, true), (7, "BLACK", true, true), (9, "ZOMBIE_ARM", true, false),
+    (10, "SKELETON", true, false), (11, "LIGHT_BLUE", true, true), (12, "PINK", true, true), (13, "PURPLE", true, true),
+    (14, "DARK_YELLOW", true, true), (15, "DARK_BLUE", true, true), (16, "HEARTS", true, true), (17, "ROSES", true, true),
+    (18, "UNUSED", true, true), (19, "PIG", true, true), (20, "DOG", true, true), (21, "BLAZE_IT", true, true),
+    (22, "DRAGON", true, true), (24, "BATS", true, false), (25, "MESSENGER", true, false), (26, "STEAMPUNK", true, false),
+    (27, "THUNDER", true, true), (28, "PARROT", false, false), (29, "PIRATE", false, false), (32, "SCARY_THING", true, false),
+    (35, "GOAT", true, false), (36, "SANTA", true, false), (38, "RADIO", true, false),
+];
+
+/// Points the chat style at the offer that sells it; a style without a chat_bubbles row gets one.
+pub fn link_chat_style_sql(database: &str) -> String {
+    format!(
+        "INSERT INTO {}.chat_bubbles (`type`, name, permission, overridable, triggers_talking_furniture, catalog_item_id) \
+         VALUES (?, ?, '', ?, ?, ?) ON DUPLICATE KEY UPDATE catalog_item_id = VALUES(catalog_item_id)",
+        quote(database)
+    )
+}
+
+/// The chat styles chat_bubbles points at these offers: (offer, style), one per chat_bubbles row. None in the Builders
+/// Club warehouse, or when the hotel's chat_bubbles has no catalog_item_id.
+async fn chat_style_links(session: &SqlSession, database: &str, cat: Catalogue, offers: &[i64]) -> Vec<(i64, u32)> {
+    if cat != Catalogue::Normal {
+        return Vec::new();
+    }
+    let mut links = Vec::new();
+    for chunk in offers.chunks(500) {
+        let sql = format!("SELECT catalog_item_id, `type` FROM {}.chat_bubbles WHERE catalog_item_id IN ({})", quote(database), vec!["?"; chunk.len()].join(", "));
+        let Ok(rows) = session.select(&sql, chunk.iter().map(|id| SqlValue::Int(*id)).collect()).await else { return Vec::new() };
+        links.extend(rows.iter().filter_map(|row| Some((int(row.first()), u32::try_from(int(row.get(1))).ok()?))));
+    }
+    links
+}
+
+/// The habbicons these offers sell: (offer id, habbicon_id). Empty without the column.
+async fn habbicon_links(session: &SqlSession, database: &str, cat: Catalogue, offers: &[i64]) -> Vec<(i64, i64)> {
+    if cat != Catalogue::Normal {
+        return Vec::new();
+    }
+    let mut links = Vec::new();
+    for chunk in offers.chunks(500) {
+        let sql = format!("SELECT id, habbicon_id FROM {} WHERE habbicon_id > 0 AND id IN ({})", cat.items(database), vec!["?"; chunk.len()].join(", "));
+        let Ok(rows) = session.select(&sql, chunk.iter().map(|id| SqlValue::Int(*id)).collect()).await else { return Vec::new() };
+        links.extend(rows.iter().map(|row| (int(row.first()), int(row.get(1)))));
+    }
+    links
+}
+
+/// The statements that clear the links of deleted offers: one per chat_bubbles row, so each changes one row.
+fn unlink_statements(database: &str, links: &[(i64, u32)]) -> Vec<(String, Vec<SqlValue>)> {
+    let sql = format!("UPDATE {}.chat_bubbles SET catalog_item_id = 0 WHERE `type` = ? AND catalog_item_id = ?", quote(database));
+    links.iter().map(|(offer, style)| (sql.clone(), vec![SqlValue::Int((*style).into()), SqlValue::Int(*offer)])).collect()
+}
+
+/// A new offer on the page that sells the chat style: `chat_style_<style>` without furni, at the end of the page,
+/// linked to the style in chat_bubbles (`name`, `overridable` and `talking` fill a row the style does not have yet).
+/// Returns the offer's id. When the link fails (a chat_bubbles without catalog_item_id) the offer stays: the error
+/// says so.
+pub async fn new_chat_style_offer(
+    session: &SqlSession,
+    database: &str,
+    page: i64,
+    style: u32,
+    (name, overridable, talking): (&str, bool, bool),
+    (credits, points, points_type): (i64, i64, i64),
+    order: i64,
+) -> Result<i64> {
+    let offer = Offer {
+        page_id: page,
+        catalog_name: format!("chat_style_{style}"),
+        cost_credits: credits,
+        cost_points: points,
+        points_type,
+        amount: 1,
+        order_number: order,
+        offer_id: -1,
+        have_offer: true,
+        ..Offer::default()
+    };
+    let id = save_offer(session, database, Catalogue::Normal, &offer).await?;
+    let link = vec![SqlValue::Int(style.into()), SqlValue::Text(name.to_string()), SqlValue::Int(overridable.into()), SqlValue::Int(talking.into()), SqlValue::Int(id)];
+    if let Err(error) = session.execute(&[(link_chat_style_sql(database), link)]).await {
+        anyhow::bail!("Offer {id} was added, but chat_bubbles could not be pointed at it: {error}");
+    }
+    Ok(id)
+}
+
+/// The habbicons the catalogue sells already: habbicon_id -> the offer that sells it. Empty without the column.
+pub async fn sold_habbicons(session: &SqlSession, database: &str) -> std::collections::HashMap<i64, i64> {
+    let sql = format!("SELECT habbicon_id, id FROM {} WHERE habbicon_id > 0 ORDER BY id", Catalogue::Normal.items(database));
+    let rows = session.select(&sql, Vec::new()).await.unwrap_or_default();
+    let mut sold = std::collections::HashMap::new();
+    for row in &rows {
+        sold.entry(int(row.first())).or_insert(int(row.get(1)));
+    }
+    sold
+}
+
+/// Points an offer at the habbicon it sells.
+pub fn set_habbicon_sql(database: &str) -> String {
+    format!("UPDATE {} SET habbicon_id = ? WHERE id = ?", Catalogue::Normal.items(database))
+}
+
+/// A new offer on the page that sells habbicon `habbicon` (named `name`): item_ids 0, no furni, at the end of the
+/// page. Returns the offer's id. When habbicon_id cannot be set (no such column) the offer is taken out again.
+pub async fn new_habbicon_offer(session: &SqlSession, database: &str, page: i64, habbicon: i64, name: &str, (credits, points, points_type): (i64, i64, i64), order: i64) -> Result<i64> {
+    let offer = Offer {
+        page_id: page,
+        catalog_name: name.to_string(),
+        item_ids: "0".into(),
+        cost_credits: credits,
+        cost_points: points,
+        points_type,
+        amount: 1,
+        order_number: order,
+        offer_id: -1,
+        have_offer: true,
+        ..Offer::default()
+    };
+    let id = save_offer(session, database, Catalogue::Normal, &offer).await?;
+    if let Err(error) = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(habbicon), SqlValue::Int(id)])]).await {
+        let _ = session.execute(&[(format!("DELETE FROM {} WHERE id = ?", Catalogue::Normal.items(database)), vec![SqlValue::Int(id)])]).await;
+        anyhow::bail!("catalog_items has no habbicon_id this emulator sells habbicons by: {error}");
+    }
+    Ok(id)
+}
+
 /// Saves the page; a new one (id 0) is added. Returns its id.
 pub async fn save_page(session: &SqlSession, database: &str, cat: Catalogue, page: &Page) -> Result<i64> {
     if page.id <= 0 {
@@ -664,13 +826,81 @@ async fn save_offer_quietly(session: &SqlSession, database: &str, cat: Catalogue
 /// Deletes the page with its offers, in one transaction. Check [`page_delete_problem`] first.
 pub async fn delete_page(session: &SqlSession, database: &str, cat: Catalogue, id: i64) -> Result<u64> {
     let offers: Vec<i64> = load_offers(session, database, cat, id).await.map(|o| o.iter().map(|o| o.id).collect()).unwrap_or_default();
-    let snapshot = snapshot_of(session, database, cat, &[id], &offers).await;
-    let statements = vec![
+    let links = chat_style_links(session, database, cat, &offers).await;
+    let mut snapshot = snapshot_of(session, database, cat, &[id], &offers).await;
+    journal::mark_chat_styles(&mut snapshot, &links);
+    journal::mark_habbicons(&mut snapshot, &habbicon_links(session, database, cat, &offers).await);
+    let mut statements = vec![
         (format!("DELETE FROM {} WHERE page_id = ?", cat.items(database)), vec![SqlValue::Int(id)]),
         (format!("DELETE FROM {} WHERE id = ?", cat.pages(database)), vec![SqlValue::Int(id)]),
     ];
-    let changed = session.execute(&statements).await?.0;
+    statements.extend(unlink_statements(database, &links));
+    let changed = session.execute(&statements).await?.0.saturating_sub(links.len() as u64);
     record(session, database, &format!("Deleted page #{id} with {} offers", offers.len()), snapshot).await;
+    Ok(changed)
+}
+
+/// What changes in every offer of a selection at once: each Some column gets that value, the others stay.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OfferChange {
+    pub cost_credits: Option<i64>,
+    pub cost_points: Option<i64>,
+    pub points_type: Option<i64>,
+    pub amount: Option<i64>,
+    pub club_only: Option<bool>,
+}
+
+impl OfferChange {
+    pub fn is_empty(&self) -> bool {
+        *self == OfferChange::default()
+    }
+
+    /// Why it cannot be written, or None: the rules of the offer editor for these columns.
+    pub fn problem(&self) -> Option<RowProblem> {
+        if let Some(amount) = self.amount.filter(|a| !(1..=10_000).contains(a)) {
+            return Some(RowProblem::OfferAmount(amount));
+        }
+        if self.cost_credits.is_some_and(|v| v < 0) || self.cost_points.is_some_and(|v| v < 0) {
+            return Some(RowProblem::OfferNegativePrice);
+        }
+        None
+    }
+}
+
+/// The UPDATE of [`change_offers`] for `count` offers (catalog_items: the Builders Club's have no price), or None when
+/// nothing changes.
+pub fn change_offers_sql(database: &str, change: &OfferChange, ids: &[i64]) -> Option<(String, Vec<SqlValue>)> {
+    let mut sets: Vec<&str> = Vec::new();
+    let mut params = Vec::new();
+    for (column, value) in [("cost_credits", change.cost_credits), ("cost_points", change.cost_points), ("points_type", change.points_type), ("amount", change.amount)] {
+        if let Some(value) = value {
+            sets.push(column);
+            params.push(SqlValue::Int(value));
+        }
+    }
+    if let Some(club) = change.club_only {
+        sets.push("club_only");
+        params.push(flag_value(club));
+    }
+    if sets.is_empty() || ids.is_empty() {
+        return None;
+    }
+    params.extend(ids.iter().map(|id| SqlValue::Int(*id)));
+    let sets: Vec<String> = sets.iter().map(|c| format!("{c} = ?")).collect();
+    let marks = vec!["?"; ids.len()].join(", ");
+    Some((format!("UPDATE {} SET {} WHERE id IN ({marks})", Catalogue::Normal.items(database), sets.join(", ")), params))
+}
+
+/// Writes the change to every offer of `ids` in one statement, recorded in the history as one operation. Returns the
+/// offers changed.
+pub async fn change_offers(session: &SqlSession, database: &str, ids: &[i64], change: &OfferChange) -> Result<u64> {
+    if let Some(problem) = change.problem() {
+        return Err(ServerError(format!("{problem:?}")).into());
+    }
+    let Some(statement) = change_offers_sql(database, change, ids) else { return Ok(0) };
+    let snapshot = snapshot_of(session, database, Catalogue::Normal, &[], ids).await;
+    let changed = session.execute(&[statement]).await?.0;
+    record(session, database, &format!("Changed {} offers", ids.len()), snapshot).await;
     Ok(changed)
 }
 
@@ -705,6 +935,13 @@ pub enum RowProblem {
 /// (`catalog_items` or `catalog_pages`, also for the `_bc` tables); `id` is the row's own id; `pages` every page of
 /// its catalogue.
 pub fn row_problem(table: &str, id: i64, row: &[(String, Option<String>)], pages: &[Page]) -> Option<RowProblem> {
+    row_problem_of(table, id, row, pages, false)
+}
+
+/// [`row_problem`], for an offer that sells something other than furni when `sells_no_furni` (a chat style that
+/// chat_bubbles links to it). Such an offer, a `chat_style_<n>` offer and a habbicon (habbicon_id above 0) may have an
+/// empty item_ids, as the emulator sells them without furni.
+pub fn row_problem_of(table: &str, id: i64, row: &[(String, Option<String>)], pages: &[Page], sells_no_furni: bool) -> Option<RowProblem> {
     let get = |name: &str| row.iter().find(|(c, _)| c == name).map(|(_, v)| v.clone().unwrap_or_default());
     let number = |name: &str| get(name).and_then(|v| v.trim().parse::<i64>().ok());
     let page_exists = |page: i64| pages.iter().any(|p| p.id == page);
@@ -713,7 +950,12 @@ pub fn row_problem(table: &str, id: i64, row: &[(String, Option<String>)], pages
             if get("catalog_name").is_some_and(|n| n.trim().is_empty()) {
                 return Some(RowProblem::OfferNameEmpty);
             }
-            if get("item_ids").is_some_and(|ids| item_ids(&ids).is_none()) {
+            let no_furni = sells_no_furni
+                || get("catalog_name").is_some_and(|n| n.trim().to_ascii_lowercase().strip_prefix("chat_style_").is_some_and(|s| s.parse::<u32>().is_ok()))
+                || number("habbicon_id").is_some_and(|h| h > 0);
+            // Without furni item_ids is empty, or 0 as the emulator writes it.
+            let ids_wrong = |ids: &str| item_ids(ids).is_none() && !(no_furni && matches!(ids.trim(), "" | "0"));
+            if get("item_ids").is_some_and(|ids| ids_wrong(&ids)) {
                 return Some(RowProblem::OfferItemIds);
             }
             if let Some(amount) = number("amount").filter(|a| !(1..=10_000).contains(a)) {
@@ -1372,9 +1614,13 @@ pub async fn set_offer_order(session: &SqlSession, database: &str, cat: Catalogu
 /// Deletes these offers in one transaction. Leave out offers with limited sales ([`offer_delete_problem`]).
 pub async fn delete_offers(session: &SqlSession, database: &str, cat: Catalogue, ids: &[i64]) -> Result<u64> {
     let sql = format!("DELETE FROM {} WHERE id = ?", cat.items(database));
-    let statements: Vec<_> = ids.iter().map(|id| (sql.clone(), vec![SqlValue::Int(*id)])).collect();
-    let snapshot = snapshot_of(session, database, cat, &[], ids).await;
-    let changed = session.execute(&statements).await?.0;
+    let links = chat_style_links(session, database, cat, ids).await;
+    let mut statements: Vec<_> = ids.iter().map(|id| (sql.clone(), vec![SqlValue::Int(*id)])).collect();
+    statements.extend(unlink_statements(database, &links));
+    let mut snapshot = snapshot_of(session, database, cat, &[], ids).await;
+    journal::mark_chat_styles(&mut snapshot, &links);
+    journal::mark_habbicons(&mut snapshot, &habbicon_links(session, database, cat, ids).await);
+    let changed = session.execute(&statements).await?.0.saturating_sub(links.len() as u64);
     record(session, database, &format!("Deleted {} offers", ids.len()), snapshot).await;
     Ok(changed)
 }
@@ -1788,6 +2034,11 @@ pub fn offers_by_ids_sql(database: &str, cat: Catalogue, count: usize) -> String
 /// Moves `ids` (or, with `copy`, copies of them) onto `page_id` before the offer `before` (None: at the end), and
 /// numbers the page's offers again, in one transaction. The page and the offers are read again first, so what
 /// others changed meanwhile counts. Returns what undoes it.
+/// A new offer like `offer` on `page_id`: a limited series starts again at 0 sold (its numbers are the original's).
+pub fn copy_of(offer: &Offer, page_id: i64) -> Offer {
+    Offer { id: 0, page_id, limited_sells: 0, ..offer.clone() }
+}
+
 pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, ids: &[i64], page_id: i64, before: Option<i64>, copy: bool) -> Result<PlaceUndo> {
     if ids.is_empty() {
         return Ok(PlaceUndo::default());
@@ -1801,11 +2052,18 @@ pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, 
     // In the order they were dragged.
     let dragged: Vec<Offer> = ids.iter().filter_map(|id| dragged.iter().find(|o| o.id == *id).cloned()).collect();
     let mut inserted = Vec::new();
+    // A copy of a habbicon offer sells the same habbicon.
+    let habbicons = if copy { habbicon_links(session, database, cat, ids).await } else { Vec::new() };
     let placed: Vec<i64> = if copy {
         for offer in &dragged {
-            let copy = Offer { id: 0, page_id, ..offer.clone() };
+            let copy = copy_of(offer, page_id);
             match save_offer_quietly(session, database, cat, &copy).await {
-                Ok(id) => inserted.push(id),
+                Ok(id) => {
+                    inserted.push(id);
+                    if let Some((_, habbicon)) = habbicons.iter().find(|(o, _)| *o == offer.id) {
+                        let _ = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(*habbicon), SqlValue::Int(id)])]).await;
+                    }
+                }
                 Err(error) => {
                     let _ = session.execute(&undo_statements(database, cat, &PlaceUndo { inserted, ..PlaceUndo::default() })).await;
                     return Err(error);
@@ -2220,6 +2478,26 @@ pub fn new_club_gift_page(pages: &[Page]) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_limited_offer_starts_at_none_sold() {
+        let ltd = Offer { id: 9, page_id: 3, catalog_name: "rare_dragonlamp".into(), limited_stack: 50, limited_sells: 12, ..Offer::default() };
+        let copy = copy_of(&ltd, 7);
+        assert_eq!((copy.id, copy.page_id, copy.limited_stack, copy.limited_sells), (0, 7, 50, 0));
+        // The INSERT does not write limited_sells either: the column's default (0) is what the copy gets.
+        assert!(!insert_offer_sql("hotel", Catalogue::Normal).contains("limited_sells"));
+    }
+
+    #[test]
+    fn a_selection_changes_only_the_chosen_columns() {
+        let change = OfferChange { cost_credits: Some(5), club_only: Some(true), ..OfferChange::default() };
+        let (sql, params) = change_offers_sql("hotel", &change, &[7, 8]).unwrap();
+        assert_eq!(sql, "UPDATE `hotel`.catalog_items SET cost_credits = ?, club_only = ? WHERE id IN (?, ?)");
+        assert_eq!(params, vec![SqlValue::Int(5), flag_value(true), SqlValue::Int(7), SqlValue::Int(8)]);
+        assert!(change_offers_sql("hotel", &OfferChange::default(), &[7]).is_none());
+        assert_eq!(OfferChange { amount: Some(0), ..OfferChange::default() }.problem(), Some(RowProblem::OfferAmount(0)));
+        assert_eq!(OfferChange { cost_points: Some(-1), ..OfferChange::default() }.problem(), Some(RowProblem::OfferNegativePrice));
+    }
 
     #[test]
     fn club_gifts_follow_the_emulator() {
@@ -2732,6 +3010,14 @@ mod tests {
         assert_eq!(row_problem("catalog_items", 9, &offer(&[]), &pages), None);
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("catalog_name", " ")]), &pages), Some(RowProblem::OfferNameEmpty));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "5;x")]), &pages), Some(RowProblem::OfferItemIds));
+        // Chat styles and habbicons are sold without furni.
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "")]), &pages), Some(RowProblem::OfferItemIds));
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "chat_style_1000")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", ""), ("habbicon_id", "12")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "0"), ("habbicon_id", "70")]), &pages), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "0"), ("habbicon_id", "0")]), &pages), Some(RowProblem::OfferItemIds));
+        assert_eq!(row_problem_of("catalog_items", 9, &offer(&[("item_ids", ""), ("catalog_name", "Bats bubble")]), &pages, true), None);
+        assert_eq!(row_problem("catalog_items", 9, &offer(&[("item_ids", "x"), ("catalog_name", "chat_style_5")]), &pages), Some(RowProblem::OfferItemIds));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("amount", "0")]), &pages), Some(RowProblem::OfferAmount(0)));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("cost_points", "-1")]), &pages), Some(RowProblem::OfferNegativePrice));
         assert_eq!(row_problem("catalog_items", 9, &offer(&[("limited_stack", "2"), ("limited_sells", "5")]), &pages), Some(RowProblem::OfferLimitedBelowSold { size: 2, sold: 5 }));

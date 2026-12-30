@@ -574,7 +574,9 @@ impl<'a> Downloader<'a> {
 
     async fn furnidata(&self) -> Result<String> {
         let xml = self.text(&self.urls.furnidata).await?;
-        let json = crate::furniture_language::xml_to_json(&xml)?;
+        let mut json = crate::furniture_language::xml_to_json(&xml)?;
+        // Habbo's "<class> name" / "<class> desc" placeholders (most Wired boxes): nothing rather than that text in the game.
+        crate::asset_sync::blank_placeholders(&mut json);
         let count = ["roomitemtypes", "wallitemtypes"]
             .iter()
             .map(|s| json[s]["furnitype"].as_array().map_or(0, Vec::len))

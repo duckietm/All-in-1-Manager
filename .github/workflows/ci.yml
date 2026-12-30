@@ -1,12 +1,12 @@
 name: CI
 
-# Tests and builds the installer on Windows, Linux and macOS on every pull request and push to main, and keeps the
-# release binaries as workflow artifacts.
+# Tests and builds the installer on Windows, Linux and macOS on every pull request and push to main or dev, and keeps
+# the release binaries as workflow artifacts.
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
 
 # One run per branch: a new push cancels the run of the push before it, which is answering a question nobody asks any

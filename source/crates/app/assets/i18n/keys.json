@@ -501,6 +501,7 @@
   "Chain",
   "Change nothing.",
   "Change price, amount and HC ...",
+  "Change price, amount and HC of the {count} habbicon offers ...",
   "Change price, amount and HC of {count} offers ...",
   "Change the firewall rules",
   "Change the language",

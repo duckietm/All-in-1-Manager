@@ -501,6 +501,7 @@
   "Chain": "Reeks",
   "Change nothing.": "Niets wijzigen.",
   "Change price, amount and HC ...": "Prijs, aantal en HC wijzigen ...",
+  "Change price, amount and HC of the {count} habbicon offers ...": "Prijs, aantal en HC van de {count} habbicon-aanbiedingen wijzigen ...",
   "Change price, amount and HC of {count} offers ...": "Prijs, aantal en HC van {count} aanbiedingen wijzigen ...",
   "Change the firewall rules": "De firewallregels wijzigen",
   "Change the language": "De taal wijzigen",

@@ -2745,6 +2745,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
         }
         let paste = paste_ids(s).filter(|_| !is_front_page(&page));
         let chat_style = s.cat == Catalogue::Normal && !s.sample;
+        let habbicons = habbicon_offers(s, page_id);
         if paste.is_some() || chat_style {
             area_response.context_menu(|ui| {
                 if let Some(ids) = &paste {
@@ -2759,6 +2760,10 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                 }
                 if chat_style && ui.button(t("New habbicon offer ...")).clicked() {
                     actions.push(Action::OpenHabbiconPicker(page_id));
+                    ui.close_menu();
+                }
+                if chat_style && !habbicons.is_empty() && ui.button(tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())])).clicked() {
+                    actions.push(Action::OpenOfferChange { ids: habbicons.clone(), page: page_id });
                     ui.close_menu();
                 }
             });
@@ -3533,6 +3538,10 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     if s.cat == Catalogue::Normal && !s.sample {
         pick(ui, t("New chat style offer ..."), Action::OpenChatStylePicker(id));
         pick(ui, t("New habbicon offer ..."), Action::OpenHabbiconPicker(id));
+        let habbicons = habbicon_offers(s, id);
+        if !habbicons.is_empty() {
+            pick(ui, &tf("Change price, amount and HC of the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::OpenOfferChange { ids: habbicons, page: id });
+        }
     }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {
         pick(ui, t("Sort the furni by name"), Action::SortByName(id));
@@ -3805,6 +3814,11 @@ fn chat_style_window(ctx: &egui::Context, palette: &Palette, s: &mut State, imag
     if close {
         s.chat_style_picker = None;
     }
+}
+
+/// The offers of a page that sell a habbicon, in the page's order.
+fn habbicon_offers(s: &State, page: i64) -> Vec<i64> {
+    s.offers.get(&page).map(|o| o.iter().map(|o| o.id).filter(|id| s.habbicons.contains_key(id)).collect()).unwrap_or_default()
 }
 
 /// The habbicon picker of a page: the price, a search, and the hotel's habbicons.
@@ -4581,6 +4595,15 @@ mod tests {
         s.keep_fetched("gone.png".into(), fetch_outcome(Err(aio_remote::server::NoSuchFile("no such file".into()).into())), now);
         s.keep_fetched("huge.png".into(), fetch_outcome(Ok(None)), now);
         assert!(!s.may_fetch("gone.png", now + FETCH_RETRY) && !s.may_fetch("huge.png", now + FETCH_RETRY));
+    }
+
+    #[test]
+    fn a_page_lists_its_habbicon_offers_in_order() {
+        let mut s = State::default();
+        s.offers.insert(4, [3, 1, 2, 7].map(|id| Offer { id, page_id: 4, ..Offer::default() }).to_vec());
+        s.habbicons = Arc::new(HashMap::from([(2, 29), (3, 70), (9, 28)]));
+        assert_eq!(habbicon_offers(&s, 4), [3, 2]);
+        assert!(habbicon_offers(&s, 5).is_empty());
     }
 
     #[test]

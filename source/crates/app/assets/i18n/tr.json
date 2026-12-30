@@ -501,6 +501,7 @@
   "Chain": "Zincir",
   "Change nothing.": "Hiçbir şeyi değiştirme.",
   "Change price, amount and HC ...": "Fiyatı, miktarı ve HC'yi değiştir ...",
+  "Change price, amount and HC of the {count} habbicon offers ...": "{count} habbicon teklifinin fiyatını, miktarını ve HC'sini değiştir ...",
   "Change price, amount and HC of {count} offers ...": "{count} teklifin fiyatını, miktarını ve HC'sini değiştir ...",
   "Change the firewall rules": "Güvenlik duvarı kurallarını değiştir",
   "Change the language": "Dili değiştir",

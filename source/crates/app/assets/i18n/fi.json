@@ -501,6 +501,7 @@
   "Chain": "Ketju",
   "Change nothing.": "Älä muuta mitään.",
   "Change price, amount and HC ...": "Muuta hintaa, määrää ja HC:tä ...",
+  "Change price, amount and HC of the {count} habbicon offers ...": "Muuta {count} habbicon-tarjouksen hintaa, määrää ja HC:tä ...",
   "Change price, amount and HC of {count} offers ...": "Muuta {count} tarjouksen hintaa, määrää ja HC:tä ...",
   "Change the firewall rules": "Muuta palomuurin sääntöjä",
   "Change the language": "Vaihda kieli",

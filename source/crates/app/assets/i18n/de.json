@@ -501,6 +501,7 @@
   "Chain": "Kette",
   "Change nothing.": "Nichts ändern.",
   "Change price, amount and HC ...": "Preis, Anzahl und HC ändern ...",
+  "Change price, amount and HC of the {count} habbicon offers ...": "Preis, Menge und HC der {count} Habbicon-Angebote ändern ...",
   "Change price, amount and HC of {count} offers ...": "Preis, Anzahl und HC von {count} Angeboten ändern ...",
   "Change the firewall rules": "Die Firewall-Regeln ändern",
   "Change the language": "Sprache ändern",

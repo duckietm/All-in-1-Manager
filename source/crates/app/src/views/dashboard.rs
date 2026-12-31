@@ -510,7 +510,7 @@ fn camera_line(ui: &mut egui::Ui, palette: &Palette, shared: &Shared, camera: &a
     });
 }
 
-/// This program's version, what GitHub has (up to date, or a newer one), and the links to its home on GitHub.
+/// This program's version, and what GitHub has: up to date, or a newer one with a link to its download page.
 fn manager_version(ui: &mut egui::Ui, palette: &Palette) {
     use crate::update;
     ui.horizontal(|ui| {
@@ -518,8 +518,10 @@ fn manager_version(ui: &mut egui::Ui, palette: &Palette) {
         ui.label(RichText::new(tf("All-in-1 Manager {version}", &[("version", update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
         match update::newest_seen() {
             Some(Some(newest)) if update::is_newer(&newest) => {
-                chip(ui, &tf("VERSION {version} AVAILABLE", &[("version", &newest)]), palette.warning_back, palette.warning_text)
-                    .on_hover_text(t("Releases has the download."));
+                chip(ui, &tf("VERSION {version} AVAILABLE", &[("version", &newest)]), palette.warning_back, palette.warning_text);
+                if ui.link(RichText::new(t("Download page")).size(12.0)).clicked() {
+                    crate::gui::open_url(&update::download_page());
+                }
             }
             Some(Some(_)) => {
                 chip(ui, t("UP TO DATE"), palette.success_back, palette.success_text)
@@ -528,9 +530,6 @@ fn manager_version(ui: &mut egui::Ui, palette: &Palette) {
             // No answer from GitHub (yet), or no release there: only the version.
             _ => {}
         }
-        ui.add_space(8.0);
-        // Where the program lives: repository, releases (the download) and issues, as on the other pages.
-        crate::views::about::project_links(ui);
     });
 }
 

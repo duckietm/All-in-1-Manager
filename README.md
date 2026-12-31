@@ -4,6 +4,8 @@ A desktop installer, written in Rust, that sets up a **full hotel server** on an
 machine over SSH. Its home is <https://github.com/Octane-Emulator/All-in-1-Manager>: the
 [releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases) to download, and the
 [issues](https://github.com/Octane-Emulator/All-in-1-Manager/issues) to report a problem.
+The window's footer shows the same on every page: **All-in-1 Manager <version>**, **GitHub**, **Releases** and
+**Report a problem** (the About page has them too).
 
 | Component | Repository |
 |-----------|------------|
@@ -44,8 +46,8 @@ also has **Follow the system**, the default.
 | ![Professional look](public/docs/screenshots/professional.png) | ![Dark](public/docs/screenshots/dashboard-dark.png) |
 
 Under that card the dashboard shows this program's own version (**All-in-1 Manager 2.0.41**), with **UP TO DATE** or
-**VERSION x AVAILABLE** once the startup check has asked GitHub, and the links to
-<https://github.com/Octane-Emulator/All-in-1-Manager>, its releases (the download) and its issues.
+**VERSION x AVAILABLE** and a link to the download page once the startup check has asked GitHub
+(`Octane-Emulator/All-in-1-Manager`); without an answer it shows only the version.
 
 Once you are logged in, the dashboard's **Full server installation** card shows what is on the server: per component
 the build version (the emulator's JAR, Octane's and the renderer's `package.json`), the branch, commit and date of
@@ -156,9 +158,6 @@ root or as a user with sudo rights. Everything else (NGINX, PHP, MariaDB, Java, 
 by the wizard.
 
 ## Install New Server, step by step
-
-Under the steps: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>, its
-releases and its issues (to report a step that fails), as on the other pages.
 
 **Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
 installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
@@ -890,9 +889,6 @@ A new step implements `InstallStep` (`source/crates/app/src/gui/step.rs`) and is
 `Wizard` with its own step list and finish page (and `key_step: false`, see `views/gitea.rs`), plus a sidebar entry in `gui/mod.rs`.
 
 ## Addons
-
-Under the addon buttons: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>,
-its releases and its issues (to ask for an addon or report one that fails), as on the other pages.
 
 **Addons** (in the sidebar under SERVER) opens a menu with one button per addon, for things that go on top of a
 finished server installation. In the Hotel look every button (the addons, the dashboard and Tools) is filled with its
@@ -2316,9 +2312,6 @@ Use it on rooms you may copy.
 
 ## Settings
 
-The last card, **All-in-1 Manager**, shows this program's version and links to its home on GitHub
-(<https://github.com/Octane-Emulator/All-in-1-Manager>), its releases and its issues, as the About page does.
-
 **The dashboard's component list** shows what runs on the server, compared with what is newest: the emulator;
 **Octane and Octane Renderer** as one row (they depend on each other: both versions are shown, the new commits of both
 are counted together, and **Update** updates the renderer first, then Octane, then builds the client); AtomCMS when it is
@@ -2433,9 +2426,6 @@ afterwards so the row shows the new version.
 
 ## Debug
 
-Under the log: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>, its
-releases and its issues (to report what a log shows), as on the other pages.
-
 **Debug** (sidebar, under TOOLS) follows the server's logs live over the login, newest lines at the bottom:
 
 | Log | What it follows |
@@ -2457,9 +2447,6 @@ which is stopped as soon as the SSH channel closes), so nothing keeps running th
 
 ## Tools
 
-At the bottom of the Tools page: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>,
-its releases and its issues, as on About, Settings and the health check.
-
 The sidebar's **TOOLS** section is for running the hotel. The page shows the server tools, and the settings
 backup at the bottom. Without a login the server tools are greyed out, with a **Log in** button above them.
 
@@ -2467,7 +2454,7 @@ backup at the bottom. Without a login the server tools are greyed out, with a **
 
 | Tool | What it does |
 |---|---|
-| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its websocket port: `ws.port` from `emulator_settings`, else from `config.ini`, else 2096), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering where Traefik sends it (127.0.0.1:85, or with a CMS on its own port that port, plus Octane on 127.0.0.1:85/client/; a redirect counts as an answer), disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall, the clock (NTP) and the processor (red without SSSE3/SSE4.1, which the Octane CMS build needs; yellow when the rest of x86-64-v2 is missing; not shown on other architectures). **Camera**: who draws photos, Octane UI's `camera.render.mode` as the hotel serves it (`server` when no file sets it) and the emulator's in `emulator_settings`; red when they differ (the emulator refuses every photo; its **Fix** runs the Camera tool of the client's mode) or when both say `server` but the emulator has none of `camera.render.assets.furniture_dir`, `figure_dir`, `pet_dir` or `room_library` (its **Fix** runs **Camera: server draws**). **Emulator folder**: yellow when it holds what Octane-Emulator does not use, such as Polaris' files after the migration (the same list as **Clean up emulator folder**, with its count and size; its **Fix** runs that tool); left out while Polaris still runs. **Database schema**: the hotel database against every table and column the emulator reads (its schema contract), red with the missing ones (a migration never ran: restart the emulator), and yellow for tables the emulator's own migrations made that it no longer reads. Octane-Emulator carries its contract inside the program, so installing or updating it keeps a copy of that version's `contract.json` and its migrations' table statements in `/var/www/emulator/Emulator/schema/` (for a release from its source on GitHub, for a dev build from `/var/www/emulator-source`); Polaris' comes from its jar. Without that copy (an emulator installed before this, until **Update emulator** runs) the line is left out. A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, Clean up emulator folder, ...), with its usual question and log. Under the lines: this program's version (and a newer one on GitHub, when the startup check found one) with the links to <https://github.com/Octane-Emulator/All-in-1-Manager>, its releases and its issues. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
+| **Health check** | one read-only look at the whole server, as green, yellow and red lines: the emulator (and its websocket port: `ws.port` from `emulator_settings`, else from `config.ini`, else 2096), MariaDB, NGINX, PHP-FPM, Docker, Traefik, Fail2Ban and CrowdSec, the hotel site answering where Traefik sends it (127.0.0.1:85, or with a CMS on its own port that port, plus Octane on 127.0.0.1:85/client/; a redirect counts as an answer), disk (yellow from 80 %, red from 90 %), memory, load against the cores, the https certificate (yellow under 21 days, red under 7), the newest database backup in `/var/backups/all-in-1` (yellow when there is none or it is older than 7 days), pending (security) updates, a reboot the system asks for, the firewall, the clock (NTP) and the processor (red without SSSE3/SSE4.1, which the Octane CMS build needs; yellow when the rest of x86-64-v2 is missing; not shown on other architectures). **Camera**: who draws photos, Octane UI's `camera.render.mode` as the hotel serves it (`server` when no file sets it) and the emulator's in `emulator_settings`; red when they differ (the emulator refuses every photo; its **Fix** runs the Camera tool of the client's mode) or when both say `server` but the emulator has none of `camera.render.assets.furniture_dir`, `figure_dir`, `pet_dir` or `room_library` (its **Fix** runs **Camera: server draws**). **Emulator folder**: yellow when it holds what Octane-Emulator does not use, such as Polaris' files after the migration (the same list as **Clean up emulator folder**, with its count and size; its **Fix** runs that tool); left out while Polaris still runs. **Database schema**: the hotel database against every table and column the emulator reads (its schema contract), red with the missing ones (a migration never ran: restart the emulator), and yellow for tables the emulator's own migrations made that it no longer reads. Octane-Emulator carries its contract inside the program, so installing or updating it keeps a copy of that version's `contract.json` and its migrations' table statements in `/var/www/emulator/Emulator/schema/` (for a release from its source on GitHub, for a dev build from `/var/www/emulator-source`); Polaris' comes from its jar. Without that copy (an emulator installed before this, until **Update emulator** runs) the line is left out. A problem has a **Fix** button that runs the matching tool below (Restart emulator, Create full database backup, Update system, Enable firewall, Clean up emulator folder, ...), with its usual question and log. The check runs when the page opens and on **Check again**; nothing on the server is changed. See [Health check and History](#health-check-and-history) |
 | **Server status** | opens a page with only the live dashboard (**Back to the tools** at the bottom, or click **Tools** in the sidebar), refreshed every 2 seconds while it is on screen: CPU (with load and cores), memory (and swap), network in/out with a graph that scales between B/s, KB/s and MB/s, uptime, emulator running and players online, disks with how full they are, the users logged in on the server (`who`), and the git branch, commit, date and last change of the emulator, Octane, Octane-Renderer (and AtomCMS), with the emulator's JAR version and the Octane / Renderer package versions. The **Versions** panel also has an **Updates** column: when the page opens (and on **Check for updates**) every clone is fetched and the column says `up to date` or `3 new`, with the newest commit in the tooltip. Everything else is read from `/proc` in one short command per sample; nothing is installed on the server |
 | **Emulator & wired** | a live page about the emulator itself, without changing it: its CPU (% of one core and of the server), memory, threads and uptime. **Octane-Emulator**: the CPU of every room shard (`room-shard-N`, which cycle the rooms, their wired included); where the emulator's CPU goes per thread group (rooms and wired, game logic on the `hotel` thread, game connections, database clerks, images, other); and the rooms in the log's `slow room cycle worker= room= took_ms=` warnings and how often a shard `fell behind and dropped cycles` since the last start, with room names, slowest and total time, and the latest warnings. The hotel's own process is the one running in `/var/www/emulator/Emulator`, so a development server's emulator is not mixed in. CPU comes from `/proc/<pid>/task/*/stat`. **Polaris** (before the migration) is shown as before: JVM memory against `-Xmx`, the wired threads (coordinator, shards, heavy-rooms worker), `Slow wired task` warnings, and the full thread names from `jcmd Thread.print`, read only when new threads appear (a thread dump briefly pauses the JVM) |
 | **SSH terminal** | a command line on the server in the window, as the Tools login (root with your key): an xterm-compatible terminal (256 colours and truecolor, UTF-8, the alternate screen), so full-screen programs like `nano`, `vim` and `top` work. The terminal follows the window's size, keeps 5,000 lines of scrollback (wheel or Shift+PgUp), and selecting with the mouse + **Ctrl+Shift+C** copies; **Ctrl+Shift+V**, Shift+Insert or the middle button pastes (bracketed, so a pasted script does not run line by line); right-click has Copy / Paste / Select all / Clear scrollback; Ctrl + / − or **A− / A+** change the text size. The session keeps running while you look at other pages; `exit` ends it, **New session** starts another. Under it is the `ssh` command for an SSH client of your own (OpenSSH needs the key in OpenSSH format, PuTTY the `.ppk`) |

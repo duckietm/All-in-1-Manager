@@ -565,11 +565,6 @@ impl ToolsView {
                         ui.scroll_to_rect(response.response.rect, Some(egui::Align::TOP));
                     }
                 }
-                // This program itself: its version and where it lives (as on About, Settings and the health check).
-                ui.add_space(12.0);
-                ui.separator();
-                widgets::muted(ui, palette, &tf("All-in-1 Manager {version}", &[("version", crate::update::CURRENT_VERSION)]), 12.5);
-                crate::views::about::project_links(ui);
             });
             ui.add_space(18.0);
         });

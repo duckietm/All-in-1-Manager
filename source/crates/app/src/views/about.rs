@@ -33,15 +33,33 @@ impl AboutView {
     }
 }
 
-/// Where the program lives now: its code, releases and issues (also on the Settings page).
+/// The program's GitHub addresses: its home, its releases (the download) and its issues.
+pub fn project_urls() -> [(String, String); 3] {
+    let home = format!("https://github.com/{}", update::REPOSITORY);
+    [
+        (format!("github.com/{}", update::REPOSITORY), home.clone()),
+        (t("Releases").to_string(), update::download_page()),
+        (t("Report a problem").to_string(), format!("{home}/issues")),
+    ]
+}
+
+/// The window's footer, on every page: the version and short links to GitHub. Laid out right to left, so the links
+/// are added in reverse.
+pub fn footer_links(ui: &mut egui::Ui, palette: &Palette) {
+    let [home, releases, issues] = project_urls();
+    for (label, url) in [(t("Report a problem").to_string(), issues.1), (releases.0, releases.1), ("GitHub".to_string(), home.1)] {
+        if ui.link(RichText::new(label).size(12.0)).on_hover_text(&url).clicked() {
+            crate::gui::open_url(&url);
+        }
+        ui.add_space(6.0);
+    }
+    ui.label(RichText::new(tf("All-in-1 Manager {version}", &[("version", update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
+}
+
+/// Where the program lives now: its code, releases and issues.
 pub fn project_links(ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        let home = format!("https://github.com/{}", update::REPOSITORY);
-        for (label, url) in [
-            (format!("github.com/{}", update::REPOSITORY), home.clone()),
-            (t("Releases").to_string(), update::download_page()),
-            (t("Report a problem").to_string(), format!("{home}/issues")),
-        ] {
+        for (label, url) in project_urls() {
             if ui.link(RichText::new(label).size(12.5)).on_hover_text(&url).clicked() {
                 crate::gui::open_url(&url);
             }

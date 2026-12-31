@@ -399,16 +399,6 @@ impl Wizard {
                 });
             });
         });
-        // Install New Server only: the program's version and where it lives, to download it or report a problem.
-        if self.has_key_step {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(crate::i18n::tf("All-in-1 Manager {version}", &[("version", crate::update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
-                ui.add_space(8.0);
-                crate::views::about::project_links(ui);
-            });
-        }
         action
     }
 

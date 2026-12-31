@@ -928,6 +928,10 @@ impl App {
                             ),
                         };
                         ui.label(RichText::new(text).size(12.0).color(palette.muted));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("·").size(12.0).color(palette.subtle));
+                        ui.add_space(10.0);
+                        crate::views::about::footer_links(ui, palette);
                     });
                 });
             });

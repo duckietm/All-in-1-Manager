@@ -165,13 +165,5 @@ pub fn grid(ui: &mut egui::Ui, palette: &Palette, entries: &[Entry], height: f32
 /// The Addons page.
 pub fn show(ui: &mut egui::Ui, palette: &Palette) -> Option<Page> {
     ui.add_space(4.0);
-    let clicked = grid(ui, palette, &entries(), 140.0, palette.surface);
-    // The program's version and where it lives, to ask for an addon or report one that fails (as on the other pages).
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(crate::i18n::tf("All-in-1 Manager {version}", &[("version", crate::update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
-        ui.add_space(8.0);
-        crate::views::about::project_links(ui);
-    });
-    clicked
+    grid(ui, palette, &entries(), 140.0, palette.surface)
 }

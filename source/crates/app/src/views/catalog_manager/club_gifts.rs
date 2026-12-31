@@ -363,13 +363,9 @@ impl Ctl {
             return;
         }
         self.with(generation, |s| s.busy = true);
-        let mut failed = None;
-        for offer in &changed {
-            if let Err(error) = catalog_admin::save_offer(&session, &database, Catalogue::Normal, offer).await {
-                failed = Some(error.to_string());
-                break;
-            }
-        }
+        // All in one transaction: saved together or not at all.
+        let summary = format!("Saved {} club gifts", changed.len());
+        let failed = catalog_admin::update_offers(&session, &database, Catalogue::Normal, &changed, &summary).await.err().map(|e| e.to_string());
         self.with(generation, |s| {
             s.busy = false;
             s.unpublished = true;
@@ -564,7 +560,8 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
             }
         });
     }
-    let taken: Vec<String> = gifts.iter().map(|g| g.offer.item_ids.clone()).collect();
+    // The furni that are a gift already, parsed once (not once per furni shown, each frame).
+    let taken: std::collections::HashSet<i64> = gifts.iter().flat_map(|g| catalog_admin::item_ids(&g.offer.item_ids).unwrap_or_default()).collect();
 
     // Adding.
     ui.add_space(14.0);
@@ -588,7 +585,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
         return;
     }
     // Every furni found at once, but the ones that are a gift already.
-    let free: Vec<Furni> = results.iter().filter(|f| !taken.iter().any(|ids| catalog_admin::item_ids(ids).unwrap_or_default().contains(&f.id))).cloned().collect();
+    let free: Vec<Furni> = results.iter().filter(|f| !taken.contains(&f.id)).cloned().collect();
     ui.horizontal(|ui| {
         widgets::muted(ui, palette, &tf("{count} furni found.", &[("count", &results.len().to_string())]), 12.0);
         if ui.add_enabled(ready && !free.is_empty(), small(&tf("Add all found ({count})", &[("count", &free.len().to_string())]))).on_hover_text(t("Adds every furni found that is not a gift yet, at once.")).clicked() {
@@ -605,7 +602,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
                 ui.label(RichText::new(name).size(13.0));
                 widgets::muted(ui, palette, &format!("{} · #{}", furni.item_name, furni.id), 11.5);
             });
-            let already = taken.iter().any(|ids| catalog_admin::item_ids(ids).unwrap_or_default().contains(&furni.id));
+            let already = taken.contains(&furni.id);
             if already {
                 widgets::muted(ui, palette, t("Already a gift"), 12.0);
             } else if ui.add_enabled(ready, small(t("Add"))).clicked() {
@@ -617,10 +614,10 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
 
 /// The club furni window: a grid of every `hc` furni (hc_chr, hc2_..., hcsohva ...) with its icon and name; a click ticks one, and **Add** makes the
 /// ticked ones gifts. Furni that already is a gift is shown, greyed out.
-fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut FrontImages, taken: &[String], actions: &mut Vec<Action>) {
+fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut FrontImages, taken: &std::collections::HashSet<i64>, actions: &mut Vec<Action>) {
     let ready = s.session.is_some() && !s.busy;
     let Some(picker) = s.gifts_tab.picker.as_mut() else { return };
-    let is_gift = |id: i64| taken.iter().any(|ids| catalog_admin::item_ids(ids).unwrap_or_default().contains(&id));
+    let is_gift = |id: i64| taken.contains(&id);
     let mut open = true;
     let mut close = false;
     egui::Window::new(t("Choose HC furni"))

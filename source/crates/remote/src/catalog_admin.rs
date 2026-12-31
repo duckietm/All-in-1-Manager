@@ -814,6 +814,21 @@ pub async fn save_offer(session: &SqlSession, database: &str, cat: Catalogue, of
     Ok(id)
 }
 
+/// Saves offers that are there already (id > 0), in one transaction with one history row: the club gifts saved
+/// together were some 12 round trips and a history row each.
+pub async fn update_offers(session: &SqlSession, database: &str, cat: Catalogue, offers: &[Offer], summary: &str) -> Result<u64> {
+    let offers: Vec<&Offer> = offers.iter().filter(|o| o.id > 0).collect();
+    if offers.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
+    let snapshot = snapshot_of(session, database, cat, &[], &ids).await;
+    let statements: Vec<_> = offers.iter().map(|o| (update_offer_sql(database, cat), update_offer_params(o, cat))).collect();
+    let changed = session.execute(&statements).await?.0;
+    record(session, database, summary, snapshot).await;
+    Ok(changed)
+}
+
 /// [`save_offer`] without a history row: for changes that write one row for all they do.
 async fn save_offer_quietly(session: &SqlSession, database: &str, cat: Catalogue, offer: &Offer) -> Result<i64> {
     if offer.id <= 0 {
@@ -821,6 +836,46 @@ async fn save_offer_quietly(session: &SqlSession, database: &str, cat: Catalogue
     }
     session.execute(&[(update_offer_sql(database, cat), update_offer_params(offer, cat))]).await?;
     Ok(offer.id)
+}
+
+/// Inserts new offers (with a habbicon link where `habbicons` gives one, by index) without a history record of their
+/// own, and returns their ids. With the shared id sequence every id is reserved at once and every row goes in one
+/// transaction: a drop of 300 furni was some 2000 round trips one by one. Without it (AUTO_INCREMENT) one at a time,
+/// and what went in is taken out again when one fails.
+async fn insert_offers_quietly(session: &SqlSession, database: &str, cat: Catalogue, offers: &[Offer], habbicons: &[Option<i64>]) -> Result<Vec<i64>> {
+    if offers.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(first) = journal::reserve_ids(session, database, cat, false, offers.len()).await {
+        let ids: Vec<i64> = (0..offers.len()).map(|i| first + i as i64).collect();
+        let mut statements = Vec::with_capacity(offers.len());
+        for (i, offer) in offers.iter().enumerate() {
+            let mut params = insert_offer_params(offer, cat);
+            params.insert(0, SqlValue::Int(ids[i]));
+            statements.push((with_id(&insert_offer_sql(database, cat)), params));
+            if let Some(Some(habbicon)) = habbicons.get(i) {
+                statements.push((set_habbicon_sql(database), vec![SqlValue::Int(*habbicon), SqlValue::Int(ids[i])]));
+            }
+        }
+        session.execute(&statements).await?;
+        return Ok(ids);
+    }
+    let mut inserted = Vec::new();
+    for (i, offer) in offers.iter().enumerate() {
+        match session.execute(&[(insert_offer_sql(database, cat), insert_offer_params(offer, cat))]).await {
+            Ok((_, id)) => {
+                inserted.push(id as i64);
+                if let Some(Some(habbicon)) = habbicons.get(i) {
+                    let _ = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(*habbicon), SqlValue::Int(id as i64)])]).await;
+                }
+            }
+            Err(error) => {
+                let _ = session.execute(&undo_statements(database, cat, &PlaceUndo { inserted, ..PlaceUndo::default() })).await;
+                return Err(error);
+            }
+        }
+    }
+    Ok(inserted)
 }
 
 /// Deletes the page with its offers, in one transaction. Check [`page_delete_problem`] first.
@@ -2055,21 +2110,9 @@ pub async fn place_offers(session: &SqlSession, database: &str, cat: Catalogue, 
     // A copy of a habbicon offer sells the same habbicon.
     let habbicons = if copy { habbicon_links(session, database, cat, ids).await } else { Vec::new() };
     let placed: Vec<i64> = if copy {
-        for offer in &dragged {
-            let copy = copy_of(offer, page_id);
-            match save_offer_quietly(session, database, cat, &copy).await {
-                Ok(id) => {
-                    inserted.push(id);
-                    if let Some((_, habbicon)) = habbicons.iter().find(|(o, _)| *o == offer.id) {
-                        let _ = session.execute(&[(set_habbicon_sql(database), vec![SqlValue::Int(*habbicon), SqlValue::Int(id)])]).await;
-                    }
-                }
-                Err(error) => {
-                    let _ = session.execute(&undo_statements(database, cat, &PlaceUndo { inserted, ..PlaceUndo::default() })).await;
-                    return Err(error);
-                }
-            }
-        }
+        let copies: Vec<Offer> = dragged.iter().map(|o| copy_of(o, page_id)).collect();
+        let links: Vec<Option<i64>> = dragged.iter().map(|o| habbicons.iter().find(|(id, _)| *id == o.id).map(|(_, h)| *h)).collect();
+        inserted = insert_offers_quietly(session, database, cat, &copies, &links).await?;
         inserted.clone()
     } else {
         dragged.iter().map(|o| o.id).collect()
@@ -2118,16 +2161,8 @@ pub async fn place_new_furni(
     points: i64,
     points_type: i64,
 ) -> Result<PlaceUndo> {
-    let mut inserted = Vec::new();
-    for offer in offers_for(furni, page_id, &[], credits, points, points_type) {
-        match save_offer_quietly(session, database, cat, &offer).await {
-            Ok(id) => inserted.push(id),
-            Err(error) => {
-                let _ = session.execute(&undo_statements(database, cat, &PlaceUndo { inserted, ..PlaceUndo::default() })).await;
-                return Err(error);
-            }
-        }
-    }
+    let offers = offers_for(furni, page_id, &[], credits, points, points_type);
+    let inserted = insert_offers_quietly(session, database, cat, &offers, &[]).await?;
     let mut snapshot = journal::has_history(session, database).await.then(Default::default);
     add_new(&mut snapshot, inserted.iter().map(|id| Entity::offer(cat, *id)));
     record(session, database, &format!("Gave {} furni an offer on page #{page_id}", inserted.len()), snapshot).await;
@@ -2497,6 +2532,59 @@ pub fn new_club_gift_page(pages: &[Page]) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against a real MariaDB (AIO_TEST_MARIADB): new furni dropped on a page, and offers copied with their habbicon,
+    /// go in at once with the id sequence and one by one without it, with the same rows.
+    #[tokio::test]
+    async fn dropped_and_copied_offers_go_in_with_and_without_the_id_sequence() {
+        let Some(session) = crate::sql_session::test_session().await else { return };
+        let plain = |sql: &str| (sql.to_string(), Vec::<SqlValue>::new());
+        for sequence in [true, false] {
+            session
+                .execute(&[
+                    plain("DROP TABLE IF EXISTS catalog_items"),
+                    plain("DROP TABLE IF EXISTS catalog_id_sequences"),
+                    plain(
+                        "CREATE TABLE catalog_items (id INT AUTO_INCREMENT PRIMARY KEY, page_id INT, catalog_name VARCHAR(100), item_ids VARCHAR(100), \
+                         cost_credits INT DEFAULT 0, cost_points INT DEFAULT 0, points_type INT DEFAULT 0, amount INT DEFAULT 1, limited_stack INT DEFAULT 0, \
+                         limited_sells INT DEFAULT 0, order_number INT DEFAULT 1, offer_id INT DEFAULT -1, club_only ENUM('0','1') DEFAULT '0', \
+                         have_offer ENUM('0','1') DEFAULT '1', extradata VARCHAR(100) DEFAULT '', habbicon_id INT DEFAULT 0)",
+                    ),
+                ])
+                .await
+                .unwrap();
+            if sequence {
+                session
+                    .execute(&[
+                        plain("CREATE TABLE catalog_id_sequences (entity_type VARCHAR(10), catalog_type VARCHAR(10), next_id INT)"),
+                        plain("INSERT INTO catalog_id_sequences VALUES ('OFFER', 'NORMAL', 1)"),
+                    ])
+                    .await
+                    .unwrap();
+            }
+            let db = "aio_batch";
+            let furni: Vec<Furni> = (0..120).map(|i| Furni { id: 1000 + i, item_name: format!("chair_{i}"), ..Furni::default() }).collect();
+            let undo = place_new_furni(&session, db, Catalogue::Normal, &furni, 5, None, 3, 0, 0).await.unwrap();
+            assert_eq!(undo.inserted.len(), 120, "sequence: {sequence}");
+            let rows = session.select("SELECT id, catalog_name, item_ids, cost_credits, order_number FROM catalog_items WHERE page_id = 5 ORDER BY order_number", vec![]).await.unwrap();
+            assert_eq!(rows.len(), 120);
+            assert_eq!(rows[0][1], SqlValue::Text("chair_0".into()));
+            assert_eq!(rows[119][2], SqlValue::Text("1119".into()));
+            assert_eq!(rows[7][3], SqlValue::Int(3));
+            // The first offer sells a habbicon; its copy on page 6 sells it too.
+            session.execute(&[("UPDATE catalog_items SET habbicon_id = 29 WHERE id = ?".into(), vec![SqlValue::Int(undo.inserted[0])])]).await.unwrap();
+            let copied = place_offers(&session, db, Catalogue::Normal, &undo.inserted[..3], 6, None, true).await.unwrap();
+            assert_eq!(copied.inserted.len(), 3);
+            let copies = session.select("SELECT catalog_name, habbicon_id FROM catalog_items WHERE page_id = 6 ORDER BY order_number", vec![]).await.unwrap();
+            assert_eq!(copies.iter().map(|r| r[0].clone()).collect::<Vec<_>>(), ["chair_0", "chair_1", "chair_2"].map(|n| SqlValue::Text(n.into())));
+            assert_eq!(copies[0][1], SqlValue::Int(29));
+            assert_eq!(copies[1][1], SqlValue::Int(0));
+            // Undo takes the copies away again.
+            undo_place(&session, db, Catalogue::Normal, &copied).await.unwrap();
+            assert!(session.select("SELECT id FROM catalog_items WHERE page_id = 6", vec![]).await.unwrap().is_empty());
+        }
+        session.execute(&[plain("DROP TABLE catalog_items"), plain("DROP TABLE IF EXISTS catalog_id_sequences")]).await.unwrap();
+    }
 
     #[test]
     fn a_copied_limited_offer_starts_at_none_sold() {

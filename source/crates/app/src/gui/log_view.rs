@@ -72,7 +72,7 @@ impl LogLines {
 }
 
 /// The lines a log view shows at most.
-const VIEW_LINES: usize = 2000;
+const VIEW_LINES: usize = 500;
 
 /// Per log: when "Copied 3 lines" was shown, so the label goes back after 2 seconds.
 #[derive(Clone, Copy, Default)]
@@ -191,8 +191,9 @@ mod tests {
         assert_eq!(log.lines().len(), 5000, "Copy log and History keep all of it");
         let text = log.text().to_string();
         assert_eq!(text.lines().count(), VIEW_LINES + 1);
-        assert!(text.starts_with("... 3000 earlier lines"));
-        assert_eq!(text.lines().nth(1), Some("line 3000"));
+        let first = 5000 - VIEW_LINES;
+        assert!(text.starts_with(&format!("... {first} earlier lines")));
+        assert_eq!(text.lines().nth(1), Some(format!("line {first}").as_str()));
         assert!(text.ends_with("line 4999"));
         let mut short = LogLines::default();
         short.push("one");

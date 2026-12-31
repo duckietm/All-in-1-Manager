@@ -610,7 +610,8 @@ impl CatalogRipView {
             let ctx = shared.ctx.clone();
             let log = move |line: &str| {
                 log_state.lock().log.push(line);
-                ctx.request_repaint();
+                // Lines that come together are drawn together (see gui::step::LOG_REDRAW).
+                ctx.request_repaint_after(crate::gui::step::LOG_REDRAW);
             };
             let dialogs = shared.dialogs.clone();
             let ask = move |question: String| -> futures::future::BoxFuture<'static, bool> {

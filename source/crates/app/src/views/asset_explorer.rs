@@ -185,7 +185,8 @@ impl Pane {
             "{folders} folders, {files} files ({size})",
             &[("folders", &folders.to_string()), ("files", &files.len().to_string()), ("size", &bytes(size))],
         );
-        let selected = self.selected_items().len();
+        // Counted, not copied: this runs every frame, and Ctrl+A in a furniture folder selects thousands.
+        let selected = self.selected.iter().filter(|&&i| self.items.get(i).is_some_and(|item| !item.is_parent)).count();
         if selected > 1 {
             text += &tf(" · {count} selected", &[("count", &selected.to_string())]);
         }
@@ -1650,8 +1651,11 @@ impl View for AssetExplorerView {
         for action in actions {
             self.act(action, shared);
         }
-        if egui::DragAndDrop::has_payload_of_type::<DragPayload>(&ctx) || busy {
+        if egui::DragAndDrop::has_payload_of_type::<DragPayload>(&ctx) {
             ctx.request_repaint();
+        } else if busy {
+            // The progress asks for a draw on each update; this only keeps the spinner turning in between.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 

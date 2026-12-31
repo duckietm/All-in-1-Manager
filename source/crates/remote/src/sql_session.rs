@@ -462,6 +462,10 @@ pub struct SqlSession {
     opts: Opts,
     user: String,
     server_version: String,
+    /// Whether the browse connection's sql_mode has NO_BACKSLASH_ESCAPES (how text is quoted when statements are sent
+    /// as one batch), read once: it was one more round trip on every change.
+    /// 0: not read yet, 1: no, 2: yes.
+    no_backslash: std::sync::atomic::AtomicU8,
     // Last, so the connections close before the tunnel.
     _forward: PortForward,
 }
@@ -622,6 +626,7 @@ impl SqlSession {
             opts,
             user: user.to_string(),
             server_version: clean_server_version(&version.unwrap_or_default()),
+            no_backslash: std::sync::atomic::AtomicU8::new(0),
             _forward: forward,
         })
     }
@@ -698,19 +703,30 @@ impl SqlSession {
         Ok(conn.affected_rows())
     }
 
-    /// Deletes the rows with these primary keys in one transaction.
+    /// Deletes the rows with these primary keys in one transaction, sent in batches (not one round trip per row).
     pub async fn delete_rows(&self, database: &str, table: &str, keys: &[Vec<KeyPart>]) -> Result<u64> {
-        let mut conn = self.browse.lock().await;
-        let mut transaction = conn.start_transaction(TxOpts::default()).await?;
-        let mut deleted = 0;
-        for key in keys {
-            let columns: Vec<&str> = key.iter().map(|(c, _)| c.as_str()).collect();
-            let params: Vec<Value> = key.iter().map(|(_, v)| v.to_param()).collect();
-            transaction.exec_drop(delete_row_with(database, table, &columns, false), params).await?;
-            deleted += transaction.affected_rows();
+        let statements: Vec<(String, Vec<SqlValue>)> = keys
+            .iter()
+            .map(|key| {
+                let columns: Vec<&str> = key.iter().map(|(c, _)| c.as_str()).collect();
+                (delete_row_with(database, table, &columns, false), key.iter().map(|(_, v)| v.clone()).collect())
+            })
+            .collect();
+        Ok(self.execute(&statements).await?.0)
+    }
+
+    /// Whether text literals must be written without backslash escapes (the connection's sql_mode), read once.
+    async fn no_backslash(&self, transaction: &mut mysql_async::Transaction<'_>) -> Result<bool> {
+        use std::sync::atomic::Ordering;
+        match self.no_backslash.load(Ordering::Relaxed) {
+            1 => return Ok(false),
+            2 => return Ok(true),
+            _ => {}
         }
-        transaction.commit().await?;
-        Ok(deleted)
+        let mode: Option<String> = transaction.query_first("SELECT @@SESSION.sql_mode").await?;
+        let known = mode.unwrap_or_default().contains("NO_BACKSLASH_ESCAPES");
+        self.no_backslash.store(if known { 2 } else { 1 }, Ordering::Relaxed);
+        Ok(known)
     }
 
     /// Runs one query with `?` parameters on the browse connection and returns its rows. Text comes back as
@@ -733,8 +749,7 @@ impl SqlSession {
         let mut changed = 0;
         let mut last_id = 0;
         let batched = if statements.len() > 1 {
-            let mode: Option<String> = transaction.query_first("SELECT @@SESSION.sql_mode").await?;
-            let no_backslash = mode.unwrap_or_default().contains("NO_BACKSLASH_ESCAPES");
+            let no_backslash = self.no_backslash(&mut transaction).await?;
             statements.iter().map(|(sql, params)| interpolate(sql, params, no_backslash)).collect::<Option<Vec<String>>>()
         } else {
             None
@@ -779,10 +794,53 @@ impl SqlSession {
 
     /// Like [`SqlSession::execute_linked`], but each statement of `guarded` (its index, and the error when it does
     /// not hold) must change a row: when one changes none, the transaction is rolled back and that error returned.
+    ///
+    /// Statements go to the server in batches (a room import is one statement per furni): a batch ends before a
+    /// statement that uses an id inserted in that same batch, which is only known once the batch has run.
     pub async fn execute_linked_guarded(&self, statements: &[(String, Vec<Linked>)], guarded: &[(usize, &str)]) -> Result<Vec<u64>> {
         let mut conn = self.browse.lock().await;
         let mut transaction = conn.start_transaction(TxOpts::default()).await?;
         let mut ids: Vec<u64> = Vec::with_capacity(statements.len());
+        if statements.len() > 1 {
+            let no_backslash = self.no_backslash(&mut transaction).await?;
+            if let Some(plan) = linked_batches(statements, no_backslash) {
+                {
+                    for (start, end) in plan {
+                        // Filled in now: every id the batch uses was inserted by an earlier batch.
+                        let mut texts = Vec::with_capacity(end - start);
+                        for (sql, params) in &statements[start..end] {
+                            let values: Vec<SqlValue> = params.iter().map(|p| p.resolve(&ids)).collect::<std::result::Result<_, String>>().map_err(ServerError)?;
+                            texts.push(interpolate(sql, &values, no_backslash).ok_or_else(|| ServerError("A statement could not be sent in a batch.".into()))?);
+                        }
+                        let mut failed: Option<String> = None;
+                        for batch in batches(&texts) {
+                            let mut result = transaction.query_iter(batch).await?;
+                            loop {
+                                let index = ids.len();
+                                if failed.is_none() {
+                                    if let Some((_, error)) = guarded.iter().find(|(i, _)| *i == index) {
+                                        if result.affected_rows() == 0 {
+                                            failed = Some(error.to_string());
+                                        }
+                                    }
+                                }
+                                ids.push(result.last_insert_id().unwrap_or(0));
+                                if result.is_empty() {
+                                    break;
+                                }
+                                result.next().await?;
+                            }
+                        }
+                        if let Some(error) = failed {
+                            transaction.rollback().await?;
+                            return Err(ServerError(error).into());
+                        }
+                    }
+                    transaction.commit().await?;
+                    return Ok(ids);
+                }
+            }
+        }
         for (index, (sql, params)) in statements.iter().enumerate() {
             let params: Vec<Value> = params.iter().map(|p| p.resolve(&ids).map(|v| v.to_param())).collect::<std::result::Result<_, String>>().map_err(ServerError)?;
             transaction.exec_drop(sql.as_str(), params).await?;
@@ -932,6 +990,75 @@ fn interpolate(sql: &str, params: &[SqlValue], no_backslash: bool) -> Option<Str
     next.next().is_none().then_some(out)
 }
 
+/// The ids (statement indexes) a parameter uses.
+fn linked_refs(param: &Linked) -> Vec<usize> {
+    match param {
+        Linked::Value(_) => Vec::new(),
+        Linked::InsertId(n) => vec![*n],
+        Linked::Text(template) => {
+            let mut refs = Vec::new();
+            let mut rest = template.as_str();
+            while let Some(start) = rest.find("{#") {
+                let after = &rest[start + 2..];
+                let Some(end) = after.find('}') else { break };
+                if let Ok(n) = after[..end].parse::<usize>() {
+                    refs.push(n);
+                }
+                rest = &after[end + 1..];
+            }
+            refs
+        }
+    }
+}
+
+/// The statements cut into runs (start, end) that can each go to the server at once: a run ends before a statement
+/// that uses an id inserted in that run. None when a statement cannot be written as text (then one at a time).
+fn linked_batches(statements: &[(String, Vec<Linked>)], no_backslash: bool) -> Option<Vec<(usize, usize)>> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for (index, (sql, params)) in statements.iter().enumerate() {
+        if params.iter().flat_map(linked_refs).any(|n| n >= start && n < index) {
+            runs.push((start, index));
+            start = index;
+        }
+        // Text a batch can carry: checked with the ids as placeholders (their value does not change that).
+        let sample: Vec<SqlValue> = params.iter().map(|p| p.resolve(&vec![1; index.max(1)]).unwrap_or(SqlValue::UInt(1))).collect();
+        interpolate(sql, &sample, no_backslash)?;
+    }
+    if start < statements.len() {
+        runs.push((start, statements.len()));
+    }
+    Some(runs)
+}
+
+/// A session on the MariaDB of AIO_TEST_MARIADB (user:password@port), on its database aio_batch, without a tunnel:
+/// for tests of the tools that write the catalogue. None when the variable is not set.
+#[cfg(test)]
+pub(crate) async fn test_session() -> Option<SqlSession> {
+    let target = std::env::var("AIO_TEST_MARIADB").ok()?;
+    let (login, port) = target.rsplit_once('@')?;
+    let (user, password) = login.split_once(':')?;
+    let opts: Opts = OptsBuilder::default()
+        .ip_or_hostname("127.0.0.1")
+        .tcp_port(port.parse().ok()?)
+        .user(Some(user))
+        .pass(Some(password))
+        .db_name(Some("aio_batch"))
+        .prefer_socket(false)
+        .client_found_rows(false)
+        .into();
+    Some(SqlSession {
+        query_id: 0,
+        query: Mutex::new(connect(&opts).await.ok()?),
+        browse: Mutex::new(connect(&opts).await.ok()?),
+        opts,
+        user: user.into(),
+        server_version: String::new(),
+        no_backslash: std::sync::atomic::AtomicU8::new(0),
+        _forward: PortForward { local_port: 0, stop: None },
+    })
+}
+
 /// The statements joined into multi-statement texts of at most [`BATCH_STATEMENTS`] and about [`BATCH_BYTES`].
 fn batches(texts: &[String]) -> Vec<String> {
     let mut batches = Vec::new();
@@ -995,6 +1122,7 @@ mod tests {
             opts: opts.clone(),
             user: user.into(),
             server_version: String::new(),
+            no_backslash: std::sync::atomic::AtomicU8::new(0),
             _forward: PortForward { local_port: 0, stop: None },
         };
         let text = |s: &str| SqlValue::Text(s.into());
@@ -1033,6 +1161,83 @@ mod tests {
         let ten = session.select("SELECT n FROM t WHERE id = 10", vec![]).await.unwrap();
         assert_eq!(ten[0][0], SqlValue::Int(9), "rolled back");
         session.execute(&[("DROP TABLE t".into(), vec![])]).await.unwrap();
+    }
+
+    #[test]
+    fn linked_statements_are_cut_before_one_that_uses_an_id_of_its_run() {
+        let value = |n: i64| Linked::Value(SqlValue::Int(n));
+        let statements: Vec<(String, Vec<Linked>)> = vec![
+            ("INSERT INTO room (n) VALUES (?)".into(), vec![value(1)]),
+            ("INSERT INTO item (room) VALUES (?)".into(), vec![Linked::InsertId(0)]),
+            ("INSERT INTO item (room) VALUES (?)".into(), vec![Linked::InsertId(0)]),
+            ("INSERT INTO wired (item) VALUES (?)".into(), vec![Linked::Text("{#1},{#2}".into())]),
+            ("UPDATE room SET n = ?".into(), vec![value(2)]),
+        ];
+        assert_eq!(linked_batches(&statements, false), Some(vec![(0, 1), (1, 3), (3, 5)]));
+        assert_eq!(linked_refs(&Linked::Text("a {#4} b {#x} {#12}".into())), [4, 12]);
+    }
+
+    /// Against a real MariaDB, like the test above: linked statements in batches insert, link and guard as one by one.
+    #[tokio::test]
+    async fn linked_batches_insert_link_and_roll_back_like_one_by_one() {
+        let Ok(target) = std::env::var("AIO_TEST_MARIADB") else { return };
+        let (login, port) = target.rsplit_once('@').unwrap();
+        let (user, password) = login.split_once(':').unwrap();
+        let opts: Opts = OptsBuilder::default()
+            .ip_or_hostname("127.0.0.1")
+            .tcp_port(port.parse().unwrap())
+            .user(Some(user))
+            .pass(Some(password))
+            .db_name(Some("aio_batch"))
+            .prefer_socket(false)
+            .client_found_rows(false)
+            .into();
+        let session = SqlSession {
+            query_id: 0,
+            query: Mutex::new(connect(&opts).await.unwrap()),
+            browse: Mutex::new(connect(&opts).await.unwrap()),
+            opts: opts.clone(),
+            user: user.into(),
+            server_version: String::new(),
+            no_backslash: std::sync::atomic::AtomicU8::new(0),
+            _forward: PortForward { local_port: 0, stop: None },
+        };
+        let plain = |sql: &str| (sql.to_string(), Vec::<SqlValue>::new());
+        session.execute(&[plain("DROP TABLE IF EXISTS lroom"), plain("DROP TABLE IF EXISTS litem")]).await.unwrap();
+        session
+            .execute(&[
+                plain("CREATE TABLE lroom (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50), items VARCHAR(200) NULL)"),
+                plain("CREATE TABLE litem (id INT AUTO_INCREMENT PRIMARY KEY, room INT, name VARCHAR(50))"),
+            ])
+            .await
+            .unwrap();
+        // A room, 300 furni in it, then the room names its first two furni: three batches.
+        let mut statements: Vec<(String, Vec<Linked>)> = vec![("INSERT INTO lroom (name) VALUES (?)".into(), vec![Linked::Value(SqlValue::Text("it's a room".into()))])];
+        for i in 0..300 {
+            statements.push(("INSERT INTO litem (room, name) VALUES (?, ?)".into(), vec![Linked::InsertId(0), Linked::Value(SqlValue::Text(format!("furni {i}")))]));
+        }
+        statements.push(("UPDATE lroom SET items = ? WHERE id = ?".into(), vec![Linked::Text("{#1};{#2}".into()), Linked::InsertId(0)]));
+        let ids = session.execute_linked_guarded(&statements, &[(301, "the room is gone")]).await.unwrap();
+        assert_eq!(ids.len(), 302);
+        assert!(ids[0] > 0 && ids[1] > 0 && ids[2] == ids[1] + 1 && ids[301] == 0);
+        let room = session.select("SELECT name, items FROM lroom WHERE id = ?", vec![SqlValue::UInt(ids[0])]).await.unwrap();
+        assert_eq!(room[0], [SqlValue::Text("it's a room".into()), SqlValue::Text(format!("{};{}", ids[1], ids[2]))]);
+        let count = session.select("SELECT COUNT(*) FROM litem WHERE room = ?", vec![SqlValue::UInt(ids[0])]).await.unwrap();
+        assert_eq!(count[0][0], SqlValue::Int(300));
+        // A guard that changes no row: everything of the transaction is undone, the error comes back.
+        let guarded: Vec<(String, Vec<Linked>)> = vec![
+            ("INSERT INTO litem (room, name) VALUES (?, ?)".into(), vec![Linked::Value(SqlValue::Int(-1)), Linked::Value(SqlValue::Text("undone".into()))]),
+            ("UPDATE lroom SET name = ? WHERE id = ?".into(), vec![Linked::Value(SqlValue::Text("x".into())), Linked::Value(SqlValue::Int(-5))]),
+            ("INSERT INTO litem (room, name) VALUES (?, ?)".into(), vec![Linked::Value(SqlValue::Int(-1)), Linked::Value(SqlValue::Text("undone too".into()))]),
+        ];
+        let error = session.execute_linked_guarded(&guarded, &[(1, "no such room")]).await.unwrap_err();
+        assert!(error.to_string().contains("no such room"), "{error}");
+        let left = session.select("SELECT COUNT(*) FROM litem WHERE room = -1", vec![]).await.unwrap();
+        assert_eq!(left[0][0], SqlValue::Int(0), "rolled back");
+        // Many rows deleted by key at once.
+        let keys: Vec<Vec<KeyPart>> = (0..250).map(|i| vec![("id".to_string(), SqlValue::UInt(ids[1] + i))]).collect();
+        assert_eq!(session.delete_rows("aio_batch", "litem", &keys).await.unwrap(), 250);
+        session.execute(&[plain("DROP TABLE lroom"), plain("DROP TABLE litem")]).await.unwrap();
     }
 
     #[test]

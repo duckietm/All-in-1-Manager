@@ -60,15 +60,12 @@ pub fn setting_from(row: &[SqlValue]) -> Setting {
 
 /// The groups in the order the window lists them, each with how many keys it holds.
 pub fn groups(settings: &[Setting]) -> Vec<(String, usize)> {
-    let mut groups: Vec<(String, usize)> = Vec::new();
+    // Counted in a sorted map, not by searching a list once per setting (the window does this every frame).
+    let mut groups: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
     for setting in settings {
-        match groups.iter_mut().find(|(name, _)| name == setting.group()) {
-            Some((_, count)) => *count += 1,
-            None => groups.push((setting.group().to_string(), 1)),
-        }
+        *groups.entry(setting.group()).or_default() += 1;
     }
-    groups.sort_by(|a, b| a.0.cmp(&b.0));
-    groups
+    groups.into_iter().map(|(name, count)| (name.to_string(), count)).collect()
 }
 
 /// The index of each setting of one group, or of every group when it is None, that holds `search` in its key, value

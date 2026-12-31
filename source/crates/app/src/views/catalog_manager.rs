@@ -147,7 +147,8 @@ struct State {
     login_visible: bool,
     database: String,
     subtitle: String,
-    pages: Vec<Page>,
+    /// Shared: the front page tab reads it every frame (thousands of pages), so a copy is only a count.
+    pages: Arc<Vec<Page>>,
     /// The Pages tab: which catalogue, the Builders Club pages (None until shown), the search, the heading whose
     /// pages are being sorted (with its catalogue and keys), and the keys chosen last.
     order_cat: Catalogue,
@@ -321,7 +322,7 @@ impl Ctl {
             match loaded {
                 Ok(pages) => {
                     s.status = Status::ok(tf("{count} pages.", &[("count", &pages.len().to_string())]));
-                    s.pages = pages;
+                    s.pages = Arc::new(pages);
                 }
                 Err(error) => s.status = Status::error(error.to_string()),
             }
@@ -346,7 +347,7 @@ impl Ctl {
         let Some((generation, session, database)) = self.session() else { return };
         let (order, caption) = {
             let s = self.lock();
-            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.clone() };
+            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.to_vec() };
             (sorted_pages(&pages, parent, &sort), heading_name(&pages, parent))
         };
         if order.len() < 2 {
@@ -379,7 +380,7 @@ impl Ctl {
         let Some((generation, session, database)) = self.session() else { return };
         let caption = {
             let s = self.lock();
-            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.clone() };
+            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.to_vec() };
             heading_name(&pages, page)
         };
         self.with(generation, |s| s.busy = true);
@@ -731,7 +732,7 @@ impl Ctl {
             }
             match (offers, pages) {
                 (Ok(offers), Ok(pages)) => {
-                    s.pages = pages;
+                    s.pages = Arc::new(pages);
                     s.all_offers = Some(offers);
                     s.duplicates_ticked.clear();
                 }
@@ -2131,7 +2132,7 @@ fn backups(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
 /// The screenshot's front page (`AIO_SCREENSHOT_PAGE=catalogmanager`): four tiles, the second selected.
 fn sample(s: &mut State) {
     let page = |id: i64, caption: &str, save: &str, layout: &str| Page { id, parent_id: -1, caption: caption.into(), caption_save: save.into(), layout: layout.into(), icon_image: 1, visible: true, enabled: true, ..Page::default() };
-    s.pages = vec![page(1, "Front page", "frontpage", "frontpage4"), page(2, "Furni", "furni", "default_3x3"), page(3, "HC", "hc_membership", "vip_buy"), page(4, "Clothes", "clothes", "default_3x3")];
+    s.pages = Arc::new(vec![page(1, "Front page", "frontpage", "frontpage4"), page(2, "Furni", "furni", "default_3x3"), page(3, "HC", "hc_membership", "vip_buy"), page(4, "Clothes", "clothes", "default_3x3")]);
     let slot = |slot_id: i64, caption: &str, image: &str, page_name: &str, expire_timestamp: i64| {
         FeaturedRow::new(Featured { slot_id, caption: caption.into(), image: image.into(), kind: "page_name".into(), expire_timestamp, page_name: page_name.into(), ..Featured::default() })
     };
@@ -2159,8 +2160,8 @@ fn sample(s: &mut State) {
     if tab == "bundles" {
         s.tab = Tab::Bundles;
         let bundle = Page { id: 300, parent_id: 2, caption: "Sunny Café".into(), caption_save: "bundle_sunny_cafe".into(), layout: "single_bundle".into(), visible: true, enabled: true, min_rank: 1, ..Page::default() };
-        s.pages.push(bundle.clone());
-        s.pages.push(Page { id: 301, parent_id: 2, caption: "Dragon Lair".into(), layout: "single_bundle".into(), enabled: true, ..Page::default() });
+        Arc::make_mut(&mut s.pages).push(bundle.clone());
+        Arc::make_mut(&mut s.pages).push(Page { id: 301, parent_id: 2, caption: "Dragon Lair".into(), layout: "single_bundle".into(), enabled: true, ..Page::default() });
         let furni = |id: i64, item: &str, name: &str| catalog_admin::Furni { id, item_name: item.into(), public_name: name.into(), kind: "s".into(), sprite_id: id };
         let offer = Offer { id: 9100, page_id: 300, catalog_name: "bundle_sunny_cafe".into(), item_ids: "@1234:2;230;5001:4".into(), cost_credits: 45, cost_points: 10, points_type: 5, amount: 1, ..Offer::default() };
         let texts = aio_remote::bundle_admin::PageTexts {
@@ -2207,7 +2208,7 @@ fn sample(s: &mut State) {
     }
     if tab == "gifts" || tab == "giftpicker" {
         s.tab = Tab::ClubGifts;
-        s.pages.push(Page { id: 212, parent_id: 3, caption: "Clubcadeaus".into(), caption_save: "club_gifts".into(), layout: "club_gift".into(), visible: true, enabled: true, min_rank: 1, ..Page::default() });
+        Arc::make_mut(&mut s.pages).push(Page { id: 212, parent_id: 3, caption: "Clubcadeaus".into(), caption_save: "club_gifts".into(), layout: "club_gift".into(), visible: true, enabled: true, min_rank: 1, ..Page::default() });
         let furni = |id: i64, item: &str, name: &str| catalog_admin::Furni { id, item_name: item.into(), public_name: name.into(), kind: "s".into(), sprite_id: id };
         let gift = |id: i64, f: catalog_admin::Furni, days: &str, order: i64| {
             let offer = Offer { id, page_id: 212, catalog_name: format!("club_gift_{}", f.item_name), item_ids: f.id.to_string(), amount: 1, order_number: order, club_only: true, extradata: days.into(), ..Offer::default() };

@@ -353,9 +353,9 @@ pub fn achievement_name_problem(name: &str) -> Option<String> {
 
 /// The row has the same values in `columns` as another row (a unique key of the table), or None.
 pub fn duplicate_problem(spec: &TableSpec, row: &Row, others: &[Row], columns: &[&str]) -> Option<String> {
-    let key = |r: &Row| columns.iter().map(|c| r.get(spec, c).trim().to_lowercase()).collect::<Vec<_>>();
-    let mine = key(row);
-    others.iter().any(|other| other.id != row.id && key(other) == mine).then(|| {
+    // Compared case blind without lowercase copies: the editor checks this every frame against every row.
+    let same = |a: &str, b: &str| a.trim().chars().flat_map(char::to_lowercase).eq(b.trim().chars().flat_map(char::to_lowercase));
+    others.iter().any(|other| other.id != row.id && columns.iter().all(|c| same(row.get(spec, c), other.get(spec, c)))).then(|| {
         let values = columns.iter().map(|c| row.get(spec, c).trim().to_string()).collect::<Vec<_>>().join(" / ");
         format!("{values} is there already.")
     })

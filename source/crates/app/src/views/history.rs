@@ -25,6 +25,8 @@ pub struct HistoryView {
     scope: Scope,
     filter: String,
     entries: Vec<Entry>,
+    /// Per entry the text the filter searches, lowercased once at reload (not every frame).
+    haystacks: Vec<String>,
     servers: Vec<String>,
     loaded: Option<Instant>,
     loaded_for: Option<String>,
@@ -40,6 +42,7 @@ impl HistoryView {
             scope: Scope::Current,
             filter: String::new(),
             entries: Vec::new(),
+            haystacks: Vec::new(),
             servers: Vec::new(),
             loaded: None,
             loaded_for: None,
@@ -63,7 +66,16 @@ impl HistoryView {
         let selected_path = self.selected.and_then(|i| self.entries.get(i)).map(|e| e.path.clone());
         self.signature = history::signature();
         self.entries = history::list(server.as_deref());
-        self.servers = history::servers();
+        self.haystacks = self.entries.iter().map(|e| format!("{} {} {} {}", e.title, e.result, e.server, e.outcome.as_str()).to_lowercase()).collect();
+        // Every server's runs were just read for All servers: their names come from those, not from reading all again.
+        self.servers = if server.is_none() {
+            let mut names: Vec<String> = self.entries.iter().map(|e| e.server.clone()).collect();
+            names.sort();
+            names.dedup();
+            names
+        } else {
+            history::servers()
+        };
         self.loaded = Some(Instant::now());
         self.loaded_for = server;
         self.selected = selected_path.and_then(|p| self.entries.iter().position(|e| e.path == p));
@@ -81,17 +93,12 @@ impl HistoryView {
 
     fn visible(&self) -> Vec<usize> {
         let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| {
-                let text = format!("{} {} {} {}", e.title, e.result, e.server, e.outcome.as_str()).to_lowercase();
-                words.iter().all(|w| text.contains(w))
-            })
-            .map(|(i, _)| i)
-            .collect()
+        self.haystacks.iter().enumerate().filter(|(_, text)| words.iter().all(|w| text.contains(w))).map(|(i, _)| i).collect()
     }
 }
+
+/// The height of a run in the list (with the space under it): title, when and took, and the result.
+const ROW_HEIGHT: f32 = 76.0;
 
 fn outcome_chip(ui: &mut egui::Ui, palette: &Palette, outcome: Outcome) {
     let (text, back, fore) = match outcome {
@@ -185,8 +192,10 @@ impl View for HistoryView {
                         );
                         return;
                     }
-                    egui::ScrollArea::vertical().id_salt("history-list").auto_shrink([false, false]).show(ui, |ui| {
-                        for index in visible {
+                    // Rows of one height, so only the ones on screen are laid out (All servers can be 1500 runs).
+                    let spacing = ui.spacing().item_spacing.y;
+                    egui::ScrollArea::vertical().id_salt("history-list").auto_shrink([false, false]).show_rows(ui, ROW_HEIGHT, visible.len(), |ui, rows| {
+                        for &index in &visible[rows] {
                             let entry = &self.entries[index];
                             let selected = self.selected == Some(index);
                             let frame = egui::Frame::new()
@@ -196,6 +205,7 @@ impl View for HistoryView {
                             let response = frame
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
+                                    ui.set_height(ROW_HEIGHT - spacing - 12.0);
                                     ui.horizontal(|ui| {
                                         outcome_chip(ui, palette, entry.outcome);
                                         ui.add_space(6.0);

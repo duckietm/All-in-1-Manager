@@ -597,11 +597,12 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
         }
         Mode::Form => {
             let query = s.search.trim().to_lowercase();
-            let saved = doc.saved_value.clone();
+            // Borrowed, not copied: the saved file can be thousands of settings, and this runs every frame.
+            let saved = doc.saved_value.as_ref();
             let mut edited = false;
             egui::ScrollArea::vertical().id_salt(("client-config-form", doc.loaded.name.clone())).auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(Value::Object(map)) = doc.value.as_mut() {
-                    let saved_map = saved.as_ref().and_then(Value::as_object);
+                    let saved_map = saved.and_then(Value::as_object);
                     let notes = Notes { comments: doc.comments.as_ref(), path: String::new() };
                     edited |= object_rows(ui, palette, map, saved_map, "", &query, 0, &notes);
                     if !query.is_empty() && !map.iter().any(|(k, v)| matches(k, v, &query, "")) {

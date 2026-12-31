@@ -32,6 +32,14 @@ fn plugin_folder() -> PathBuf {
     aio_core::config_dir::directory().join("plugins").join("room-rip")
 }
 
+/// A capture of the list, with its file's time and what the list shows of it.
+struct CaptureEntry {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    capture: RoomCapture,
+    summary: room::CaptureSummary,
+}
+
 fn captures_folder() -> PathBuf {
     plugin_folder().join("captures")
 }
@@ -104,7 +112,9 @@ pub struct RoomRipView {
     furnidata_url: String,
     /// "Read the wired" may double click a box where Open is unknown or gets no answer (it blinks for everyone).
     double_click: bool,
-    captures: Vec<(PathBuf, RoomCapture)>,
+    /// The captures, newest first: each with its file's time and its summary, worked out once. A file whose time did
+    /// not change is not read again (a capture of a big room is megabytes of JSON, and every room entered reloads).
+    captures: Vec<CaptureEntry>,
     imports: Vec<(PathBuf, ImportRecord)>,
     form: Option<Form>,
 }
@@ -130,7 +140,23 @@ impl RoomRipView {
     }
 
     fn reload(&mut self) {
-        self.captures = room::list_captures(&captures_folder());
+        let mut known: std::collections::HashMap<PathBuf, CaptureEntry> = std::mem::take(&mut self.captures).into_iter().map(|e| (e.path.clone(), e)).collect();
+        let mut list: Vec<CaptureEntry> = std::fs::read_dir(captures_folder())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .filter_map(|path| {
+                let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+                match known.remove(&path) {
+                    Some(entry) if entry.modified == modified => Some(entry),
+                    _ => RoomCapture::load(&path).ok().map(|capture| CaptureEntry { summary: capture.summary(), path, modified, capture }),
+                }
+            })
+            .collect();
+        list.sort_by_key(|entry| std::cmp::Reverse(entry.modified));
+        self.captures = list;
         self.imports = std::fs::read_dir(imports_folder())
             .into_iter()
             .flatten()
@@ -341,7 +367,7 @@ impl RoomRipView {
             let log_ctx = ctx.clone();
             let log = move |line: &str| {
                 log_state.lock().log.push(line);
-                log_ctx.request_repaint();
+                log_ctx.request_repaint_after(crate::gui::step::LOG_REDRAW);
             };
             let dialogs = shared.dialogs.clone();
             let ask = move |question: String| -> futures::future::BoxFuture<'static, bool> {
@@ -412,8 +438,7 @@ impl RoomRipView {
                     ui.label(RichText::new(h).size(12.0).strong().color(palette.muted));
                 }
                 ui.end_row();
-                for (index, (_, capture)) in self.captures.iter().enumerate() {
-                    let summary = capture.summary();
+                for (index, CaptureEntry { capture, summary, .. }) in self.captures.iter().enumerate() {
                     ui.label(RichText::new(&summary.name).strong()).on_hover_text(tf("Room {id}, by {owner}", &[("id", &summary.room_id.to_string()), ("owner", &summary.owner)]));
                     ui.label(&capture.hotel);
                     ui.label(tf("{floor} floor, {wall} wall", &[("floor", &summary.floor_items.to_string()), ("wall", &summary.wall_items.to_string())]));
@@ -432,14 +457,14 @@ impl RoomRipView {
             });
         });
         if let Some(index) = open {
-            let (path, capture) = self.captures[index].clone();
+            let (path, capture) = (self.captures[index].path.clone(), self.captures[index].capture.clone());
             let door = capture.door_or_guess().unwrap_or(Door { x: 0, y: 0, dir: 2 });
             self.form = Some(Form { path, owner: String::new(), name: capture.name(), door, capture, include: BTreeSet::new(), category: None });
             self.state.lock().plan = None;
             self.state.lock().banner = None;
         }
         if let Some(index) = delete {
-            let path = self.captures[index].0.clone();
+            let path = self.captures[index].path.clone();
             let _ = std::fs::remove_file(&path);
             if self.form.as_ref().is_some_and(|f| f.path == path) {
                 self.form = None;

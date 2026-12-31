@@ -171,7 +171,16 @@ impl Downloader<'_> {
                             for stem in &stems {
                                 let url = format!("{base}/{stem}.{}", format.extension());
                                 if let Ok(Some(data)) = self.bytes(&url).await {
-                                    if aio_assets::detect(&data) == Some(format) {
+                                    // Recognising a .nitro unpacks it: on a thread for such work, so downloads go on.
+                                    let Ok((data, detected)) = tokio::task::spawn_blocking(move || {
+                                        let detected = aio_assets::detect(&data);
+                                        (data, detected)
+                                    })
+                                    .await
+                                    else {
+                                        continue;
+                                    };
+                                    if detected == Some(format) {
                                         hit = Some((stem.contains('/'), data));
                                         break;
                                     }
@@ -189,9 +198,23 @@ impl Downloader<'_> {
                             let index = ORDER.iter().position(|f| *f == format).unwrap_or(0);
                             preferred.store(index as u8, Ordering::Relaxed);
                             result.by_format[index].fetch_add(1, Ordering::Relaxed);
-                            match aio_assets::to_hab(&name, kind, &data) {
-                                Ok(hab) => {
-                                    if save(&target, &hab).is_ok() {
+                            // Converting (a .swf is drawn into a sprite sheet) and writing on a thread for such work.
+                            let converted = {
+                                let (name, target) = (name.clone(), target.clone());
+                                tokio::task::spawn_blocking(move || {
+                                    let hab = aio_assets::to_hab(&name, kind, &data).map(|hab| save(&target, &hab).is_ok());
+                                    (data, hab)
+                                })
+                                .await
+                            };
+                            let Ok((data, converted)) = converted else {
+                                // The converter stopped on this bundle (a panic): counted, the others go on.
+                                result.counts.failed.fetch_add(1, Ordering::Relaxed);
+                                break;
+                            };
+                            match converted {
+                                Ok(saved) => {
+                                    if saved {
                                         result.counts.new.fetch_add(1, Ordering::Relaxed);
                                     } else {
                                         result.counts.failed.fetch_add(1, Ordering::Relaxed);

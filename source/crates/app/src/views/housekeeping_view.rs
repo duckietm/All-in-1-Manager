@@ -93,17 +93,17 @@ struct State {
     dashboard: Option<hk::Dashboard>,
     /// The numbers came from the emulator (live) rather than the database.
     dashboard_live: bool,
-    online: Option<Vec<hk::OnlinePlayer>>,
-    rooms: Option<Vec<hk::Room>>,
+    online: Option<Arc<Vec<hk::OnlinePlayer>>>,
+    rooms: Option<Arc<Vec<hk::Room>>>,
     room: Option<hk::Room>,
     categories: Vec<(i64, String)>,
     maintenance: Option<hk::MaintenanceState>,
     lockdown: Option<bool>,
-    words: Option<Vec<hk::Word>>,
+    words: Option<Arc<Vec<hk::Word>>>,
     permissions: Option<hk::Permissions>,
-    bans: Option<Vec<hk::Ban>>,
-    tickets: Option<Vec<hk::Ticket>>,
-    sounds: Option<Vec<hk::Sound>>,
+    bans: Option<Arc<Vec<hk::Ban>>>,
+    tickets: Option<Arc<Vec<hk::Ticket>>>,
+    sounds: Option<Arc<Vec<hk::Sound>>>,
     /// The HC payday as edited and as saved, and the latest paydays.
     payday: Option<PaydaySettings>,
     payday_saved: Option<PaydaySettings>,
@@ -369,7 +369,7 @@ impl Ctl {
                 }
             }
             Tab::Online => hk::online(&session, &database).await.map(|list| {
-                self.with(generation, |s| s.online = Some(list));
+                self.with(generation, |s| s.online = Some(Arc::new(list)));
             }).map_err(|e| e.to_string()),
             Tab::Rooms => {
                 if self.lock().categories.is_empty() {
@@ -379,7 +379,7 @@ impl Ctl {
                 }
                 let search = self.lock().inputs.room_search.clone();
                 hk::rooms(&session, &database, &search).await.map(|list| {
-                    self.with(generation, |s| s.rooms = Some(list));
+                    self.with(generation, |s| s.rooms = Some(Arc::new(list)));
                 }).map_err(|e| e.to_string())
             }
             Tab::Hotel => {
@@ -392,21 +392,21 @@ impl Ctl {
                 Ok(())
             }
             Tab::WordFilter => hk::word_filter(&session, &database).await.map(|list| {
-                self.with(generation, |s| s.words = Some(list));
+                self.with(generation, |s| s.words = Some(Arc::new(list)));
             }).map_err(|e| e.to_string()),
             Tab::Permissions => hk::permissions(&session, &database).await.map(|grid| {
                 self.with(generation, |s| s.permissions = Some(grid));
             }).map_err(|e| e.to_string()),
             Tab::Bans => hk::bans(&session, &database).await.map(|list| {
-                self.with(generation, |s| s.bans = Some(list));
+                self.with(generation, |s| s.bans = Some(Arc::new(list)));
             }).map_err(|e| e.to_string()),
             Tab::Support => {
                 let list = self.query(generation, Hk::Tickets).await.map(|m| hk::parse_tickets(&m));
-                self.with(generation, |s| s.tickets = Some(list.unwrap_or_default()));
+                self.with(generation, |s| s.tickets = Some(Arc::new(list.unwrap_or_default())));
                 Ok(())
             }
             Tab::Soundboard => hk::sounds(&session, &database).await.map(|list| {
-                self.with(generation, |s| s.sounds = Some(list));
+                self.with(generation, |s| s.sounds = Some(Arc::new(list)));
             }).map_err(|e| e.to_string()),
             Tab::Club => {
                 let settings = club_admin::load_payday(&session, &database).await;
@@ -561,7 +561,7 @@ impl Ctl {
 
     async fn move_sound(self, index: usize, up: bool) {
         let Some((generation, session, database)) = self.session() else { return };
-        let mut ids: Vec<i64> = self.lock().sounds.iter().flatten().map(|s| s.id).collect();
+        let mut ids: Vec<i64> = self.lock().sounds.iter().flat_map(|l| l.iter()).map(|s| s.id).collect();
         let other = if up { index.checked_sub(1) } else { Some(index + 1).filter(|i| *i < ids.len()) };
         let Some(other) = other else { return };
         ids.swap(index, other);
@@ -1312,7 +1312,7 @@ fn word_filter(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mu
     let Some(list) = s.words.clone() else { return loading(ui, palette) };
     field(ui, &mut s.inputs.word_search, t("Search"), 200.0);
     let search = s.inputs.word_search.trim().to_lowercase();
-    let shown: Vec<hk::Word> = list.into_iter().filter(|w| search.is_empty() || w.word.to_lowercase().contains(&search)).collect();
+    let shown: Vec<&hk::Word> = list.iter().filter(|w| search.is_empty() || w.word.to_lowercase().contains(&search)).collect();
     ui.add_space(4.0);
     table(ui, "hk-words", &[200.0, 160.0, 60.0, 60.0, 70.0, 80.0], &[t("Word"), t("Replacement"), t("Hide"), t("Report"), t("Mute (s)"), ""], shown.len(), |i, row| {
         let w = &shown[i];
@@ -1377,7 +1377,7 @@ fn bans(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     let Some(list) = s.bans.clone() else { return loading(ui, palette) };
     field(ui, &mut s.inputs.ban_search, t("Search player, reason or IP"), 260.0);
     let search = s.inputs.ban_search.trim().to_lowercase();
-    let shown: Vec<hk::Ban> = list.into_iter().filter(|b| search.is_empty() || b.user.to_lowercase().contains(&search) || b.reason.to_lowercase().contains(&search) || b.ip.contains(&search)).collect();
+    let shown: Vec<&hk::Ban> = list.iter().filter(|b| search.is_empty() || b.user.to_lowercase().contains(&search) || b.reason.to_lowercase().contains(&search) || b.ip.contains(&search)).collect();
     widgets::muted(ui, palette, &tf("{count} active bans.", &[("count", &shown.len().to_string())]), 12.0);
     ui.add_space(4.0);
     table(ui, "hk-bans", &[140.0, 80.0, 220.0, 130.0, 110.0, 120.0, 90.0], &[t("Player"), t("Type"), t("Reason"), t("Ends"), t("By"), t("IP"), ""], shown.len(), |i, row| {
@@ -1407,7 +1407,7 @@ fn support(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
         widgets::muted(ui, palette, t("No open tickets."), 12.5);
         return;
     }
-    for ticket in &list {
+    for ticket in list.iter() {
         widgets::card_frame(palette).inner_margin(10).corner_radius(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -1538,7 +1538,7 @@ fn sample(s: &mut State) {
     s.room = Some(hk::Room { id: 12, name: "Welcome Lounge".into(), description: "Say hi!".into(), owner_id: 1, owner: "duckie".into(), users: 14, users_max: 25, state: "open".into(), category: 2, trade_mode: 2, tags: vec!["chill".into()], public: true });
     s.inputs.room_edit = s.room.as_ref().unwrap().settings();
     s.inputs.tags = ["chill".into(), String::new()];
-    s.rooms = Some(vec![s.room.clone().unwrap()]);
+    s.rooms = Some(Arc::new(vec![s.room.clone().unwrap()]));
     s.categories = vec![(1, "Building".into()), (2, "Chat and discussion".into())];
     s.inputs.maintenance_minutes = 5;
     s.maintenance = Some(hk::MaintenanceState::default());

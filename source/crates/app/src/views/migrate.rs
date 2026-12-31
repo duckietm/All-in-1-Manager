@@ -101,7 +101,7 @@ impl MigrateView {
                 let (state, ctx) = (state.clone(), ctx.clone());
                 move |line: &str| {
                     state.lock().log.push(line);
-                    ctx.request_repaint();
+                    ctx.request_repaint_after(crate::gui::step::LOG_REDRAW);
                 }
             };
             let done = {

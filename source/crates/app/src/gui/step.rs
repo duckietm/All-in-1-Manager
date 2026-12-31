@@ -14,6 +14,9 @@ use super::icons::{self, Icon};
 use super::log_view::{self, LogLines};
 use super::theme::Palette;
 use super::widgets::{self, ResultKind};
+
+/// How soon a window draws again after a log line: lines that come within it are drawn together.
+pub const LOG_REDRAW: std::time::Duration = std::time::Duration::from_millis(100);
 use crate::i18n::{t, tf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,10 +101,11 @@ impl StepUi {
         self.ctx.request_repaint();
     }
 
-    /// Adds a log line.
+    /// Adds a log line. The window draws again within 100 ms, not at once: apt, npm or a build print thousands of
+    /// lines, and each draw lays the shown log out again, so lines that come together are drawn together.
     pub fn log(&self, line: &str) {
         self.state().lines.push(line);
-        self.changed();
+        self.ctx.request_repaint_after(LOG_REDRAW);
     }
 
     /// The step's log as the `Log` the remote functions take.

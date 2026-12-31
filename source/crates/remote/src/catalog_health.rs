@@ -154,6 +154,7 @@ pub struct Catalog {
 pub fn problems(cat: Catalogue, catalog: &Catalog, reference: &Reference) -> Vec<Problem> {
     let mut found = Vec::new();
     let pages: HashMap<i64, &Page> = catalog.pages.iter().map(|p| (p.id, p)).collect();
+    let offer_ids: HashSet<i64> = catalog.offers.iter().map(|o| o.id).collect();
     let page_problem = |found: &mut Vec<Problem>, kind: Kind, page: &Page, value: String| {
         found.push(Problem { kind, cat, id: page.id, name: page.caption.clone(), value });
     };
@@ -232,7 +233,7 @@ pub fn problems(cat: Catalogue, catalog: &Catalog, reference: &Reference) -> Vec
                 if let Some(reference) = token.trim().strip_prefix('@') {
                     match crate::bundle_admin::parse(token.trim()).and_then(|e| e.first().copied()) {
                         Some(entry) => {
-                            if !catalog.offers.iter().any(|o| o.id == entry.id()) {
+                            if !offer_ids.contains(&entry.id()) {
                                 problem(Kind::OfferItemMissing, format!("@{}", entry.id()));
                             }
                         }
@@ -328,13 +329,10 @@ pub struct AssetFiles {
     pub icons_found: bool,
 }
 
-impl AssetFiles {
-    /// Whether a folder holds this name, compared in lower case: a server's file system may keep another case than the
-    /// name in items_base.
-    fn holds(files: &HashSet<String>, name: &str) -> bool {
-        let lower = name.to_lowercase();
-        files.iter().any(|f| f.to_lowercase() == lower)
-    }
+/// A folder's names in lower case, to look a name up in it: a server's file system may keep another case than the
+/// name in items_base. Made once per check: comparing every offer with every file was billions of steps.
+fn lowered(files: &HashSet<String>) -> HashSet<String> {
+    files.iter().map(|f| f.to_lowercase()).collect()
 }
 
 /// The furni an offer sells whose bundle or icon the server does not have, one problem per furni: `value` is the file
@@ -342,6 +340,8 @@ impl AssetFiles {
 /// not found reports nothing, so that an unreadable server never looks like an empty hotel.
 pub fn asset_problems(cat: Catalogue, catalog: &Catalog, names: &HashMap<i64, String>, files: &AssetFiles) -> Vec<Problem> {
     let mut found = Vec::new();
+    let furniture = lowered(&files.furniture);
+    let icons = lowered(&files.icons);
     for offer in &catalog.offers {
         let mut problem = |kind: Kind, value: String| {
             found.push(Problem { kind, cat, id: offer.id, name: offer.catalog_name.clone(), value });
@@ -354,13 +354,13 @@ pub fn asset_problems(cat: Catalogue, catalog: &Catalog, names: &HashMap<i64, St
             let Some(id) = token.trim().split(':').next().and_then(|p| p.trim().parse::<i64>().ok()) else { continue };
             let Some(item_name) = names.get(&id) else { continue };
             let bundles = crate::furni_import::bundle_file_names(item_name);
-            if files.furniture_found && !bundles.iter().any(|b| AssetFiles::holds(&files.furniture, b)) {
+            if files.furniture_found && !bundles.iter().any(|b| furniture.contains(&b.to_lowercase())) {
                 if let Some(first) = bundles.first() {
                     problem(Kind::OfferBundleMissing, first.clone());
                 }
             }
             let icon = crate::furni_import::icon_file_name(item_name);
-            if files.icons_found && !AssetFiles::holds(&files.icons, &icon) {
+            if files.icons_found && !icons.contains(&icon.to_lowercase()) {
                 problem(Kind::OfferIconMissing, icon);
             }
         }

@@ -335,7 +335,8 @@ impl GetAssetsView {
             let log_state = state.clone();
             let log = move |line: &str| {
                 log_state.lock().log.push(line);
-                ctx.request_repaint();
+                // Lines that come together are drawn together (see gui::step::LOG_REDRAW).
+                ctx.request_repaint_after(crate::gui::step::LOG_REDRAW);
             };
             let from = if retro_run { retro::folder_url(&retro_urls.furnidata) } else { hotel.domain.to_string() };
             log(&format!("> {from} → {}", habbo_assets::gamedata_folder(&root).display()));

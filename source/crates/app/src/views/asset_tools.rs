@@ -123,7 +123,8 @@ impl AssetToolsView {
             let log_state = state.clone();
             let log = move |line: &str| {
                 log_state.lock().log.push(line);
-                ctx.request_repaint();
+                // Lines that come together are drawn together (see gui::step::LOG_REDRAW).
+                ctx.request_repaint_after(crate::gui::step::LOG_REDRAW);
             };
             let stopped = {
                 let stop = stop.clone();

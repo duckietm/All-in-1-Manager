@@ -126,6 +126,9 @@ struct State {
     /// The order of the duplicate offers (None: as found), and its sort window while open.
     duplicates_sort: Option<Sort<DuplicateKey>>,
     duplicates_sort_open: Option<Sort<DuplicateKey>>,
+    /// The order of the problems in each kind of the health check (None: as found), and its sort window while open.
+    health_sort: Option<Sort<ProblemKey>>,
+    health_sort_open: Option<Sort<ProblemKey>>,
     /// The Backups tab: the backups on the server (None until it is opened) and the label for a new one.
     backups: Option<Vec<CatalogBackup>>,
     /// The History tab: the latest operations (None until it is opened; Some(None) when the database has no history).
@@ -1689,7 +1692,13 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     let page_name = |id: i64| s.pages.iter().find(|p| p.id == id).map(|p| format!("{} #{}", p.caption, p.id)).unwrap_or_else(|| format!("#{id}"));
 
     ui.add_space(6.0);
-    health(ui, palette, s.health.as_deref().unwrap_or(&[]), s.health.is_some(), s.assets_read);
+    let count = s.health.as_ref().map_or(0, |p| p.len());
+    if count > 0 {
+        sort_bar(ui, palette, &mut s.health_sort, &mut s.health_sort_open, ProblemKey::Id, count > 1);
+        let title = tf("Sort {count} problems", &[("count", &count.to_string())]);
+        sort_list_window(ui.ctx(), palette, "catalog-health", &title, &ProblemKey::ALL, &mut s.health_sort, &mut s.health_sort_open);
+    }
+    health(ui, palette, s.health.as_deref().unwrap_or(&[]), s.health.is_some(), s.assets_read, s.health_sort.as_ref());
     ui.add_space(12.0);
     let page_groups = catalog_admin::duplicate_page_groups(&s.pages);
     ui.label(RichText::new(tf("Pages with the same internal name ({count})", &[("count", &page_groups.len().to_string())])).size(14.0).strong());
@@ -1989,7 +1998,49 @@ fn problem_text(problem: &catalog_health::Problem) -> String {
 }
 
 /// The health check: the problems the emulator's own catalogue check finds, in both catalogues.
-fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Problem], ran: bool, assets_read: bool) {
+/// What the health check's problems can be sorted on, inside each kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProblemKey {
+    Catalogue,
+    Id,
+    Name,
+    Value,
+}
+
+impl ProblemKey {
+    const ALL: [ProblemKey; 4] = [ProblemKey::Catalogue, ProblemKey::Id, ProblemKey::Name, ProblemKey::Value];
+
+    fn compare(a: &&catalog_health::Problem, b: &&catalog_health::Problem, key: ProblemKey) -> std::cmp::Ordering {
+        match key {
+            ProblemKey::Catalogue => (a.cat == Catalogue::Builders).cmp(&(b.cat == Catalogue::Builders)),
+            ProblemKey::Id => a.id.cmp(&b.id),
+            ProblemKey::Name => multi_sort::text(&a.name, &b.name),
+            ProblemKey::Value => multi_sort::text(&a.value, &b.value),
+        }
+    }
+}
+
+impl multi_sort::Field for ProblemKey {
+    fn label(self) -> &'static str {
+        match self {
+            ProblemKey::Catalogue => t("Catalogue or Builders Club"),
+            ProblemKey::Id => t("Page or offer id"),
+            ProblemKey::Name => t("Name"),
+            ProblemKey::Value => t("What is wrong (the value)"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            ProblemKey::Catalogue => [t("catalogue first"), t("Builders Club first")],
+            ProblemKey::Id => multi_sort::numeric(),
+            ProblemKey::Name | ProblemKey::Value => multi_sort::alphabetical(),
+        }
+    }
+}
+
+/// `sort`: the order of the problems inside each kind (None: as found).
+fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Problem], ran: bool, assets_read: bool, sort: Option<&Sort<ProblemKey>>) {
     ui.label(RichText::new(tf("Health check ({count})", &[("count", &problems.len().to_string())])).size(14.0).strong());
     widgets::muted(
         ui,
@@ -2012,7 +2063,10 @@ fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Prob
     kinds.sort();
     kinds.dedup();
     for kind in kinds {
-        let these: Vec<&catalog_health::Problem> = problems.iter().filter(|p| p.kind == kind).collect();
+        let mut these: Vec<&catalog_health::Problem> = problems.iter().filter(|p| p.kind == kind).collect();
+        if let Some(sort) = sort {
+            sort.apply(&mut these, ProblemKey::compare);
+        }
         egui::CollapsingHeader::new(RichText::new(format!("{} ({})", kind_title(kind), these.len())).size(13.0).strong())
             .id_salt(("catalog-health", kind.code()))
             .default_open(these.len() <= 8)
@@ -2198,6 +2252,15 @@ mod tests {
         assert_eq!(sorted_groups(&offers, groups.clone(), &sort, &page), [vec![1, 0], vec![3, 2]]);
         let sort = Sort::of(&[(DuplicateKey::CatalogName, false), (DuplicateKey::Id, true)]);
         assert_eq!(sorted_groups(&offers, groups, &sort, &page), [vec![3, 2], vec![1, 0]]);
+    }
+
+    #[test]
+    fn health_problems_sort_inside_their_kind() {
+        let problem = |cat: Catalogue, id: i64, value: &str| catalog_health::Problem { kind: Kind::OfferIconMissing, cat, id, name: String::new(), value: value.into() };
+        let list = [problem(Catalogue::Builders, 1, "b"), problem(Catalogue::Normal, 9, "b"), problem(Catalogue::Normal, 4, "a")];
+        let mut shown: Vec<&catalog_health::Problem> = list.iter().collect();
+        Sort::of(&[(ProblemKey::Catalogue, false), (ProblemKey::Value, true), (ProblemKey::Id, false)]).apply(&mut shown, ProblemKey::compare);
+        assert_eq!(shown.iter().map(|p| p.id).collect::<Vec<_>>(), [9, 4, 1]);
     }
 
     #[test]

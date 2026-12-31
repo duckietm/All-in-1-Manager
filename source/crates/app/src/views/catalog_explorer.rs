@@ -1338,7 +1338,7 @@ impl Ctl {
         let Some((generation, session, database)) = self.session() else { return };
         let (order, caption) = {
             let s = self.lock();
-            (sorted_pages(&s.pages, parent, &sort), s.page(parent).map(|p| p.caption.clone()).unwrap_or_default())
+            (sorted_pages(&s.pages, parent, &sort), s.page(parent).map(|p| p.caption.clone()).unwrap_or_else(|| t("the top level (the tabs)").to_string()))
         };
         if order.len() < 2 {
             return;
@@ -3711,6 +3711,13 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
     if under > 1 {
         pick(ui, &tf("Sort the {count} pages under it on up to 3 keys ...", &[("count", &under.to_string())]), Action::OpenPageSort(id));
     }
+    // On a tab (a page whose parent is no page): sort the tabs themselves.
+    if let Some(top) = s.page(id).map(|p| p.parent_id).filter(|parent| s.page(*parent).is_none()) {
+        let tabs = s.pages.iter().filter(|p| p.parent_id == top && p.id != top).count();
+        if tabs > 1 {
+            pick(ui, &tf("Sort the {count} tabs on up to 3 keys ...", &[("count", &tabs.to_string())]), Action::OpenPageSort(top));
+        }
+    }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {
         pick(ui, t("Sort the furni by name"), Action::SortByName(id));
     }
@@ -3948,7 +3955,7 @@ fn page_sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actio
     let keys = PageKey::of(s.cat);
     let Some((parent, sort)) = s.page_sort_form.as_mut() else { return };
     let parent = *parent;
-    let caption = s.pages.iter().find(|p| p.id == parent).map(|p| p.caption.clone()).unwrap_or_default();
+    let caption = s.pages.iter().find(|p| p.id == parent).map(|p| p.caption.clone()).unwrap_or_else(|| t("the top level (the tabs)").to_string());
     let count = s.pages.iter().filter(|p| p.parent_id == parent && p.id != parent).count();
     let title = tf("Sort the {count} pages under {page}", &[("count", &count.to_string()), ("page", &caption)]);
     match multi_sort::window(ctx, palette, "catalog-pages", &title, t("Sort the pages"), &keys, sort, busy) {

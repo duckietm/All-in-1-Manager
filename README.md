@@ -1887,7 +1887,8 @@ class name, at the price set under the list: credits, points and the points type
 it on up to 3 keys ...** puts the pages under that heading in a new order (their `order_num` 1, 2, 3 ...): page name,
 internal name, page id, layout, icon number, minimum rank, shown or hidden, on or off, or the order now, each A to Z or
 Z to A (low to high or high to low). Undo puts the old order back; Publish shows it in the hotel. Only the pages
-directly under it move, not the pages under those.
+directly under it move, not the pages under those. Right-click a tab and **Sort the N tabs on up to 3 keys ...** sorts the tabs
+themselves the same way (in the Builders Club explorer too).
 
 **Select all found (N)** under the search (or Ctrl+A over the list) selects every furni the search finds, also the
 ones past the first that are shown; drag one of them and all selected furni go along. **Clear** empties the selection;

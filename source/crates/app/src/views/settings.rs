@@ -1321,6 +1321,16 @@ impl SettingsView {
         widgets::card(ui, palette, margin, |ui| self.encryption_card(ui, palette, shared));
         ui.add_space(18.0);
         widgets::card(ui, palette, margin, |ui| self.keys_card(ui, palette, shared));
+        ui.add_space(18.0);
+        widgets::card(ui, palette, margin, |ui| {
+            card_heading(
+                ui,
+                palette,
+                t("All-in-1 Manager"),
+                &tf("Version {version}. Its code, new versions and the place to report a problem:", &[("version", crate::update::CURRENT_VERSION)]),
+            );
+            crate::views::about::project_links(ui);
+        });
     }
 }
 

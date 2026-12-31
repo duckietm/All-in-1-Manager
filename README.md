@@ -2310,6 +2310,9 @@ Use it on rooms you may copy.
 
 ## Settings
 
+The last card, **All-in-1 Manager**, shows this program's version and links to its home on GitHub
+(<https://github.com/Octane-Emulator/All-in-1-Manager>), its releases and its issues, as the About page does.
+
 **The dashboard's component list** shows what runs on the server, compared with what is newest: the emulator;
 **Octane and Octane Renderer** as one row (they depend on each other: both versions are shown, the new commits of both
 are counted together, and **Update** updates the renderer first, then Octane, then builds the client); AtomCMS when it is

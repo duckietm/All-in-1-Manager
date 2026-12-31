@@ -33,6 +33,23 @@ impl AboutView {
     }
 }
 
+/// Where the program lives now: its code, releases and issues (also on the Settings page).
+pub fn project_links(ui: &mut egui::Ui) {
+    ui.horizontal_wrapped(|ui| {
+        let home = format!("https://github.com/{}", update::REPOSITORY);
+        for (label, url) in [
+            (format!("github.com/{}", update::REPOSITORY), home.clone()),
+            (t("Releases").to_string(), update::download_page()),
+            (t("Report a problem").to_string(), format!("{home}/issues")),
+        ] {
+            if ui.link(RichText::new(label).size(12.5)).on_hover_text(&url).clicked() {
+                crate::gui::open_url(&url);
+            }
+            ui.add_space(10.0);
+        }
+    });
+}
+
 impl View for AboutView {
     fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, shared: &Shared) {
         widgets::card(ui, palette, egui::Margin::same(20), |ui| {
@@ -62,20 +79,7 @@ impl View for AboutView {
             ui.add_space(4.0);
             widgets::muted(ui, palette, t("Installs a full hotel server (Octane-Emulator, Octane UI and Octane Renderer) on an Ubuntu Server or Debian machine over SSH."), 13.0);
             ui.add_space(8.0);
-            // Where the program lives now: its code, releases and issues.
-            ui.horizontal_wrapped(|ui| {
-                let home = format!("https://github.com/{}", update::REPOSITORY);
-                for (label, url) in [
-                    (format!("github.com/{}", update::REPOSITORY), home.clone()),
-                    (t("Releases").to_string(), update::download_page()),
-                    (t("Report a problem").to_string(), format!("{home}/issues")),
-                ] {
-                    if ui.link(RichText::new(label).size(12.5)).on_hover_text(&url).clicked() {
-                        crate::gui::open_url(&url);
-                    }
-                    ui.add_space(10.0);
-                }
-            });
+            project_links(ui);
             ui.add_space(12.0);
             ui.label(RichText::new(t("CREDITS")).size(11.0).strong().color(palette.muted));
             for (who, what) in CREDITS {

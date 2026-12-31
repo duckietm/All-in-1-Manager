@@ -51,11 +51,6 @@ pub fn footer_links(ui: &mut egui::Ui, palette: &Palette) {
     add_parts(ui, parts);
 }
 
-/// The same, left to right (the login dialog, which covers the footer).
-pub fn short_links_left_to_right(ui: &mut egui::Ui, palette: &Palette) {
-    add_parts(ui, short_links(palette));
-}
-
 /// The version (no address) and the three links: GitHub, Releases, Report a problem.
 fn short_links(palette: &Palette) -> Vec<(RichText, Option<String>)> {
     let [home, releases, issues] = project_urls();

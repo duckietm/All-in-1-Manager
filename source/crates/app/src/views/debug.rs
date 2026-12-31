@@ -274,12 +274,19 @@ impl View for DebugView {
         }
         ui.add_space(10.0);
 
-        let state_height = 34.0;
+        // The state line, and under it the program's version and links.
+        let state_height = 34.0 + 26.0;
         let height = (ui.available_height() - state_height - 18.0).max(160.0);
         log_view::show(ui, "debug", &mut self.shown, Some(height), "");
         ui.add_space(10.0);
         let color = if self.state_error { palette.warning_text } else { palette.muted };
         ui.add(egui::Label::new(RichText::new(&self.state).size(12.0).color(color)).wrap());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tf("All-in-1 Manager {version}", &[("version", crate::update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
+            ui.add_space(8.0);
+            // Where the program lives, to report what this log shows (as on the other pages).
+            crate::views::about::project_links(ui);
+        });
     }
 
     fn session_changed(&mut self, _shared: &Shared) {

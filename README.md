@@ -2427,6 +2427,9 @@ afterwards so the row shows the new version.
 
 ## Debug
 
+Under the log: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>, its
+releases and its issues (to report what a log shows), as on the other pages.
+
 **Debug** (sidebar, under TOOLS) follows the server's logs live over the login, newest lines at the bottom:
 
 | Log | What it follows |

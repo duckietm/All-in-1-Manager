@@ -448,7 +448,7 @@ mod tests {
         let without = Preview { history: false, ..preview.clone() };
         assert!(!apply_statements("hotel", &without, "x").iter().any(|(s, _)| s.contains(RECORD_TABLE) || s.contains("catalog_manager_history")));
 
-        let operation = Operation { id: 9, revision: 41, actor: String::new(), summary: "merge".into(), source: "SQL".into(), created_at: String::new(), entries: Vec::new() };
+        let operation = Operation { id: 9, revision: 41, actor: String::new(), summary: "merge".into(), source: "SQL".into(), created_at: String::new(), count: 0, loaded: true, entries: Vec::new() };
         let undo = undo_statements("hotel", &operation, &changes, &UndoPlan::Whole);
         assert_eq!(undo[0].0, "UPDATE `hotel`.items_base SET interaction_type = ? WHERE id = ? AND interaction_type = ?");
         assert_eq!(undo[0].1, vec![SqlValue::Text("default".into()), SqlValue::Int(1), SqlValue::Text("dice".into())]);
@@ -503,6 +503,8 @@ mod tests {
             summary: "merge".into(),
             source: "SQL".into(),
             created_at: String::new(),
+            count: 0,
+            loaded: true,
             entries: vec![Change { entity: page, operation: "CREATE".into(), before: None, after: Some(snapshot("New")) }],
         };
         let changes = vec![InteractionChange { item_id: 1, item_name: "dice_master".into(), before: Some("default".into()), after: "dice".into() }];

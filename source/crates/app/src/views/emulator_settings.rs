@@ -25,6 +25,8 @@ use crate::gui::{widgets, Page as AppPage, Request, Shared, View};
 use crate::i18n::{t, tf};
 
 const FIELD_HEIGHT: f32 = 26.0;
+/// The line under a setting's field (its comment, a problem, or what it was).
+const NOTE_HEIGHT: f32 = 18.0;
 const KEY_WIDTH: f32 = 320.0;
 const VALUE_WIDTH: f32 = 240.0;
 
@@ -152,7 +154,11 @@ impl Ctl {
 
     async fn connect(&self, server: Arc<dyn Server>, ask_first: bool, generation: u64) -> bool {
         if server.is_dry_run() {
-            self.with(generation, |s| s.error(t("Dry run: there is no MariaDB to connect to.").into()));
+            // A sample table to look at; nothing can be saved without a database.
+            self.with(generation, |s| {
+                s.loaded(sample_settings(), false);
+                s.subtitle = t("A sample table: the dry run has no database.").into();
+            });
             return false;
         }
         self.with(generation, |s| s.subtitle = t("Looking for the hotel database ...").into());
@@ -491,16 +497,22 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     if shown.is_empty() {
         widgets::muted(ui, palette, t("No setting matches the search."), 12.5);
     }
-    egui::ScrollArea::vertical().id_salt("emulator-settings-rows").auto_shrink([false, false]).show(ui, |ui| {
-        egui::Grid::new("emulator-settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            for index in shown {
-                let (key, comment, stored) = {
-                    let setting = &s.settings[index];
-                    (setting.key.clone(), setting.comment.clone(), setting.value.clone())
-                };
-                let label = ui.add_sized([KEY_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(&key).size(12.5)).truncate());
-                label.on_hover_text(if comment.is_empty() { key.clone() } else { format!("{key}\n{comment}") });
-                let shape = admin::shape(&key, &stored);
+    // Rows of one height (the field and one line under it), so only the ones on screen are drawn: a hotel has some
+    // 600 settings, each with a text box, and typing in one drew them all again.
+    let row_height = FIELD_HEIGHT + NOTE_HEIGHT + ui.spacing().item_spacing.y;
+    // Room under the list for Save and Undo.
+    let list_height = (ui.available_height() - 48.0).max(120.0);
+    egui::ScrollArea::vertical().id_salt("emulator-settings-rows").auto_shrink([false, false]).max_height(list_height).show_rows(ui, row_height, shown.len(), |ui, rows| {
+        for &index in &shown[rows] {
+            let width = ui.available_width();
+            ui.allocate_ui_with_layout(egui::vec2(width, row_height), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                ui.set_min_height(row_height);
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let setting = &s.settings[index];
+                let (key, comment, stored) = (setting.key.as_str(), setting.comment.as_str(), setting.value.as_str());
+                let label = ui.add_sized([KEY_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(key).size(12.5)).truncate());
+                label.on_hover_text(if comment.is_empty() { key.to_string() } else { format!("{key}\n{comment}") });
+                let shape = admin::shape(key, stored);
                 ui.vertical(|ui| {
                     let Some((_, value)) = s.edits.get_mut(index) else { return };
                     // Only a key whose own name says switch, and that holds 0 or 1, gets a tick box: an amount
@@ -514,21 +526,24 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
                     } else {
                         ui.add_sized([VALUE_WIDTH, FIELD_HEIGHT], egui::TextEdit::singleline(value));
                     }
-                    let doubt = (*value != stored).then(|| admin::doubt(&key, &stored, value)).flatten();
+                    // One line under the field (the whole text on hover), so every row has the same height.
+                    let note = |ui: &mut egui::Ui, text: String, color: egui::Color32| {
+                        ui.add(egui::Label::new(RichText::new(&text).size(12.0).color(color)).truncate()).on_hover_text(text);
+                    };
+                    let doubt = (value.as_str() != stored).then(|| admin::doubt(key, stored, value)).flatten();
                     if let Some(problem) = admin::problem(value) {
-                        ui.label(RichText::new(problem).size(12.0).color(palette.error_text));
+                        note(ui, problem.to_string(), palette.error_text);
                     } else if let Some(doubt) = doubt {
                         // A warning, not a refusal: the emulator decides what it accepts, and the save goes through.
-                        ui.label(RichText::new(doubt).size(12.0).color(palette.warning_text));
-                    } else if *value != stored {
-                        widgets::muted(ui, palette, &tf("Was: {value}", &[("value", &stored)]), 12.0);
+                        note(ui, doubt.to_string(), palette.warning_text);
+                    } else if value.as_str() != stored {
+                        note(ui, tf("Was: {value}", &[("value", stored)]), palette.muted);
                     } else if !comment.is_empty() {
-                        widgets::muted(ui, palette, &comment, 12.0);
+                        note(ui, comment.to_string(), palette.muted);
                     }
                 });
-                ui.end_row();
-            }
-        });
+            });
+        }
     });
     ui.add_space(8.0);
     let changed = s.changed().count();
@@ -544,6 +559,23 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
             widgets::muted(ui, palette, &tf("{count} changed.", &[("count", &changed.to_string())]), 12.0);
         }
     });
+}
+
+/// The settings the dry run shows: a few groups, switches, numbers and a long comment.
+fn sample_settings() -> Vec<Setting> {
+    let mut list = Vec::new();
+    for i in 0..300 {
+        let (group, value) = match i % 4 {
+            0 => ("hotel", "1"),
+            1 => ("pathfinder", "250"),
+            2 => ("camera", "http://localhost/camera/"),
+            _ => ("runtime", "0"),
+        };
+        let key = if i % 4 == 0 { format!("{group}.setting_{i}.enabled") } else { format!("{group}.setting_{i}") };
+        let comment = if i % 3 == 0 { "A comment that explains what this setting does, long enough that it would wrap onto a second line when the window is narrow.".to_string() } else { String::new() };
+        list.push(Setting { key, value: value.into(), comment });
+    }
+    list
 }
 
 #[cfg(test)]

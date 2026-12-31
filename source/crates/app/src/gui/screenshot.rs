@@ -107,6 +107,7 @@ impl Screenshot {
                 "status" => Page::ServerStatus,
                 "doctor" => Page::Doctor,
                 "monitor" => Page::EmulatorMonitor,
+                "emulatorsettings" => Page::EmulatorSettings,
                 "terminal" => Page::Terminal,
                 "settings" => Page::Settings,
                 "catalogrip" => Page::CatalogRip,

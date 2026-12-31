@@ -355,6 +355,11 @@ pub struct Operation {
     pub summary: String,
     pub source: String,
     pub created_at: String,
+    /// How many pages and offers it changed.
+    pub count: usize,
+    /// Whether `entries` was read: the list reads only the counts (an operation's changes can be megabytes), and
+    /// the changes of one when it is opened or undone, with [`load_changes`].
+    pub loaded: bool,
     pub entries: Vec<Change>,
 }
 
@@ -405,13 +410,19 @@ pub fn parse_changes(json: &str) -> Vec<Change> {
         .collect()
 }
 
-/// The latest operations of the history, newest first.
+/// The changes of one operation of the history.
+pub async fn load_changes(session: &SqlSession, database: &str, id: i64) -> Result<Vec<Change>> {
+    let rows = session.select(&format!("SELECT changes_json FROM {}.catalog_manager_history WHERE id = ?", quote(database)), vec![SqlValue::Int(id)]).await?;
+    Ok(parse_changes(&text(rows.first().and_then(|r| r.first())).unwrap_or_default()))
+}
+
+/// The latest operations of the history, newest first, without their changes (see [`Operation::loaded`]).
 pub async fn load_history(session: &SqlSession, database: &str, limit: usize) -> Result<Vec<Operation>> {
     let db = quote(database);
     let rows = session
         .select(
             &format!(
-                "SELECT h.id, h.revision, COALESCE(u.username, ''), h.summary, h.source, CAST(h.created_at AS CHAR), h.changes_json \
+                "SELECT h.id, h.revision, COALESCE(u.username, ''), h.summary, h.source, CAST(h.created_at AS CHAR), COALESCE(JSON_LENGTH(h.changes_json), 0) \
                  FROM {db}.catalog_manager_history h LEFT JOIN {db}.users u ON u.id = h.actor_id ORDER BY h.revision DESC, h.id DESC LIMIT ?"
             ),
             vec![SqlValue::Int(limit as i64)],
@@ -426,7 +437,9 @@ pub async fn load_history(session: &SqlSession, database: &str, limit: usize) ->
             summary: text(r.get(3)).unwrap_or_default(),
             source: text(r.get(4)).unwrap_or_default(),
             created_at: text(r.get(5)).unwrap_or_default(),
-            entries: parse_changes(&text(r.get(6)).unwrap_or_default()),
+            count: int(r.get(6)).max(0) as usize,
+            loaded: false,
+            entries: Vec::new(),
         })
         .collect())
 }
@@ -656,6 +669,35 @@ pub fn undo_statements(database: &str, operation: &Operation) -> Vec<(String, Ve
 mod tests {
     use super::*;
 
+    /// Against a real MariaDB (AIO_TEST_MARIADB): the list reads how many changes each operation has, not the
+    /// changes; one operation's changes are read on their own.
+    #[tokio::test]
+    async fn the_history_list_reads_counts_and_one_operation_its_changes() {
+        let Some(session) = crate::sql_session::test_session().await else { return };
+        let plain = |sql: &str| (sql.to_string(), Vec::<SqlValue>::new());
+        let change = |id: i64| serde_json::json!({"catalogType": "NORMAL", "entityType": "OFFER", "entityId": id, "operation": "UPDATE", "beforeJson": "{}", "afterJson": "{}"});
+        let two = Value::Array(vec![change(1), change(2)]).to_string();
+        session
+            .execute(&[
+                plain("DROP TABLE IF EXISTS catalog_manager_history"),
+                plain("DROP TABLE IF EXISTS users"),
+                plain("CREATE TABLE users (id INT PRIMARY KEY, username VARCHAR(50))"),
+                plain(
+                    "CREATE TABLE catalog_manager_history (id INT AUTO_INCREMENT PRIMARY KEY, revision INT, actor_id INT, summary VARCHAR(100), \
+                     source VARCHAR(20), created_at DATETIME DEFAULT CURRENT_TIMESTAMP, changes_json LONGTEXT)",
+                ),
+                ("INSERT INTO catalog_manager_history (revision, actor_id, summary, source, changes_json) VALUES (1, 0, 'two', 'MANAGER', ?)".into(), vec![SqlValue::Text(two)]),
+                plain("INSERT INTO catalog_manager_history (revision, actor_id, summary, source, changes_json) VALUES (2, 0, 'broken', 'MANAGER', 'not json')"),
+            ])
+            .await
+            .unwrap();
+        let history = load_history(&session, "aio_batch", 10).await.unwrap();
+        assert_eq!(history.iter().map(|o| (o.summary.as_str(), o.count, o.loaded, o.entries.len())).collect::<Vec<_>>(), [("broken", 0, false, 0), ("two", 2, false, 0)]);
+        let changes = load_changes(&session, "aio_batch", history[1].id).await.unwrap();
+        assert_eq!(changes.iter().map(|c| c.entity.id).collect::<Vec<_>>(), [1, 2]);
+        assert!(load_changes(&session, "aio_batch", history[0].id).await.unwrap().is_empty());
+    }
+
     fn page_row(caption: &str, order: i64) -> Vec<SqlValue> {
         let mut row = vec![SqlValue::Int(12), SqlValue::Int(-1), SqlValue::Text("rares".into()), SqlValue::Text(caption.into()), SqlValue::Text("default_3x3".into())];
         row.extend([1, 1, 1, order].map(SqlValue::Int));
@@ -735,7 +777,7 @@ mod tests {
         mark_habbicons(&mut before, &[(15098, 70)]);
         let before = before.unwrap();
         let deleted = BTreeMap::from([(offer, None)]);
-        let operation = Operation { id: 7, revision: 7, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
+        let operation = Operation { id: 7, revision: 7, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), count: 0, loaded: true, entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
         let statements = undo_statements("hotel", &operation);
         let insert = statements.iter().position(|(sql, _)| sql.starts_with("INSERT INTO `hotel`.catalog_items")).expect("the offer comes back");
         let set = statements.iter().position(|(sql, _)| sql.contains("SET habbicon_id")).expect("with its habbicon");
@@ -754,7 +796,7 @@ mod tests {
         let before = before.unwrap();
         assert_eq!(before[&offer].as_ref().unwrap()[CHAT_STYLE_KEY], 24);
         let deleted = BTreeMap::from([(offer, None)]);
-        let operation = Operation { id: 5, revision: 5, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
+        let operation = Operation { id: 5, revision: 5, actor: String::new(), summary: String::new(), source: String::new(), created_at: String::new(), count: 0, loaded: true, entries: parse_changes(&Value::Array(entries(&before, &deleted)).to_string()) };
         let statements = undo_statements("hotel", &operation);
         let link = statements.iter().find(|(sql, _)| sql.contains("chat_bubbles")).expect("the style is pointed at the offer again");
         assert!(link.0.contains("SET catalog_item_id = ?") && link.0.contains("catalog_item_id = 0"), "only while no other offer took it");

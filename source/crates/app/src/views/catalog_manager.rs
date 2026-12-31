@@ -90,6 +90,8 @@ struct State {
     merge: merge::MergeTool,
     /// The furni interactions merges changed, by the history revision they were written with (for undo).
     interaction_records: std::collections::BTreeMap<i64, Vec<catalog_merge::InteractionChange>>,
+    /// The history operations whose changes are being read.
+    changes_loading: std::collections::HashSet<i64>,
     tab: Tab,
     /// The front page slots as loaded, and as edited (None until the tab is opened).
     featured: Option<Vec<FeaturedRow>>,
@@ -876,7 +878,28 @@ impl Ctl {
                 }
             }
             match history {
-                Ok(history) => s.history = Some(history),
+                Ok(history) => {
+                    s.history = Some(history);
+                    s.changes_loading.clear();
+                }
+                Err(error) => s.status = Status::error(error.to_string()),
+            }
+        });
+    }
+
+    /// Reads the changes of one operation when it is opened: the list itself reads only how many there are.
+    async fn load_changes(&self, id: i64) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let changes = catalog_journal::load_changes(&session, &database, id).await;
+        self.with(generation, |s| {
+            s.changes_loading.remove(&id);
+            match changes {
+                Ok(changes) => {
+                    if let Some(operation) = s.history.as_mut().and_then(Option::as_mut).and_then(|h| h.iter_mut().find(|o| o.id == id)) {
+                        operation.entries = changes;
+                        operation.loaded = true;
+                    }
+                }
                 Err(error) => s.status = Status::error(error.to_string()),
             }
         });
@@ -896,7 +919,19 @@ impl Ctl {
             let interactions = operation.as_ref().and_then(|o| s.interaction_records.get(&o.revision).cloned()).unwrap_or_default();
             (operation, interactions)
         };
-        let Some(operation) = operation else { return };
+        let Some(mut operation) = operation else { return };
+        if !operation.loaded {
+            match catalog_journal::load_changes(&session, &database, id).await {
+                Ok(changes) => {
+                    operation.entries = changes;
+                    operation.loaded = true;
+                }
+                Err(error) => {
+                    self.with(generation, |s| s.status = Status::error(error.to_string()));
+                    return;
+                }
+            }
+        }
         let plan = match catalog_merge::undo_plan(&session, &database, &operation, &interactions).await {
             Ok(catalog_merge::UndoPlan::Blocked(problem)) => {
                 self.with(generation, |s| s.status = Status::error(tf("Operation #{id} cannot be undone: {problem}", &[("id", &id.to_string()), ("problem", &problem)])));
@@ -1172,6 +1207,8 @@ enum Action {
     DeleteDuplicates,
     LoadBackups,
     LoadHistory,
+    /// Reads the changes of one operation of the history (opened).
+    LoadChanges(i64),
     ExportCatalogue,
     ImportCatalogue,
     ApplyImport,
@@ -1260,6 +1297,7 @@ impl View for CatalogManagerView {
                 Action::DeleteDuplicates => ctl.spawn(|c| c.delete_duplicates()),
                 Action::LoadBackups => ctl.spawn(|c| async move { c.load_backups().await }),
                 Action::LoadHistory => ctl.spawn(|c| async move { c.load_history().await }),
+                Action::LoadChanges(id) => ctl.spawn(move |c| async move { c.load_changes(id).await }),
                 Action::ExportCatalogue => ctl.spawn(|c| c.export_catalogue()),
                 Action::ImportCatalogue => ctl.spawn(|c| c.import_catalogue()),
                 Action::ApplyImport => ctl.spawn(|c| c.apply_import()),
@@ -2411,6 +2449,8 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
         ui.add_space(4.0);
     }
     let blocked = s.records_error.is_some();
+    // The operations opened whose changes are not read yet.
+    let mut opened = Vec::new();
     for operation in history {
         let interactions = s.interaction_records.get(&operation.revision).map(Vec::len).unwrap_or(0);
         widgets::card_frame(palette).inner_margin(8).corner_radius(8).show(ui, |ui| {
@@ -2419,7 +2459,7 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
                 ui.label(RichText::new(format!("#{}", operation.revision)).size(12.5).monospace().color(palette.muted));
                 ui.label(RichText::new(&operation.summary).size(13.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!busy && !blocked && (!operation.entries.is_empty() || interactions > 0), small(t("Undo ..."))).clicked() {
+                    if ui.add_enabled(!busy && !blocked && (operation.count > 0 || interactions > 0), small(t("Undo ..."))).clicked() {
                         actions.push(Action::UndoOperation(operation.id));
                     }
                 });
@@ -2429,9 +2469,14 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
             if interactions > 0 {
                 ui.label(RichText::new(tf("and the interaction of {count} furni (undone with it here)", &[("count", &interactions.to_string())])).size(11.5).color(palette.muted));
             }
-            egui::CollapsingHeader::new(RichText::new(tf("{count} pages and offers", &[("count", &operation.entries.len().to_string())])).size(12.0))
+            egui::CollapsingHeader::new(RichText::new(tf("{count} pages and offers", &[("count", &operation.count.to_string())])).size(12.0))
                 .id_salt(("catalog-history-op", operation.id))
                 .show(ui, |ui| {
+                    if !operation.loaded {
+                        opened.push(operation.id);
+                        widgets::muted(ui, palette, t("Loading ..."), 11.5);
+                        return;
+                    }
                     for change in operation.entries.iter().take(100) {
                         ui.horizontal_wrapped(|ui| {
                             if change.entity.builders {
@@ -2451,6 +2496,11 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
                 });
         });
         ui.add_space(4.0);
+    }
+    for id in opened {
+        if s.changes_loading.insert(id) {
+            actions.push(Action::LoadChanges(id));
+        }
     }
 }
 

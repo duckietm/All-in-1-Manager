@@ -48,10 +48,23 @@ struct Queue {
 const MAX_WAITING: usize = 256;
 const WORKERS: usize = 4;
 
+/// The images kept at most: past it, those not asked for the longest are dropped (down to [`KEEP_AFTER_TRIM`]), so
+/// scrolling through thousands of catalogue images does not keep them all in memory. Asked again, they load again.
+const MAX_KEPT: usize = 1500;
+const KEEP_AFTER_TRIM: usize = 1200;
+
+/// A loaded image (None: missing) and the frame it was last asked for.
+struct Loaded {
+    texture: Option<egui::TextureHandle>,
+    used: std::cell::Cell<u64>,
+}
+
 pub struct ImageLoader {
     shared: Arc<(Mutex<Queue>, Condvar)>,
-    loaded: HashMap<String, Option<egui::TextureHandle>>,
+    loaded: HashMap<String, Loaded>,
     pending: HashSet<String>,
+    /// The frame being drawn (set by [`ImageLoader::poll`]).
+    frame: u64,
 }
 
 impl Default for ImageLoader {
@@ -99,11 +112,12 @@ impl ImageLoader {
                 }
             });
         }
-        ImageLoader { shared, loaded: HashMap::new(), pending: HashSet::new() }
+        ImageLoader { shared, loaded: HashMap::new(), pending: HashSet::new(), frame: 0 }
     }
 
     /// Takes the images the workers finished into textures. Call once per frame, before drawing.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.frame = ctx.cumulative_pass_nr();
         let (done, dropped) = {
             let (lock, _) = &*self.shared;
             let mut queue = lock.lock().unwrap();
@@ -125,12 +139,31 @@ impl ImageLoader {
             self.pending.remove(&key);
             // Pixel art: no smoothing when it is drawn larger.
             let texture = image.map(|image| ctx.load_texture(&key, image, egui::TextureOptions::NEAREST));
-            self.loaded.insert(key, texture);
+            self.loaded.insert(key, Loaded { texture, used: std::cell::Cell::new(self.frame) });
+        }
+        self.trim();
+    }
+
+    /// Drops the images not asked for the longest when more than [`MAX_KEPT`] are kept; never one asked in the last
+    /// few frames (it is on screen).
+    fn trim(&mut self) {
+        if self.loaded.len() <= MAX_KEPT {
+            return;
+        }
+        let recent = self.frame.saturating_sub(3);
+        let mut by_age: Vec<(u64, String)> = self.loaded.iter().filter(|(_, l)| l.used.get() < recent).map(|(k, l)| (l.used.get(), k.clone())).collect();
+        by_age.sort_unstable();
+        let excess = self.loaded.len() - KEEP_AFTER_TRIM;
+        for (_, key) in by_age.into_iter().take(excess) {
+            self.loaded.remove(&key);
         }
     }
 
     pub fn state(&self, key: &str) -> State {
-        match self.loaded.get(key) {
+        if let Some(loaded) = self.loaded.get(key) {
+            loaded.used.set(self.frame);
+        }
+        match self.loaded.get(key).map(|l| &l.texture) {
             Some(Some(texture)) => State::Ready(texture.clone()),
             Some(None) => State::Missing,
             None if self.pending.contains(key) => State::Pending,
@@ -175,6 +208,22 @@ impl ImageLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_images_not_asked_for_longest_are_dropped_past_the_limit() {
+        let mut loader = ImageLoader::new();
+        for i in 0..MAX_KEPT + 10 {
+            loader.loaded.insert(format!("old{i}"), Loaded { texture: None, used: std::cell::Cell::new(i as u64) });
+        }
+        loader.frame = 10_000;
+        // Asked for now: kept whatever its age.
+        loader.state("old0");
+        loader.trim();
+        assert_eq!(loader.loaded.len(), KEEP_AFTER_TRIM);
+        assert!(loader.loaded.contains_key("old0"), "on screen");
+        assert!(!loader.loaded.contains_key("old1"), "the oldest go first");
+        assert!(loader.loaded.contains_key(&format!("old{}", MAX_KEPT + 9)), "the newest stay");
+    }
 
     fn wait(loader: &mut ImageLoader, ctx: &egui::Context, key: &str) -> State {
         for _ in 0..200 {

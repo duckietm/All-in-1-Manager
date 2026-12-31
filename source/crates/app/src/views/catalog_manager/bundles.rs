@@ -374,7 +374,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("Bundles"), 17.0));
         ui.add_space(8.0);
-        if ui.add_enabled(ready, small(t("Reload"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::Refresh);
         }
     });
@@ -445,7 +445,7 @@ fn list(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
             ui.selectable_value(&mut s.bundles.new_parent, page.id, page.caption.clone());
         }
     });
-    if ui.add_enabled(ready, widgets::primary_button(t("Make the bundle page"))).clicked() {
+    if widgets::button(ui, ready, widgets::Look::Primary, t("Make the bundle page")).clicked() {
         actions.push(Action::NewBundle);
     }
 }
@@ -461,10 +461,10 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut Fron
         ui.add_sized([260.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut page.caption).hint_text(t("Name of the page")).vertical_align(egui::Align::Center));
         ui.checkbox(&mut page.visible, t("Visible")).on_hover_text(t("Players see the page in the catalogue."));
         let problem = bundle_admin::problem(&editor.offer);
-        if ui.add_enabled(ready && editor.changed() && problem.is_none(), widgets::primary_button(t("Save"))).clicked() {
+        if widgets::button(ui, ready && editor.changed() && problem.is_none(), widgets::Look::Primary, t("Save")).clicked() {
             actions.push(Action::SaveBundle);
         }
-        if editor.changed() && ui.add_enabled(ready, small(t("Undo the changes"))).clicked() {
+        if editor.changed() && widgets::button(ui, ready, widgets::Look::Small, t("Undo the changes")).clicked() {
             actions.push(Action::OpenBundle(editor.page.id));
         }
         if let Some(problem) = problem {
@@ -586,7 +586,7 @@ fn settings(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut Fr
 
     ui.horizontal(|ui| {
         ui.label(RichText::new(t("What is in it")).size(14.0).strong());
-        if ui.add_enabled(entries.len() > 1, small(t("Sort ..."))).on_hover_text(t("Sort the contents on up to 3 keys; Save keeps the order.")).clicked() {
+        if widgets::button(ui, entries.len() > 1, widgets::Look::Small, t("Sort ...")).on_hover_text(t("Sort the contents on up to 3 keys; Save keeps the order.")).clicked() {
             s.bundles.sort = Some(s.bundles.last_sort.unwrap_or(Sort::of(&[(EntryKey::Name, false)])));
         }
     });
@@ -651,10 +651,10 @@ fn settings(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut Fr
                     if ui.add(small("✕")).on_hover_text(t("Take it out")).clicked() {
                         remove = Some(index);
                     }
-                    if ui.add_enabled(index + 1 < count, small("↓")).clicked() {
+                    if widgets::button(ui, index + 1 < count, widgets::Look::Small, "↓").clicked() {
                         swap = Some((index, index + 1));
                     }
-                    if ui.add_enabled(index > 0, small("↑")).clicked() {
+                    if widgets::button(ui, index > 0, widgets::Look::Small, "↑").clicked() {
                         swap = Some((index - 1, index));
                     }
                 });
@@ -673,10 +673,10 @@ fn settings(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut Fr
         widgets::muted(ui, palette, t("Nothing in it yet: add furni, or an offer the bundle should follow."), 12.0);
     }
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready, widgets::secondary_button(t("Add furni ..."))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Secondary, t("Add furni ...")).clicked() {
             s.bundles.add = Some(AddWindow { kind: AddKind::Furni, search: String::new(), furni: None, offers: None });
         }
-        if ui.add_enabled(ready, widgets::secondary_button(t("Add an offer ..."))).on_hover_text(t("The bundle follows the offer: change the offer's furni or amount, and the bundle changes with it.")).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Secondary, t("Add an offer ...")).on_hover_text(t("The bundle follows the offer: change the offer's furni or amount, and the bundle changes with it.")).clicked() {
             s.bundles.add = Some(AddWindow { kind: AddKind::Offer, search: String::new(), furni: None, offers: None });
         }
     });
@@ -782,7 +782,7 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
         ui.horizontal(|ui| {
             let response = ui.add_sized([320.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut add.search).hint_text(hint).vertical_align(egui::Align::Center));
             let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.add_enabled(ready, small(t("Search"))).clicked() || enter) && ready {
+            if (widgets::button(ui, ready, widgets::Look::Small, t("Search")).clicked() || enter) && ready {
                 actions.push(Action::SearchBundleAdd);
             }
         });

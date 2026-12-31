@@ -12,7 +12,7 @@ use aio_catalog_rip::RipOptions;
 use aio_remote::catalog_merge;
 use eframe::egui::{self, RichText};
 
-use super::{small, Action, Ctl, State, Status};
+use super::{Action, Ctl, State, Status};
 use crate::gui::dialogs::Choice;
 use crate::gui::theme::Palette;
 use crate::gui::widgets;
@@ -219,7 +219,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
         ui.label(t("Rip folder"));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut s.merge.folder).hint_text(t("The folder the ripper saved (with packets/)")).desired_width(420.0));
-            if ui.add_enabled(ready, small(t("Choose ..."))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Choose ...")).clicked() {
                 actions.push(Action::PickRip);
             }
         });
@@ -228,7 +228,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
         ui.label(t("Furniture bundles")).on_hover_text(hint);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(s.merge.furniture()).hint_text(t("Empty: interactions are not checked")).desired_width(420.0)).on_hover_text(hint);
-            if ui.add_enabled(!busy, small(t("Choose ..."))).on_hover_text(hint).clicked() {
+            if widgets::button(ui, !busy, widgets::Look::Small, t("Choose ...")).on_hover_text(hint).clicked() {
                 actions.push(Action::PickMergeFurniture);
             }
         });
@@ -237,12 +237,12 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions:
     ui.add_space(4.0);
     let folder = PathBuf::from(s.merge.folder.trim());
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && !s.merge.folder.trim().is_empty(), widgets::primary_button(t("Preview the merge"))).clicked() {
+        if widgets::button(ui, ready && !s.merge.folder.trim().is_empty(), widgets::Look::Primary, t("Preview the merge")).clicked() {
             actions.push(Action::PreviewMerge(folder.clone()));
         }
         let file = folder.join("catalog_manager.sql");
         let hint = t("The catalog_manager.sql the ripper wrote, in the mode it was written with: a file made in Replace mode deletes your whole catalogue first. The import preview shows every change.");
-        if ui.add_enabled(ready && file.is_file(), small(t("Import catalog_manager.sql as written ..."))).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+        if widgets::button(ui, ready && file.is_file(), widgets::Look::Small, t("Import catalog_manager.sql as written ...")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
             actions.push(Action::ImportFile(file));
         }
     });
@@ -341,10 +341,10 @@ fn preview_card(ui: &mut egui::Ui, palette: &Palette, preview: &MergePreview, bu
     ui.horizontal(|ui| {
         let count = result.changes.len() + result.interactions.len();
         let label = tf("Apply {count} changes", &[("count", &count.to_string())]);
-        if ui.add_enabled(!busy && count > 0, widgets::primary_button(&label)).clicked() {
+        if widgets::button(ui, !busy && count > 0, widgets::Look::Primary, &label).clicked() {
             actions.push(Action::ApplyMerge);
         }
-        if ui.add_enabled(!busy, small(t("Cancel"))).clicked() {
+        if widgets::button(ui, !busy, widgets::Look::Small, t("Cancel")).clicked() {
             *cancel = true;
         }
         if count == 0 {

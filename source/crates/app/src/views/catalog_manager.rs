@@ -1279,7 +1279,7 @@ fn frame(palette: &Palette) -> egui::Frame {
 }
 
 fn small(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).size(12.5)).corner_radius(8).min_size(egui::vec2(0.0, 28.0))
+    widgets::small_button(text)
 }
 
 impl View for CatalogManagerView {
@@ -1391,10 +1391,10 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             } else {
                 t("The emulator loads the catalogue again and tells the players online to refresh it.")
             };
-            if ui.add_enabled(ready, widgets::primary_button(publish)).on_hover_text(hint).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Primary, publish).on_hover_text(hint).clicked() {
                 actions.push(Action::Publish);
             }
-            if ui.add_enabled(ready, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::Refresh);
             }
             if s.login_visible && ui.add(widgets::primary_button(t("Log in to MariaDB"))).clicked() {
@@ -1639,7 +1639,7 @@ fn sorted_groups(offers: &[Offer], mut groups: Vec<Vec<usize>>, sort: &Sort<Dupl
 /// A "Sort ..." button and, when the list is sorted, how; "As loaded" goes back to the order it came in.
 fn sort_bar<K: multi_sort::Field>(ui: &mut egui::Ui, palette: &Palette, sort: &mut Option<Sort<K>>, open: &mut Option<Sort<K>>, first: K, enabled: bool) {
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(enabled, small(t("Sort ..."))).on_hover_text(t("Sort this list on up to 3 keys (only how it is shown).")).clicked() {
+        if widgets::button(ui, enabled, widgets::Look::Small, t("Sort ...")).on_hover_text(t("Sort this list on up to 3 keys (only how it is shown).")).clicked() {
             *open = Some(sort.unwrap_or(Sort::of(&[(first, false)])));
         }
         if let Some(current) = sort {
@@ -1713,7 +1713,7 @@ fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
             }
         }
         ui.add_space(12.0);
-        if ui.add_enabled(ready, small(t("Reload"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(if s.order_cat == Catalogue::Builders { Action::LoadBcPages } else { Action::Refresh });
         }
         ui.add_sized([260.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.order_search).hint_text(t("Search by name or page id")));
@@ -1741,7 +1741,7 @@ fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
         shown += 1;
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 18.0);
-            if ui.add_enabled(ready, small(t("Sort ..."))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Sort ...")).clicked() {
                 let sort = s.last_order.unwrap_or(PageSort::of(&[(PageKey::Caption, false)]));
                 s.order_form = Some((s.order_cat, id, sort));
             }
@@ -1776,7 +1776,7 @@ fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
     }
     for page in found {
         ui.horizontal(|ui| {
-            if ui.add_enabled(ready, small(t("Sort furni ..."))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Sort furni ...")).clicked() {
                 let sort = opening_sort(s.last_furni_sort, &SortKey::of_page(s.order_cat, &page.layout));
                 s.furni_form = Some((s.order_cat, page.id, sort));
             }
@@ -1830,7 +1830,7 @@ fn limited(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
     ui.add_space(6.0);
     let busy = s.busy;
     ui.horizontal(|ui| {
-        if ui.add_enabled(s.session.is_some() && !busy, small(t("Reload"))).clicked() {
+        if widgets::button(ui, s.session.is_some() && !busy, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::LoadLimited);
         }
         ui.add_sized([280.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.limited_search).hint_text(t("Search by name, page or offer id")));
@@ -1870,14 +1870,14 @@ fn limited(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
             let size = *size;
             ui.horizontal(|ui| {
                 let grow = LimitedAction::Grow(size);
-                if ui.add_enabled(!busy && catalog_admin::limited_problem(series, grow).is_none(), small(t("Grow"))).clicked() {
+                if widgets::button(ui, !busy && catalog_admin::limited_problem(series, grow).is_none(), widgets::Look::Small, t("Grow")).clicked() {
                     actions.push(Action::ChangeLimited(series.offer_id, grow));
                 }
                 if series.sold == 0 {
-                    if ui.add_enabled(!busy && series.stack > 0, small(t("No longer limited"))).clicked() {
+                    if widgets::button(ui, !busy && series.stack > 0, widgets::Look::Small, t("No longer limited")).clicked() {
                         actions.push(Action::ChangeLimited(series.offer_id, LimitedAction::End));
                     }
-                } else if ui.add_enabled(!busy, small(t("Remove with its sales"))).clicked() {
+                } else if widgets::button(ui, !busy, widgets::Look::Small, t("Remove with its sales")).clicked() {
                     actions.push(Action::ChangeLimited(series.offer_id, LimitedAction::RemoveWithSales));
                 }
             });
@@ -1893,10 +1893,10 @@ fn vouchers(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
     let busy = s.busy;
     let ready = s.session.is_some() && !busy;
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready, small(t("Reload"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::LoadVouchers);
         }
-        if ui.add_enabled(ready && s.vouchers.is_some(), small(t("New voucher"))).clicked() {
+        if widgets::button(ui, ready && s.vouchers.is_some(), widgets::Look::Small, t("New voucher")).clicked() {
             let draft = Voucher { credits: 100, amount: 1, limit: 1, ..Voucher::default() };
             s.voucher = Some(draft.clone());
             s.voucher_edit = Some(draft);
@@ -1997,10 +1997,10 @@ fn voucher_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, list: &[Vou
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(changed && problem.is_none() && !busy, widgets::primary_button(t("Save voucher"))).clicked() {
+            if widgets::button(ui, changed && problem.is_none() && !busy, widgets::Look::Primary, t("Save voucher")).clicked() {
                 actions.push(Action::SaveVoucher);
             }
-            if ui.add_enabled(changed && !busy, small(t("Undo changes"))).clicked() {
+            if widgets::button(ui, changed && !busy, widgets::Look::Small, t("Undo changes")).clicked() {
                 if is_new {
                     s.voucher = None;
                     s.voucher_edit = None;
@@ -2008,7 +2008,7 @@ fn voucher_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, list: &[Vou
                     s.voucher_edit = s.voucher.clone();
                 }
             }
-            if !is_new && ui.add_enabled(!busy, small(t("Delete voucher"))).clicked() {
+            if !is_new && widgets::button(ui, !busy, widgets::Look::Small, t("Delete voucher")).clicked() {
                 actions.push(Action::DeleteVoucher);
             }
             if let Some(problem) = &problem {
@@ -2033,7 +2033,7 @@ fn voucher_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, list: &[Vou
             ui.add(egui::DragValue::new(&mut s.generate_count).range(1..=catalog_admin::MAX_GENERATED_VOUCHERS));
             let gives = s.voucher_edit.as_ref().map(|v| Voucher { code: "X".into(), id: -1, ..v.clone() });
             let can = gives.is_some_and(|v| catalog_admin::voucher_problem(&v, &[]).is_none());
-            if ui.add_enabled(can && !busy, small(t("Make codes"))).on_hover_text(t("Adds new vouchers with random codes, each giving what the form above shows.")).clicked() {
+            if widgets::button(ui, can && !busy, widgets::Look::Small, t("Make codes")).on_hover_text(t("Adds new vouchers with random codes, each giving what the form above shows.")).clicked() {
                 actions.push(Action::GenerateVouchers);
             }
         });
@@ -2057,7 +2057,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     let busy = s.busy;
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("Checks"), 17.0));
-        if ui.add_enabled(s.session.is_some() && !busy, small(t("Check again"))).clicked() {
+        if widgets::button(ui, s.session.is_some() && !busy, widgets::Look::Small, t("Check again")).clicked() {
             actions.push(Action::LoadChecks);
         }
     });
@@ -2078,7 +2078,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     if gift_problems > 0 {
         let label = tf("Fix the club gifts ({count}) ...", &[("count", &gift_problems.to_string())]);
         let hover = t("Makes the club gift page usable, the HC days a number, each gift one furni and free: in one go, which History can undo.");
-        if ui.add_enabled(s.session.is_some() && !busy, small(&label)).on_hover_text(hover).clicked() {
+        if widgets::button(ui, s.session.is_some() && !busy, widgets::Look::Small, &label).on_hover_text(hover).clicked() {
             actions.push(Action::FixClubGifts);
         }
     }
@@ -2093,7 +2093,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
             ui.label(RichText::new(&s.pages[group[0]].caption_save).size(12.5).monospace());
             let target = s.pages[group[0]].id;
             let ids: Vec<i64> = group.iter().map(|i| s.pages[*i].id).collect();
-            if ui.add_enabled(!busy, small(&tf("Merge into #{id}", &[("id", &target.to_string())]))).on_hover_text(t("Move the offers, sub-pages and front page tiles of the others to the first, then delete the others.")).clicked() {
+            if widgets::button(ui, !busy, widgets::Look::Small, &tf("Merge into #{id}", &[("id", &target.to_string())])).on_hover_text(t("Move the offers, sub-pages and front page tiles of the others to the first, then delete the others.")).clicked() {
                 actions.push(Action::MergePages(target, ids));
             }
             for index in group {
@@ -2120,10 +2120,10 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     widgets::muted(ui, palette, t("Tick the copies to delete; offers with sold limited numbers are kept. Same furni with other extra data (a poster, a trophy text) is not counted."), 12.0);
     let ticked_count = offers.iter().filter(|o| s.duplicates_ticked.contains(&o.id)).count();
     ui.horizontal(|ui| {
-        if ui.add_enabled(!busy && ticked_count > 0, widgets::primary_button(&tf("Delete ticked ({count})", &[("count", &ticked_count.to_string())]))).clicked() {
+        if widgets::button(ui, !busy && ticked_count > 0, widgets::Look::Primary, &tf("Delete ticked ({count})", &[("count", &ticked_count.to_string())])).clicked() {
             actions.push(Action::DeleteDuplicates);
         }
-        if ui.add_enabled(!busy && !groups.is_empty(), small(t("Tick all but the first of each"))).clicked() {
+        if widgets::button(ui, !busy && !groups.is_empty(), widgets::Look::Small, t("Tick all but the first of each")).clicked() {
             s.duplicates_ticked = groups
                 .iter()
                 .flat_map(|g| g.iter().skip(1))
@@ -2132,7 +2132,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
                 .map(|o| o.id)
                 .collect();
         }
-        if ui.add_enabled(!busy && ticked_count > 0, small(t("Untick all"))).clicked() {
+        if widgets::button(ui, !busy && ticked_count > 0, widgets::Look::Small, t("Untick all")).clicked() {
             s.duplicates_ticked.clear();
         }
     });
@@ -2177,7 +2177,7 @@ fn backups(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
     ui.add_space(14.0);
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("Backups"), 17.0));
-        if ui.add_enabled(!busy, small(t("Reload"))).clicked() {
+        if widgets::button(ui, !busy, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::LoadBackups);
         }
     });
@@ -2190,7 +2190,7 @@ fn backups(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_sized([240.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.backup_label).hint_text(t("Name (optional), e.g. before-summer-sale")).char_limit(40));
-        if ui.add_enabled(!busy, widgets::primary_button(t("Make backup"))).clicked() {
+        if widgets::button(ui, !busy, widgets::Look::Primary, t("Make backup")).clicked() {
             actions.push(Action::MakeBackup);
         }
     });
@@ -2213,10 +2213,10 @@ fn backups(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
             ui.label(RichText::new(catalog_admin::expiry_text(backup.made)).size(12.0));
             ui.label(RichText::new(format!("{:.1} KB", backup.bytes as f64 / 1024.0)).size(12.0));
             ui.horizontal(|ui| {
-                if ui.add_enabled(!busy, small(t("Roll back"))).clicked() {
+                if widgets::button(ui, !busy, widgets::Look::Small, t("Roll back")).clicked() {
                     actions.push(Action::RestoreBackup(backup.file.clone()));
                 }
-                if ui.add_enabled(!busy, small(t("Delete"))).clicked() {
+                if widgets::button(ui, !busy, widgets::Look::Small, t("Delete")).clicked() {
                     actions.push(Action::DeleteBackup(backup.file.clone()));
                 }
             });
@@ -2252,6 +2252,17 @@ fn sample(s: &mut State) {
     s.subtitle = "The catalogue of hotel on example.org, through the SSH tunnel.".into();
     // AIO_SCREENSHOT_TAB=gifts: the Club gifts tab with three gifts, one changed and a search.
     let tab = std::env::var("AIO_SCREENSHOT_TAB").unwrap_or_default();
+    // The other tabs as they open (their data is not in the sample).
+    match tab.as_str() {
+        "limited" => s.tab = Tab::Limited,
+        "vouchers" => s.tab = Tab::Vouchers,
+        "pages" => s.tab = Tab::Pages,
+        "checks" => s.tab = Tab::Checks,
+        "history" => s.tab = Tab::History,
+        "backups" => s.tab = Tab::Backups,
+        "merge" => s.tab = Tab::Merge,
+        _ => {}
+    }
     // AIO_SCREENSHOT_TAB=bundles: a bundle with furni and an offer it follows.
     if tab == "bundles" {
         s.tab = Tab::Bundles;
@@ -2502,7 +2513,7 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
     let busy = s.busy;
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("History"), 17.0));
-        if ui.add_enabled(s.session.is_some() && !busy, small(t("Reload"))).clicked() {
+        if widgets::button(ui, s.session.is_some() && !busy, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::LoadHistory);
         }
     });
@@ -2541,7 +2552,7 @@ fn history(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
                 ui.label(RichText::new(format!("#{}", operation.revision)).size(12.5).monospace().color(palette.muted));
                 ui.label(RichText::new(&operation.summary).size(13.0).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!busy && !blocked && (operation.count > 0 || interactions > 0), small(t("Undo ..."))).clicked() {
+                    if widgets::button(ui, !busy && !blocked && (operation.count > 0 || interactions > 0), widgets::Look::Small, t("Undo ...")).clicked() {
                         actions.push(Action::UndoOperation(operation.id));
                     }
                 });
@@ -2592,10 +2603,10 @@ fn transfer(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
     let ready = s.session.is_some() && !busy;
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("Export and import"), 17.0));
-        if ui.add_enabled(ready, small(t("Export to a file ..."))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Export to a file ...")).clicked() {
             actions.push(Action::ExportCatalogue);
         }
-        if ui.add_enabled(ready, small(t("Import a file ..."))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Import a file ...")).clicked() {
             actions.push(Action::ImportCatalogue);
         }
     });
@@ -2640,10 +2651,10 @@ fn transfer(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let label = tf("Apply {count} changes", &[("count", &preview.changes.len().to_string())]);
-                if ui.add_enabled(!busy && !preview.changes.is_empty(), widgets::primary_button(&label)).clicked() {
+                if widgets::button(ui, !busy && !preview.changes.is_empty(), widgets::Look::Primary, &label).clicked() {
                     actions.push(Action::ApplyImport);
                 }
-                if ui.add_enabled(!busy, small(t("Cancel"))).clicked() {
+                if widgets::button(ui, !busy, widgets::Look::Small, t("Cancel")).clicked() {
                     cancel = true;
                 }
                 if preview.changes.is_empty() {

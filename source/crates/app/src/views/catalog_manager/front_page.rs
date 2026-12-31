@@ -277,20 +277,20 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     ui.horizontal_wrapped(|ui| {
         ui.label(widgets::title_text(t("Front page"), 17.0));
         ui.add_space(8.0);
-        if ui.add_enabled(s.session.is_some() && !busy, small(t("Reload"))).clicked() {
+        if widgets::button(ui, s.session.is_some() && !busy, widgets::Look::Small, t("Reload")).clicked() {
             images.clear();
             s.front.fetched.clear();
             actions.push(Action::LoadFeatured);
         }
-        if ui.add_enabled(!busy && rows.len() < catalog_admin::MAX_FEATURED_SLOTS, small(t("Add tile"))).clicked() {
+        if widgets::button(ui, !busy && rows.len() < catalog_admin::MAX_FEATURED_SLOTS, widgets::Look::Small, t("Add tile")).clicked() {
             let current: Vec<Featured> = rows.iter().map(|row| row.slot.clone()).collect();
             rows.push(FeaturedRow::new(catalog_admin::new_featured(&current)));
             s.front.selected = Some(rows.len() - 1);
         }
-        if ui.add_enabled(changed && problem.is_none() && !busy, widgets::primary_button(t("Save front page"))).clicked() {
+        if widgets::button(ui, changed && problem.is_none() && !busy, widgets::Look::Primary, t("Save front page")).clicked() {
             actions.push(Action::SaveFeatured);
         }
-        if ui.add_enabled(changed && !busy, small(t("Undo changes"))).clicked() {
+        if widgets::button(ui, changed && !busy, widgets::Look::Small, t("Undo changes")).clicked() {
             *rows = saved.clone();
             s.front.selected = None;
         }
@@ -595,10 +595,10 @@ fn editor(
         );
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(position > 0 && !busy, small(t("◀ Earlier"))).clicked() {
+            if widgets::button(ui, position > 0 && !busy, widgets::Look::Small, t("◀ Earlier")).clicked() {
                 *swap = Some((index, order[position - 1]));
             }
-            if ui.add_enabled(position + 1 < order.len() && !busy, small(t("Later ▶"))).clicked() {
+            if widgets::button(ui, position + 1 < order.len() && !busy, widgets::Look::Small, t("Later ▶")).clicked() {
                 *swap = Some((index, order[position + 1]));
             }
             ui.label(RichText::new(t("Slot")).size(12.0).color(palette.muted));
@@ -621,7 +621,7 @@ fn editor(
             ui.vertical(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut row.slot.image).hint_text("catalogue/feature_cata_vert_....png").desired_width(field));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, small(t("Choose ..."))).clicked() {
+                    if widgets::button(ui, !busy, widgets::Look::Small, t("Choose ...")).clicked() {
                         *open_picker = true;
                     }
                     ui.label(RichText::new(t("A path under c_images.")).size(11.5).color(palette.muted));
@@ -678,7 +678,7 @@ fn editor(
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut row.expiry).hint_text("YYYY-MM-DD HH:MM").desired_width(150.0)).on_hover_text(t("Empty: it never ends. In the time zone of this computer."));
-                    if ui.add_enabled(!row.expiry.is_empty(), small(t("Never"))).clicked() {
+                    if widgets::button(ui, !row.expiry.is_empty(), widgets::Look::Small, t("Never")).clicked() {
                         row.expiry.clear();
                     }
                 });
@@ -694,7 +694,7 @@ fn editor(
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, small(t("Remove tile"))).clicked() {
+            if widgets::button(ui, !busy, widgets::Look::Small, t("Remove tile")).clicked() {
                 *remove = Some(index);
             }
             if ui.add(small(t("Done"))).clicked() {

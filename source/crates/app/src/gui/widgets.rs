@@ -64,6 +64,47 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
     }
 }
 
+/// The look of a [`button`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// [`primary_button`]: the main action.
+    Primary,
+    /// [`secondary_button`].
+    Secondary,
+    /// A small button of a toolbar (12.5 points, 28 high).
+    Small,
+}
+
+/// A button that can be off. egui draws a widget that is off faded halfway to the background, which left a green
+/// Publish white on pale green and the small ones grey on grey; off, this one keeps the theme's button face with its
+/// text dimmed, so it still reads, and does nothing when clicked. Its hover text shows either way.
+pub fn button(ui: &mut egui::Ui, enabled: bool, look: Look, text: &str) -> egui::Response {
+    if enabled {
+        return ui.add(match look {
+            Look::Primary => primary_button(text),
+            Look::Secondary => secondary_button(text),
+            Look::Small => small_button(text),
+        });
+    }
+    let visuals = ui.visuals();
+    let face = visuals.widgets.inactive.weak_bg_fill;
+    let ink = visuals.text_color().lerp_to_gamma(face, 0.45);
+    let edge = visuals.widgets.inactive.bg_stroke;
+    let edge = egui::Stroke::new(edge.width, edge.color.lerp_to_gamma(face, 0.5));
+    let radius = if theme::hotel() { 6 } else { 8 };
+    let (label, height) = match look {
+        Look::Primary | Look::Secondary => (RichText::new(text.to_string()).strong().color(ink), 34.0),
+        Look::Small => (RichText::new(text.to_string()).size(12.5).color(ink), 28.0),
+    };
+    let radius = if look == Look::Small { 8 } else { radius };
+    ui.add(egui::Button::new(label).fill(face).stroke(edge).corner_radius(radius).min_size(egui::vec2(0.0, height)).sense(egui::Sense::hover()))
+}
+
+/// The small button of a toolbar, on.
+pub fn small_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).size(12.5)).corner_radius(8).min_size(egui::vec2(0.0, 28.0))
+}
+
 /// Any other action: the tinted button face of the theme, with bold text.
 pub fn secondary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).strong()).corner_radius(if theme::hotel() { 6 } else { 8 }).min_size(egui::vec2(0.0, 34.0))

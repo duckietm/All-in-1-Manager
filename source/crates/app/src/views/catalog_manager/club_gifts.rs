@@ -400,11 +400,11 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     ui.horizontal(|ui| {
         ui.label(widgets::title_text(t("Club gifts"), 17.0));
         ui.add_space(8.0);
-        if ui.add_enabled(ready, small(t("Reload"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload")).clicked() {
             actions.push(Action::LoadGifts);
         }
         let count = s.gifts_tab.gifts.as_ref().map_or(0, |g| g.len());
-        if ui.add_enabled(ready && count > 1, small(t("Sort ..."))).on_hover_text(t("Sort the gifts on up to 3 keys; Save keeps the order.")).clicked() {
+        if widgets::button(ui, ready && count > 1, widgets::Look::Small, t("Sort ...")).on_hover_text(t("Sort the gifts on up to 3 keys; Save keeps the order.")).clicked() {
             s.gifts_tab.sort = Some(s.gifts_tab.last_sort.unwrap_or(Sort::of(&[(GiftKey::Name, false)])));
         }
     });
@@ -439,7 +439,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
             ui.label(RichText::new(t("There is no Club gifts page yet.")).size(14.0).strong());
             widgets::muted(ui, palette, t("The gifts live on a catalogue page with the layout club_gift. Make it here: it goes at the top of the catalogue, and you can move it in the Catalogue explorer."), 12.5);
             ui.add_space(4.0);
-            if ui.add_enabled(ready, widgets::primary_button(t("Make the Club gifts page"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Primary, t("Make the Club gifts page")).clicked() {
                 actions.push(Action::MakeGiftPage);
             }
         });
@@ -466,7 +466,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     if let Some(problem) = catalog_admin::club_gift_page_problem(&page) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tf("The emulator does not use this page: {problem}", &[("problem", problem_text(problem))])).size(12.5).color(palette.warning_text));
-            if ui.add_enabled(ready, small(t("Show it to every member"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Show it to every member")).clicked() {
                 actions.push(Action::FixGiftPage(page.id));
             }
         });
@@ -522,13 +522,13 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
                 }
                 ui.checkbox(&mut gift.offer.club_only, t("VIP mark")).on_hover_text(t("Shows the HC mark beside the gift in the game."));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ready, small(t("Remove"))).clicked() {
+                    if widgets::button(ui, ready, widgets::Look::Small, t("Remove")).clicked() {
                         remove = Some(gift.offer.id);
                     }
-                    if ui.add_enabled(index + 1 < count, small("↓")).on_hover_text(t("Lower in the list")).clicked() {
+                    if widgets::button(ui, index + 1 < count, widgets::Look::Small, "↓").on_hover_text(t("Lower in the list")).clicked() {
                         swap = Some((index, index + 1));
                     }
-                    if ui.add_enabled(index > 0, small("↑")).on_hover_text(t("Higher in the list")).clicked() {
+                    if widgets::button(ui, index > 0, widgets::Look::Small, "↑").on_hover_text(t("Higher in the list")).clicked() {
                         swap = Some((index - 1, index));
                     }
                 });
@@ -549,10 +549,10 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     let changed = gifts.iter().filter(|g| g.changed()).count();
     if changed > 0 {
         ui.horizontal(|ui| {
-            if ui.add_enabled(ready, widgets::primary_button(&tf("Save the changes ({count})", &[("count", &changed.to_string())]))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Primary, &tf("Save the changes ({count})", &[("count", &changed.to_string())])).clicked() {
                 actions.push(Action::SaveGifts);
             }
-            if ui.add_enabled(ready, small(t("Undo the changes"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Undo the changes")).clicked() {
                 for gift in gifts.iter_mut() {
                     gift.offer = gift.saved.clone();
                 }
@@ -570,11 +570,11 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     ui.horizontal(|ui| {
         let response = ui.add_sized([300.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.gifts_tab.search).hint_text(t("For example: throne, hc_chr or 4501")));
         let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (ui.add_enabled(ready, small(t("Search"))).clicked() || enter) && ready {
+        if (widgets::button(ui, ready, widgets::Look::Small, t("Search")).clicked() || enter) && ready {
             actions.push(Action::SearchGiftFurni);
         }
         ui.add_space(8.0);
-        if ui.add_enabled(ready, widgets::primary_button(t("Choose HC furni ..."))).on_hover_text(t("Every furni whose class name starts with hc, as pictures: tick the ones you want and add them at once.")).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Primary, t("Choose HC furni ...")).on_hover_text(t("Every furni whose class name starts with hc, as pictures: tick the ones you want and add them at once.")).clicked() {
             actions.push(Action::OpenGiftPicker);
         }
     });
@@ -588,7 +588,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
     let free: Vec<Furni> = results.iter().filter(|f| !taken.contains(&f.id)).cloned().collect();
     ui.horizontal(|ui| {
         widgets::muted(ui, palette, &tf("{count} furni found.", &[("count", &results.len().to_string())]), 12.0);
-        if ui.add_enabled(ready && !free.is_empty(), small(&tf("Add all found ({count})", &[("count", &free.len().to_string())]))).on_hover_text(t("Adds every furni found that is not a gift yet, at once.")).clicked() {
+        if widgets::button(ui, ready && !free.is_empty(), widgets::Look::Small, &tf("Add all found ({count})", &[("count", &free.len().to_string())])).on_hover_text(t("Adds every furni found that is not a gift yet, at once.")).clicked() {
             actions.push(Action::AddGifts(free.clone()));
         }
     });
@@ -605,7 +605,7 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
             let already = taken.contains(&furni.id);
             if already {
                 widgets::muted(ui, palette, t("Already a gift"), 12.0);
-            } else if ui.add_enabled(ready, small(t("Add"))).clicked() {
+            } else if widgets::button(ui, ready, widgets::Look::Small, t("Add")).clicked() {
                 actions.push(Action::AddGifts(vec![furni.clone()]));
             }
         });
@@ -646,10 +646,10 @@ fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Fr
                 .collect();
             ui.horizontal(|ui| {
                 let free: Vec<i64> = shown.iter().filter(|f| !is_gift(f.id)).map(|f| f.id).collect();
-                if ui.add_enabled(!free.is_empty(), small(&tf("Tick all found ({count})", &[("count", &free.len().to_string())]))).clicked() {
+                if widgets::button(ui, !free.is_empty(), widgets::Look::Small, &tf("Tick all found ({count})", &[("count", &free.len().to_string())])).clicked() {
                     picker.ticked.extend(free);
                 }
-                if ui.add_enabled(!picker.ticked.is_empty(), small(t("Untick all"))).clicked() {
+                if widgets::button(ui, !picker.ticked.is_empty(), widgets::Look::Small, t("Untick all")).clicked() {
                     picker.ticked.clear();
                 }
             });
@@ -706,7 +706,7 @@ fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Fr
             ui.horizontal(|ui| {
                 let count = picker.ticked.len();
                 let label = if count == 1 { t("Add 1 gift").to_string() } else { tf("Add {count} gifts", &[("count", &count.to_string())]) };
-                if ui.add_enabled(ready && count > 0, widgets::primary_button(&label)).clicked() {
+                if widgets::button(ui, ready && count > 0, widgets::Look::Primary, &label).clicked() {
                     let chosen: Vec<Furni> = list.iter().filter(|f| picker.ticked.contains(&f.id)).cloned().collect();
                     actions.push(Action::AddGifts(chosen));
                     close = true;

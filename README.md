@@ -1879,6 +1879,12 @@ A page never goes under itself or one of its own pages, and nothing goes into a 
 The **Without offer** tab (after the root pages) lists the furni no offer sells yet (search on the name, class name or
 id): drag them onto a page in the other window, or a page in its tree, and each gets an offer there (named after its
 class name, at the price set under the list: credits, points and the points type, 3 credits to start with).
+**Sorting the pages under a page**: right-click a tab, a page in the tree or the page bar and **Sort the N pages under
+it on up to 3 keys ...** puts the pages under that heading in a new order (their `order_num` 1, 2, 3 ...): page name,
+internal name, page id, layout, icon number, minimum rank, shown or hidden, on or off, or the order now, each A to Z or
+Z to A (low to high or high to low). Undo puts the old order back; Publish shows it in the hotel. Only the pages
+directly under it move, not the pages under those.
+
 **Select all found (N)** under the search (or Ctrl+A over the list) selects every furni the search finds, also the
 ones past the first that are shown; drag one of them and all selected furni go along. **Clear** empties the selection;
 Ctrl- or Shift-click still adds or takes away one.

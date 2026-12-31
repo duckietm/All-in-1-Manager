@@ -2181,6 +2181,25 @@ pub async fn move_page(session: &SqlSession, database: &str, cat: Catalogue, pag
     Ok(PageUndo { before: undo })
 }
 
+/// Numbers the pages under `parent` 1, 2, 3 ... in the order given, in one transaction. `order` must hold exactly the
+/// pages under `parent` (read again first): otherwise a page was added or moved meanwhile, and nothing changes.
+/// Returns what undoes it.
+pub async fn order_pages(session: &SqlSession, database: &str, cat: Catalogue, parent: i64, order: &[i64]) -> Result<PageUndo> {
+    let pages = load_pages(session, database, cat).await?;
+    let mut under: Vec<i64> = pages.iter().filter(|p| p.parent_id == parent && p.id != parent).map(|p| p.id).collect();
+    let mut given = order.to_vec();
+    under.sort_unstable();
+    given.sort_unstable();
+    if under != given {
+        return Err(ServerError("The pages changed meanwhile: refresh and sort again.".into()).into());
+    }
+    let undo: Vec<(i64, i64, i64)> = order.iter().filter_map(|id| pages.iter().find(|p| p.id == *id)).map(|p| (p.id, p.parent_id, p.order_num)).collect();
+    let snapshot = snapshot_of(session, database, cat, order, &[]).await;
+    session.execute(&page_order_statements(database, cat, parent, order)).await?;
+    record(session, database, &format!("Sorted the pages under #{parent}"), snapshot).await;
+    Ok(PageUndo { before: undo })
+}
+
 /// Puts a page move back, in one transaction.
 pub async fn undo_page_move(session: &SqlSession, database: &str, cat: Catalogue, undo: &PageUndo) -> Result<u64> {
     let sql = format!("UPDATE {} SET parent_id = ?, order_num = ? WHERE id = ?", cat.pages(database));

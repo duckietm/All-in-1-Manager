@@ -174,6 +174,9 @@ struct State {
     sort_form: Option<SortForm>,
     /// The keys the sort window chose last, for the next time it opens.
     last_sort: Option<OfferSort>,
+    /// The page whose pages (under it) are being sorted, and the keys; and the keys chosen last.
+    page_sort_form: Option<(i64, PageSort)>,
+    last_page_sort: Option<PageSort>,
     /// The page a new chat style offer goes on, and its price (credits, points, points type), while one is chosen.
     chat_style_picker: Option<(i64, (i64, i64, i64))>,
     /// The habbicon picker of a page, while it is open.
@@ -693,6 +696,9 @@ enum Action {
     OpenOfferChange { ids: Vec<i64>, page: i64 },
     /// The window that sorts on up to three keys: these offers (all of the page, or a selection).
     OpenSort { ids: Vec<i64>, page: i64 },
+    /// Sort the pages under a page (or a tab) on up to three keys.
+    OpenPageSort(i64),
+    SortPages { parent: i64, sort: PageSort },
     OpenMoveOffers { ids: Vec<i64>, page: i64, copy: bool },
     SortOffers { ids: Vec<i64>, page: i64, sort: OfferSort },
     ChangeOffers,
@@ -1325,6 +1331,32 @@ impl Ctl {
             }
         });
         // The windows stay where they were: load_pages only resets a tab that is gone.
+        self.load_pages().await;
+    }
+
+    async fn sort_pages(self, parent: i64, sort: PageSort) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let (order, caption) = {
+            let s = self.lock();
+            (sorted_pages(&s.pages, parent, &sort), s.page(parent).map(|p| p.caption.clone()).unwrap_or_default())
+        };
+        if order.len() < 2 {
+            return;
+        }
+        self.with(generation, |s| s.busy = true);
+        let result = catalog_admin::order_pages(&session, &database, self.cat(), parent, &order).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            match result {
+                Ok(undo) => {
+                    let text = tf("The {count} pages under {page} are sorted: {sort}. Publish to show it in the hotel.", &[("count", &order.len().to_string()), ("page", &caption), ("sort", &sort.describe())]);
+                    s.status = Status { text, error: false };
+                    s.undo = Some(Undo::Page(undo));
+                    s.unpublished = true;
+                }
+                Err(error) => s.status = Status { text: error.to_string(), error: true },
+            }
+        });
         self.load_pages().await;
     }
 
@@ -1982,6 +2014,7 @@ impl View for CatalogExplorerView {
             habbicon_window(&ctx, palette, s, &mut self.images, &mut actions);
             offer_change_window(&ctx, palette, s, &mut self.images, &mut actions);
             sort_window(&ctx, palette, s, &mut actions);
+            page_sort_window(&ctx, palette, s, &mut actions);
             move_offers_window(&ctx, palette, s, &mut self.images, &mut actions);
             // Ctrl+C copies the offers selected in a window, Ctrl+V pastes a copy of them at the end of the page of the
             // window under the pointer. The system clipboard carries a line naming them, which is how the paste key
@@ -2135,6 +2168,12 @@ impl View for CatalogExplorerView {
                     let mut s = self.state.lock();
                     s.builder = Some(Builder { parent, caption: String::new(), prefix: String::new(), only_new: true, price: s.new_price, found: None });
                 }
+                Action::OpenPageSort(parent) => {
+                    let mut s = self.state.lock();
+                    let sort = s.last_page_sort.unwrap_or(PageSort::of(&[(PageKey::Caption, false)]));
+                    s.page_sort_form = Some((parent, sort));
+                }
+                Action::SortPages { parent, sort } => ctl.spawn(move |c| c.sort_pages(parent, sort)),
                 Action::OpenSort { ids, page } => {
                     let mut s = self.state.lock();
                     let sort = s.last_sort.unwrap_or(OfferSort::NAME_UP);
@@ -3668,6 +3707,10 @@ fn page_menu(ui: &mut egui::Ui, s: &State, id: i64, on_bar: bool, actions: &mut 
             pick(ui, &tf("Delete the {count} habbicon offers ...", &[("count", &habbicons.len().to_string())]), Action::DeleteOffers { ids: habbicons, page: id });
         }
     }
+    let under = s.pages.iter().filter(|p| p.parent_id == id && p.id != id).count();
+    if under > 1 {
+        pick(ui, &tf("Sort the {count} pages under it on up to 3 keys ...", &[("count", &under.to_string())]), Action::OpenPageSort(id));
+    }
     if on_bar && s.offers.get(&id).is_some_and(|o| o.len() > 1) {
         pick(ui, t("Sort the furni by name"), Action::SortByName(id));
     }
@@ -3895,6 +3938,26 @@ fn sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions: &
                 s.last_sort = Some(sort);
                 actions.push(Action::SortOffers { ids: form.ids, page: form.page, sort });
             }
+        }
+    }
+}
+
+/// Sorts the pages under a page (a heading, or a tab) on up to three keys.
+fn page_sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
+    let busy = s.busy;
+    let keys = PageKey::of(s.cat);
+    let Some((parent, sort)) = s.page_sort_form.as_mut() else { return };
+    let parent = *parent;
+    let caption = s.pages.iter().find(|p| p.id == parent).map(|p| p.caption.clone()).unwrap_or_default();
+    let count = s.pages.iter().filter(|p| p.parent_id == parent && p.id != parent).count();
+    let title = tf("Sort the {count} pages under {page}", &[("count", &count.to_string()), ("page", &caption)]);
+    match multi_sort::window(ctx, palette, "catalog-pages", &title, t("Sort the pages"), &keys, sort, busy) {
+        multi_sort::Outcome::Open => {}
+        multi_sort::Outcome::Close => s.page_sort_form = None,
+        multi_sort::Outcome::Apply(sort) => {
+            s.page_sort_form = None;
+            s.last_page_sort = Some(sort);
+            actions.push(Action::SortPages { parent, sort });
         }
     }
 }
@@ -4287,6 +4350,74 @@ impl SortKey {
 
 /// How a selection of offers is sorted: up to three keys; then by id.
 type OfferSort = multi_sort::Sort<SortKey>;
+
+/// What the pages under a page can be sorted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageKey {
+    Caption,
+    CaptionSave,
+    Id,
+    Layout,
+    Icon,
+    MinRank,
+    Visible,
+    Enabled,
+    Order,
+}
+
+impl multi_sort::Field for PageKey {
+    fn label(self) -> &'static str {
+        match self {
+            PageKey::Caption => t("Page name (caption)"),
+            PageKey::CaptionSave => t("Internal name (caption_save)"),
+            PageKey::Id => t("Page id"),
+            PageKey::Layout => t("Layout"),
+            PageKey::Icon => t("Icon number"),
+            PageKey::MinRank => t("Minimum rank"),
+            PageKey::Visible => t("Shown or hidden"),
+            PageKey::Enabled => t("On or off"),
+            PageKey::Order => t("Order now"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            PageKey::Caption | PageKey::CaptionSave | PageKey::Layout => multi_sort::alphabetical(),
+            PageKey::Id | PageKey::Icon | PageKey::MinRank | PageKey::Order => multi_sort::numeric(),
+            PageKey::Visible => [t("shown first"), t("hidden first")],
+            PageKey::Enabled => [t("on first"), t("off first")],
+        }
+    }
+}
+
+impl PageKey {
+    /// The keys a catalogue has: the Builders Club pages have no internal name or rank of their own.
+    fn of(cat: Catalogue) -> Vec<PageKey> {
+        let all = [PageKey::Caption, PageKey::CaptionSave, PageKey::Id, PageKey::Layout, PageKey::Icon, PageKey::MinRank, PageKey::Visible, PageKey::Enabled, PageKey::Order];
+        all.into_iter().filter(|k| cat == Catalogue::Normal || !matches!(k, PageKey::CaptionSave | PageKey::MinRank)).collect()
+    }
+}
+
+/// How the pages under a page are sorted: up to three keys; then as they are now.
+type PageSort = multi_sort::Sort<PageKey>;
+
+/// The pages under `parent`, in their new order: on the keys of `sort`, equal ones as they are now (order_num, id).
+fn sorted_pages(pages: &[Page], parent: i64, sort: &PageSort) -> Vec<i64> {
+    let mut under: Vec<&Page> = pages.iter().filter(|p| p.parent_id == parent && p.id != parent).collect();
+    under.sort_by_key(|p| (p.order_num, p.id));
+    sort.apply(&mut under, |a, b, key| match key {
+        PageKey::Caption => multi_sort::text(&a.caption, &b.caption),
+        PageKey::CaptionSave => multi_sort::text(&a.caption_save, &b.caption_save),
+        PageKey::Id => a.id.cmp(&b.id),
+        PageKey::Layout => multi_sort::text(&a.layout, &b.layout),
+        PageKey::Icon => a.icon_image.cmp(&b.icon_image),
+        PageKey::MinRank => a.min_rank.cmp(&b.min_rank),
+        PageKey::Visible => b.visible.cmp(&a.visible),
+        PageKey::Enabled => b.enabled.cmp(&a.enabled),
+        PageKey::Order => (a.order_num, a.id).cmp(&(b.order_num, b.id)),
+    });
+    under.into_iter().map(|p| p.id).collect()
+}
 
 impl OfferSort {
     const NAME_UP: OfferSort = multi_sort::Sort([Some((SortKey::Name, false)), None, None]);
@@ -4902,6 +5033,30 @@ mod tests {
         assert_eq!(found("norja seat"), [1]);
         assert_eq!(found("3"), [3]);
         assert_eq!(found(""), [1, 2, 3]);
+    }
+
+    #[test]
+    fn the_pages_under_a_heading_sort_on_three_keys() {
+        let page = |id: i64, parent: i64, caption: &str, layout: &str, visible: bool, order: i64| Page {
+            id,
+            parent_id: parent,
+            caption: caption.into(),
+            layout: layout.into(),
+            visible,
+            order_num: order,
+            ..Page::default()
+        };
+        let pages = [
+            page(1, -1, "Furni", "default_3x3", true, 1),
+            page(2, 1, "plastic", "default_3x3", true, 1),
+            page(3, 1, "Area", "spaces", true, 2),
+            page(4, 1, "Mode", "default_3x3", false, 3),
+            page(5, 1, "area", "default_3x3", true, 4),
+            page(6, 3, "Not under Furni", "default_3x3", true, 1),
+        ];
+        assert_eq!(sorted_pages(&pages, 1, &PageSort::of(&[(PageKey::Caption, false)])), [3, 5, 4, 2]);
+        assert_eq!(sorted_pages(&pages, 1, &PageSort::of(&[(PageKey::Visible, false), (PageKey::Layout, true), (PageKey::Caption, false)])), [3, 5, 2, 4]);
+        assert_eq!(sorted_pages(&pages, 1, &PageSort::of(&[(PageKey::Order, true)])), [5, 4, 3, 2]);
     }
 
     #[test]

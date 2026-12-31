@@ -891,6 +891,9 @@ A new step implements `InstallStep` (`source/crates/app/src/gui/step.rs`) and is
 
 ## Addons
 
+Under the addon buttons: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>,
+its releases and its issues (to ask for an addon or report one that fails), as on the other pages.
+
 **Addons** (in the sidebar under SERVER) opens a menu with one button per addon, for things that go on top of a
 finished server installation. In the Hotel look every button (the addons, the dashboard and Tools) is filled with its
 own colour (a soft gradient with a few light bubbles), with white text on it; every colour is dark enough for white

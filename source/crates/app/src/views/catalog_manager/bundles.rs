@@ -776,7 +776,7 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
     let Some(add) = s.bundles.add.as_mut() else { return };
     let title = if add.kind == AddKind::Furni { t("Add furni") } else { t("Add an offer") };
     let mut open = true;
-    let mut chosen: Option<Entry> = None;
+    let mut chosen: Vec<Entry> = Vec::new();
     egui::Window::new(title).id(egui::Id::new("bundle-add")).open(&mut open).collapsible(false).resizable(false).default_width(520.0).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         let hint = if add.kind == AddKind::Furni { t("Name, class name or items_base id") } else { t("Offer name or id") };
         ui.horizontal(|ui| {
@@ -788,6 +788,20 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
         });
         if add.kind == AddKind::Offer {
             widgets::muted(ui, palette, t("The bundle follows the offer: what it sells, as often as you set."), 11.5);
+        }
+        // Everything the search found at once (an offer never the bundle itself).
+        let own = s.bundles.editor.as_ref().map(|e| e.offer.id).unwrap_or(0);
+        let found: Vec<Entry> = match add.kind {
+            AddKind::Furni => add.furni.iter().flatten().map(|f| Entry::Furni { id: f.id, amount: Some(1) }).collect(),
+            AddKind::Offer => add.offers.iter().flatten().filter(|o| o.id != own).map(|o| Entry::Offer { id: o.id, times: None }).collect(),
+        };
+        if found.len() > 1 && ui.add(small(&tf("Add all found ({count})", &[("count", &found.len().to_string())]))).clicked() {
+            if let (AddKind::Furni, Some(list), Some(e)) = (add.kind, add.furni.as_ref(), s.bundles.editor.as_mut()) {
+                for furni in list {
+                    e.furni.insert(furni.id, furni.clone());
+                }
+            }
+            chosen = found;
         }
         ui.add_space(4.0);
         egui::ScrollArea::vertical().max_height(320.0).min_scrolled_height(320.0).auto_shrink([false, false]).show(ui, |ui| match add.kind {
@@ -805,7 +819,7 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
                                 widgets::muted(ui, palette, &format!("{} · #{}", furni.item_name, furni.id), 11.0);
                             });
                             if ui.add(small(t("Add"))).clicked() {
-                                chosen = Some(Entry::Furni { id: furni.id, amount: Some(1) });
+                                chosen = vec![Entry::Furni { id: furni.id, amount: Some(1) }];
                                 if let Some(e) = s.bundles.editor.as_mut() {
                                     e.furni.insert(furni.id, furni.clone());
                                 }
@@ -818,7 +832,6 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
                 None => widgets::muted(ui, palette, t("Search for an offer."), 12.0),
                 Some(list) if list.is_empty() => widgets::muted(ui, palette, t("No offer found."), 12.0),
                 Some(list) => {
-                    let own = s.bundles.editor.as_ref().map(|e| e.offer.id).unwrap_or(0);
                     for offer in list {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
@@ -829,7 +842,7 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
                             if offer.id == own {
                                 widgets::muted(ui, palette, t("This bundle"), 11.5);
                             } else if ui.add(small(t("Add"))).clicked() {
-                                chosen = Some(Entry::Offer { id: offer.id, times: None });
+                                chosen = vec![Entry::Offer { id: offer.id, times: None }];
                             }
                         });
                     }
@@ -837,14 +850,9 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
             },
         });
     });
-    if let Some(entry) = chosen {
+    if !chosen.is_empty() {
         if let Some(e) = s.bundles.editor.as_mut() {
-            let mut entries = e.entries();
-            // The same furni or offer again: one more of it.
-            match entries.iter_mut().find(|x| std::mem::discriminant(*x) == std::mem::discriminant(&entry) && x.id() == entry.id()) {
-                Some(existing) => *existing = existing.with_count(existing.count() + 1),
-                None => entries.push(entry),
-            }
+            let entries = with_added(e.entries(), &chosen);
             e.set_entries(&entries);
         }
         actions.push(Action::ResolveBundle);
@@ -852,6 +860,17 @@ fn add_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mu
     if !open {
         s.bundles.add = None;
     }
+}
+
+/// The contents with `added` put in: one already in it counts once more, a new one goes at the end.
+fn with_added(mut entries: Vec<Entry>, added: &[Entry]) -> Vec<Entry> {
+    for entry in added {
+        match entries.iter_mut().find(|x| std::mem::discriminant(*x) == std::mem::discriminant(entry) && x.id() == entry.id()) {
+            Some(existing) => *existing = existing.with_count(existing.count() + 1),
+            None => entries.push(*entry),
+        }
+    }
+    entries
 }
 
 /// The window that chooses a page picture from the catalogue images (`c_images/catalogue/*.gif`) of this computer
@@ -908,5 +927,18 @@ fn picture_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images:
         s.bundles.picture = None;
     } else {
         s.bundles.picture = Some((which, filter));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adding_all_found_counts_the_ones_already_in() {
+        let entries = vec![Entry::Furni { id: 1, amount: Some(1) }, Entry::Offer { id: 1, times: None }];
+        let added = [Entry::Furni { id: 1, amount: Some(1) }, Entry::Furni { id: 2, amount: Some(1) }, Entry::Offer { id: 5, times: None }];
+        let result = with_added(entries, &added);
+        assert_eq!(result, [Entry::Furni { id: 1, amount: Some(2) }, Entry::Offer { id: 1, times: None }, Entry::Furni { id: 2, amount: Some(1) }, Entry::Offer { id: 5, times: None }]);
     }
 }

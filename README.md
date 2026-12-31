@@ -1687,6 +1687,9 @@ page has the rest:
   A tile whose end date passed is marked *Ended*: the emulator no longer sends it (an emulator before that fix kept
   showing it for good), so clear the date to show it again, or remove it. **Save front page** replaces the whole set at once. The table is MyISAM, so a save that fails
   halfway is not rolled back: save again.
+- **Everything a search finds at once**: in **Club gifts**, **Add all found (N)** above the search results adds every
+  furni found that is not a gift yet (and **Tick all found (N)** in **Choose HC furni ...**); in a bundle's **Add furni
+  ...** and **Add an offer ...**, **Add all found (N)** puts every result in it (one already in it counts once more).
 - **Sorting on up to 3 keys** (the same window as the Catalogue explorer's: *Sort by*, *Then by*, *Then by*, each
   with its direction): **Sort ...** in **Club gifts** (name from furnidata, furni class name, catalogue name, HC days
   needed, VIP mark; numbers the gifts in the new order, **Save the changes** keeps it), in a bundle's **What is in it**
@@ -1707,7 +1710,7 @@ page has the rest:
   **Add a gift**: find a furni by name, class name or `items_base` id and press **Add**; it becomes a free offer named
   `club_gift_<class name>` (unique on the page, as the game sends that name back), straight away, with the VIP mark.
   **Choose HC furni ...** opens a window with every furni whose class name starts with `hc` (`hc_chr`, `hc2_...`, ...), as pictures with their
-  names and a filter: click to tick (or **Tick all shown**) and **Add N gifts** adds them all at once, in that order.
+  names and a filter: click to tick (or **Tick all found (N)**) and **Add N gifts** adds them all at once, in that order.
   Furni that already is a gift is greyed out.
   Every change is in the History tab. Publish afterwards; to try it, give a player Habbo Club on the Players page.
 - **Bundles** (the third tab): bundles (several furni for one price; room bundles too) on pages with the

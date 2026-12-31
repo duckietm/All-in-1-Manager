@@ -587,6 +587,14 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
         widgets::muted(ui, palette, t("No furni found."), 12.5);
         return;
     }
+    // Every furni found at once, but the ones that are a gift already.
+    let free: Vec<Furni> = results.iter().filter(|f| !taken.iter().any(|ids| catalog_admin::item_ids(ids).unwrap_or_default().contains(&f.id))).cloned().collect();
+    ui.horizontal(|ui| {
+        widgets::muted(ui, palette, &tf("{count} furni found.", &[("count", &results.len().to_string())]), 12.0);
+        if ui.add_enabled(ready && !free.is_empty(), small(&tf("Add all found ({count})", &[("count", &free.len().to_string())]))).on_hover_text(t("Adds every furni found that is not a gift yet, at once.")).clicked() {
+            actions.push(Action::AddGifts(free.clone()));
+        }
+    });
     ui.add_space(4.0);
     for furni in results {
         ui.horizontal(|ui| {
@@ -641,7 +649,7 @@ fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Fr
                 .collect();
             ui.horizontal(|ui| {
                 let free: Vec<i64> = shown.iter().filter(|f| !is_gift(f.id)).map(|f| f.id).collect();
-                if ui.add_enabled(!free.is_empty(), small(t("Tick all shown"))).clicked() {
+                if ui.add_enabled(!free.is_empty(), small(&tf("Tick all found ({count})", &[("count", &free.len().to_string())]))).clicked() {
                     picker.ticked.extend(free);
                 }
                 if ui.add_enabled(!picker.ticked.is_empty(), small(t("Untick all"))).clicked() {

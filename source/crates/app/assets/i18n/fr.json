@@ -286,6 +286,8 @@
   "All settings of this installer in one file, encrypted with a password: the SSH keys (also the .ppk files) and the MariaDB passwords of every server, from {directory}. Import it on another computer to manage the same servers from there. No server connection needed.": "Tous les réglages de cet installateur dans un seul fichier, chiffré avec un mot de passe : les clés SSH (aussi les fichiers .ppk) et les mots de passe MariaDB de chaque serveur, depuis {directory}. Importe-le sur un autre ordinateur pour gérer les mêmes serveurs depuis là-bas. Aucune connexion au serveur nécessaire.",
   "All-in-1 Manager": "All-in-1 Manager",
   "All-in-1 Manager {version}": "All-in-1 Manager {version}",
+  "All-in-1 Manager {version}: the newest version.": "All-in-1 Manager {version} : la version la plus récente.",
+  "All-in-1 Manager {version}: version {newest} is available.": "All-in-1 Manager {version} : la version {newest} est disponible.",
   "All-in-1 settings": "Paramètres All-in-1",
   "Allows": "Autorise",
   "Already a gift": "Déjà un cadeau",

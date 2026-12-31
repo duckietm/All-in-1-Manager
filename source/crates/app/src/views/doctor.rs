@@ -559,6 +559,17 @@ impl View for DoctorView {
                     }
                 }
             }
+            // This program itself: its version, what GitHub has, and where it lives.
+            ui.add_space(10.0);
+            ui.separator();
+            let version = crate::update::CURRENT_VERSION;
+            let state = match crate::update::newest_seen() {
+                Some(Some(newest)) if crate::update::is_newer(&newest) => tf("All-in-1 Manager {version}: version {newest} is available.", &[("version", version), ("newest", &newest)]),
+                Some(Some(_)) => tf("All-in-1 Manager {version}: the newest version.", &[("version", version)]),
+                _ => tf("All-in-1 Manager {version}", &[("version", version)]),
+            };
+            widgets::muted(ui, palette, &state, 12.5);
+            crate::views::about::project_links(ui);
         });
     }
 }

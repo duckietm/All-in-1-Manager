@@ -1580,7 +1580,12 @@ fn heading_name(pages: &[Page], parent: i64) -> String {
 /// The headings of a catalogue: every page (and the top level, the tabs) with two or more pages under it, in tree
 /// order, with its depth and how many pages are under it.
 fn headings(pages: &[Page]) -> Vec<(i64, usize, usize)> {
-    let under = |parent: i64| pages.iter().filter(|p| p.parent_id == parent && p.id != parent).count();
+    // How many pages are under each page, counted once (not once per page: this runs every frame).
+    let mut counts: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for page in pages.iter().filter(|p| p.parent_id != p.id) {
+        *counts.entry(page.parent_id).or_default() += 1;
+    }
+    let under = |parent: i64| counts.get(&parent).copied().unwrap_or(0);
     let ids: std::collections::HashSet<i64> = pages.iter().map(|p| p.id).collect();
     let mut rows = Vec::new();
     // The tabs hang off a parent that is not a page (-1 in a usual hotel).

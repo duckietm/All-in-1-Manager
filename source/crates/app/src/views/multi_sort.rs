@@ -59,9 +59,9 @@ impl<K: Field> Sort<K> {
     }
 }
 
-/// Text keys compare case blind.
+/// Text keys compare case blind, without making lowercase copies (lists are sorted again each frame).
 pub fn text(a: &str, b: &str) -> Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase())
+    a.chars().flat_map(char::to_lowercase).cmp(b.chars().flat_map(char::to_lowercase))
 }
 
 /// The directions of a name: A to Z, Z to A.
@@ -170,6 +170,16 @@ mod tests {
         }
         fn directions(self) -> [&'static str; 2] {
             ["up", "down"]
+        }
+    }
+
+    #[test]
+    fn text_compares_like_lowercase_copies() {
+        let words = ["Chair", "chair", "CHAIR_2", "Ärmel", "armchair", "Zebra", "zebra rug", "", "Ǆ", "ǆa", "İstanbul", "ß"];
+        for a in words {
+            for b in words {
+                assert_eq!(text(a, b), a.to_lowercase().cmp(&b.to_lowercase()), "{a} / {b}");
+            }
         }
     }
 

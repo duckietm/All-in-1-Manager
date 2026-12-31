@@ -130,6 +130,9 @@ struct Pane {
     /// The Without offer tab: the furni selected (items_base ids) and the search.
     furni_selected: Vec<i64>,
     furni_search: String,
+    /// What the furni search found last: for that search and that list, the ids in the list's order.
+    /// Searching thousands of furni each frame (twice) was the tab's cost while dragging.
+    furni_found: Option<(String, Arc<Vec<Furni>>, Arc<Vec<i64>>)>,
     /// The search of the open page's offers: the ones it finds can be selected at once, the others are dimmed.
     offer_search: String,
 }
@@ -2435,7 +2438,10 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
         if s.panes[index].root == Some(UNOFFERED) {
             ui.add(egui::TextEdit::singleline(&mut s.panes[index].furni_search).hint_text(RichText::new(t("Search furni")).italics()).desired_width(NAV_WIDTH - 12.0));
             // Select every furni the search finds at once, to drag them together.
-            let found: Vec<i64> = s.unoffered.as_ref().map(|list| matching_furni(list, &s.panes[index].furni_search).map(|f| f.id).collect()).unwrap_or_default();
+            let found: Arc<Vec<i64>> = match s.unoffered.clone() {
+                Some(list) => found_furni(&mut s.panes[index], &list),
+                None => Arc::default(),
+            };
             let pane = &mut s.panes[index];
             ui.horizontal_wrapped(|ui| {
                 let label = if pane.furni_search.trim().is_empty() {
@@ -2444,7 +2450,7 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
                     tf("Select all found ({count})", &[("count", &found.len().to_string())])
                 };
                 if ui.add_enabled(!found.is_empty(), egui::Button::new(RichText::new(label).size(11.5))).on_hover_text(t("Selects every furni the search finds (Ctrl+A); then drag one of them to take them all.")).clicked() {
-                    pane.furni_selected = found.clone();
+                    pane.furni_selected = found.to_vec();
                 }
                 if !pane.furni_selected.is_empty() && ui.add(egui::Button::new(RichText::new(tf("Clear ({count})", &[("count", &pane.furni_selected.len().to_string())])).size(11.5))).clicked() {
                     pane.furni_selected.clear();
@@ -2643,11 +2649,15 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
             return;
         };
         // Find offers on the page, and select every one it finds (or all of them) at once, to drag them together.
-        let found: Vec<i64> = {
+        let searching = !s.panes[index].offer_search.trim().is_empty();
+        // Without a search every offer is found: no name to work out for each one, each frame.
+        let found: Vec<i64> = if searching {
             let search = s.panes[index].offer_search.clone();
             offers.iter().filter(|o| offer_matches(s, o, &search)).map(|o| o.id).collect()
+        } else {
+            offers.iter().map(|o| o.id).collect()
         };
-        let searching = !s.panes[index].offer_search.trim().is_empty();
+        let found_set: HashSet<i64> = if searching { found.iter().copied().collect() } else { HashSet::new() };
         ui.horizontal(|ui| {
             light_fields(ui);
             let pane = &mut s.panes[index];
@@ -2726,7 +2736,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                             draw_prices(painter, images, offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
                         }
                         // While searching, what the search does not find is dimmed.
-                        if searching && !found.contains(&offer.id) {
+                        if searching && !found_set.contains(&offer.id) {
                             painter.rect_filled(cell, CornerRadius::same(6), Color32::from_black_alpha(140));
                         }
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
@@ -2929,11 +2939,13 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
             ui.painter().text(bar.left_center() + egui::vec2(12.0, 9.0), egui::Align2::LEFT_CENTER, t("Reading the furni and the offers ..."), egui::FontId::proportional(11.0), game::MUTED);
             return;
         };
-        let shown: Vec<Furni> = matching_furni(&list, &s.panes[index].furni_search).take(UNOFFERED_SHOWN).cloned().collect();
+        let found = found_furni(&mut s.panes[index], &list);
+        let first: HashSet<i64> = found.iter().take(UNOFFERED_SHOWN).copied().collect();
+        let shown: Vec<Furni> = list.iter().filter(|f| first.contains(&f.id)).take(UNOFFERED_SHOWN).cloned().collect();
         // Ctrl+A over the list selects every furni the search finds, the ones not shown too.
         let over = ui.rect_contains_pointer(ui.max_rect());
         if over && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) && !ctx.wants_keyboard_input() {
-            s.panes[index].furni_selected = matching_furni(&list, &s.panes[index].furni_search).map(|f| f.id).collect();
+            s.panes[index].furni_selected = found.to_vec();
         }
         let selected_count = s.panes[index].furni_selected.len();
         let facts = if shown.len() == UNOFFERED_SHOWN {
@@ -3016,6 +3028,18 @@ fn offer_matches(s: &State, offer: &Offer, search: &str) -> bool {
     }
     let furni = first_furni(offer).and_then(|id| s.furni.get(&id));
     furni.is_some_and(|f| f.item_name.to_lowercase().contains(&search)) || offer_name(offer, furni, &s.chat_styles).to_lowercase().contains(&search)
+}
+
+/// The ids the furni search finds in `list`, worked out again only when the search or the list changed.
+fn found_furni(pane: &mut Pane, list: &Arc<Vec<Furni>>) -> Arc<Vec<i64>> {
+    match &pane.furni_found {
+        Some((search, of, ids)) if *search == pane.furni_search && Arc::ptr_eq(of, list) => ids.clone(),
+        _ => {
+            let ids = Arc::new(matching_furni(list, &pane.furni_search).map(|f| f.id).collect::<Vec<_>>());
+            pane.furni_found = Some((pane.furni_search.clone(), list.clone(), ids.clone()));
+            ids
+        }
+    }
 }
 
 /// The furni of the Without offer list that the search finds: by class name, name or id.
@@ -5027,6 +5051,20 @@ mod tests {
         assert_eq!(ids("CHAIR"), [1, 3]);
         assert_eq!(ids("42"), [42]);
         assert_eq!(ids(" "), [1, 2, 3, 42]);
+    }
+
+    #[test]
+    fn the_furni_search_is_worked_out_again_only_when_it_changed() {
+        let furni = |id: i64, class: &str| Furni { id, item_name: class.into(), ..Furni::default() };
+        let list = Arc::new(vec![furni(1, "chair"), furni(2, "bed"), furni(3, "chair_2")]);
+        let mut pane = Pane { furni_search: "chair".into(), ..Pane::default() };
+        let first = found_furni(&mut pane, &list);
+        assert_eq!(*first, [1, 3]);
+        assert!(Arc::ptr_eq(&first, &found_furni(&mut pane, &list)), "same search, same list: kept");
+        pane.furni_search = "bed".into();
+        assert_eq!(*found_furni(&mut pane, &list), [2]);
+        let reloaded = Arc::new(vec![furni(2, "bed"), furni(4, "bed_big")]);
+        assert_eq!(*found_furni(&mut pane, &reloaded), [2, 4]);
     }
 
     #[test]

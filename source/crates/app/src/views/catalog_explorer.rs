@@ -4353,7 +4353,7 @@ type OfferSort = multi_sort::Sort<SortKey>;
 
 /// What the pages under a page can be sorted on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PageKey {
+pub(super) enum PageKey {
     Caption,
     CaptionSave,
     Id,
@@ -4392,17 +4392,17 @@ impl multi_sort::Field for PageKey {
 
 impl PageKey {
     /// The keys a catalogue has: the Builders Club pages have no internal name or rank of their own.
-    fn of(cat: Catalogue) -> Vec<PageKey> {
+    pub(super) fn of(cat: Catalogue) -> Vec<PageKey> {
         let all = [PageKey::Caption, PageKey::CaptionSave, PageKey::Id, PageKey::Layout, PageKey::Icon, PageKey::MinRank, PageKey::Visible, PageKey::Enabled, PageKey::Order];
         all.into_iter().filter(|k| cat == Catalogue::Normal || !matches!(k, PageKey::CaptionSave | PageKey::MinRank)).collect()
     }
 }
 
 /// How the pages under a page are sorted: up to three keys; then as they are now.
-type PageSort = multi_sort::Sort<PageKey>;
+pub(super) type PageSort = multi_sort::Sort<PageKey>;
 
 /// The pages under `parent`, in their new order: on the keys of `sort`, equal ones as they are now (order_num, id).
-fn sorted_pages(pages: &[Page], parent: i64, sort: &PageSort) -> Vec<i64> {
+pub(super) fn sorted_pages(pages: &[Page], parent: i64, sort: &PageSort) -> Vec<i64> {
     let mut under: Vec<&Page> = pages.iter().filter(|p| p.parent_id == parent && p.id != parent).collect();
     under.sort_by_key(|p| (p.order_num, p.id));
     sort.apply(&mut under, |a, b, key| match key {

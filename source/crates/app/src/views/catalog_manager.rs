@@ -21,6 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
+use super::catalog_explorer::{sorted_pages, PageKey, PageSort};
 use super::multi_sort::{self, Sort};
 use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
@@ -53,6 +54,7 @@ enum Tab {
     Bundles,
     Limited,
     Vouchers,
+    Pages,
     Checks,
     History,
     Backups,
@@ -146,6 +148,13 @@ struct State {
     database: String,
     subtitle: String,
     pages: Vec<Page>,
+    /// The Pages tab: which catalogue, the Builders Club pages (None until shown), the search, the heading whose
+    /// pages are being sorted (with its catalogue and keys), and the keys chosen last.
+    order_cat: Catalogue,
+    bc_pages: Option<Vec<Page>>,
+    order_search: String,
+    order_form: Option<(Catalogue, i64, PageSort)>,
+    last_order: Option<PageSort>,
     busy: bool,
     /// Saved since the last publish: the hotel still shows the old catalogue.
     unpublished: bool,
@@ -286,6 +295,11 @@ impl Ctl {
             Tab::Bundles => {}
             Tab::Limited => self.load_limited().await,
             Tab::Vouchers => self.load_vouchers(None).await,
+            Tab::Pages => {
+                if self.lock().order_cat == Catalogue::Builders {
+                    self.load_bc_pages().await;
+                }
+            }
             Tab::Checks => self.load_checks().await,
             Tab::History => self.load_history().await,
             Tab::Backups => self.load_backups().await,
@@ -307,6 +321,52 @@ impl Ctl {
                 Err(error) => s.status = Status::error(error.to_string()),
             }
         });
+    }
+
+    async fn load_bc_pages(&self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        self.with(generation, |s| s.busy = true);
+        let loaded = catalog_admin::load_pages(&session, &database, Catalogue::Builders).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            match loaded {
+                Ok(pages) => s.bc_pages = Some(pages),
+                Err(error) => s.status = Status::error(error.to_string()),
+            }
+        });
+    }
+
+    /// Numbers the pages under a heading again in the order of the keys, in one transaction (History undoes it).
+    async fn sort_pages(self, cat: Catalogue, parent: i64, sort: PageSort) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let (order, caption) = {
+            let s = self.lock();
+            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.clone() };
+            (sorted_pages(&pages, parent, &sort), heading_name(&pages, parent))
+        };
+        if order.len() < 2 {
+            return;
+        }
+        self.with(generation, |s| s.busy = true);
+        let result = catalog_admin::order_pages(&session, &database, cat, parent, &order).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            match result {
+                Ok(_) => {
+                    s.status = Status::ok(tf(
+                        "The {count} pages under {page} are sorted: {sort}. Publish to show it in the hotel; History can undo it.",
+                        &[("count", &order.len().to_string()), ("page", &caption), ("sort", &sort.describe())],
+                    ));
+                    s.unpublished = true;
+                }
+                Err(error) => s.status = Status::error(error.to_string()),
+            }
+        });
+        if cat == Catalogue::Builders {
+            self.load_bc_pages().await;
+        } else {
+            self.load_pages().await;
+        }
     }
 
     async fn load_featured(&self) {
@@ -1051,6 +1111,8 @@ enum Action {
     RemoveGift(i64),
     SaveGifts,
     LoadLimited,
+    LoadBcPages,
+    SortPages { cat: Catalogue, parent: i64, sort: PageSort },
     ChangeLimited(i64, LimitedAction),
     LoadVouchers,
     VoucherUses(i64),
@@ -1136,6 +1198,8 @@ impl View for CatalogManagerView {
                 Action::RemoveGift(id) => ctl.spawn(move |c| c.remove_gift(id)),
                 Action::SaveGifts => ctl.spawn(|c| c.save_gifts()),
                 Action::LoadLimited => ctl.spawn(|c| async move { c.load_limited().await }),
+                Action::LoadBcPages => ctl.spawn(|c| async move { c.load_bc_pages().await }),
+                Action::SortPages { cat, parent, sort } => ctl.spawn(move |c| c.sort_pages(cat, parent, sort)),
                 Action::ChangeLimited(offer_id, action) => ctl.spawn(move |c| c.change_limited(offer_id, action)),
                 Action::LoadVouchers => ctl.spawn(|c| async move { c.load_vouchers(None).await }),
                 Action::VoucherUses(id) => ctl.spawn(move |c| async move { c.load_voucher_uses(id).await }),
@@ -1213,7 +1277,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
 
 fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontImages, actions: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        for (tab, label) in [(Tab::FrontPage, t("Front page")), (Tab::ClubGifts, t("Club gifts")), (Tab::Bundles, t("Bundles")), (Tab::Limited, t("Limited")), (Tab::Vouchers, t("Vouchers")), (Tab::Checks, t("Checks")), (Tab::History, t("History")), (Tab::Backups, t("Backups")), (Tab::Merge, t("Merge a rip"))] {
+        for (tab, label) in [(Tab::FrontPage, t("Front page")), (Tab::ClubGifts, t("Club gifts")), (Tab::Bundles, t("Bundles")), (Tab::Limited, t("Limited")), (Tab::Vouchers, t("Vouchers")), (Tab::Pages, t("Page order")), (Tab::Checks, t("Checks")), (Tab::History, t("History")), (Tab::Backups, t("Backups")), (Tab::Merge, t("Merge a rip"))] {
             if ui.selectable_label(s.tab == tab, RichText::new(label).size(15.0)).clicked() && s.tab != tab {
                 s.tab = tab;
                 if tab == Tab::FrontPage && s.featured.is_none() && s.session.is_some() {
@@ -1227,6 +1291,9 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontI
                 }
                 if tab == Tab::Vouchers && s.vouchers.is_none() && s.session.is_some() {
                     actions.push(Action::LoadVouchers);
+                }
+                if tab == Tab::Pages && s.order_cat == Catalogue::Builders && s.bc_pages.is_none() && s.session.is_some() {
+                    actions.push(Action::LoadBcPages);
                 }
                 if tab == Tab::Checks && s.all_offers.is_none() && s.session.is_some() {
                     actions.push(Action::LoadChecks);
@@ -1281,6 +1348,13 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontI
         egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("catalog-club-gifts").auto_shrink([false, false]).show(ui, |ui| club_gifts::show(ui, palette, s, images, actions));
         });
+        return;
+    }
+    if s.tab == Tab::Pages {
+        egui::CentralPanel::default().frame(frame(palette)).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("catalog-page-order").auto_shrink([false, false]).show(ui, |ui| page_order(ui, palette, s, actions));
+        });
+        page_order_window(ui.ctx(), palette, s, actions);
         return;
     }
     if s.tab == Tab::Limited {
@@ -1445,6 +1519,117 @@ fn sort_list_window<K: multi_sort::Field>(ctx: &egui::Context, palette: &Palette
         multi_sort::Outcome::Open => *open = Some(chosen),
         multi_sort::Outcome::Close => {}
         multi_sort::Outcome::Apply(chosen) => *sort = Some(chosen),
+    }
+}
+
+/// The name of a heading: its caption, or "the top level" for the parent of the tabs (a page that is not there).
+fn heading_name(pages: &[Page], parent: i64) -> String {
+    pages.iter().find(|p| p.id == parent).map(|p| p.caption.clone()).unwrap_or_else(|| t("the top level (the tabs)").to_string())
+}
+
+/// The headings of a catalogue: every page (and the top level, the tabs) with two or more pages under it, in tree
+/// order, with its depth and how many pages are under it.
+fn headings(pages: &[Page]) -> Vec<(i64, usize, usize)> {
+    let under = |parent: i64| pages.iter().filter(|p| p.parent_id == parent && p.id != parent).count();
+    let ids: std::collections::HashSet<i64> = pages.iter().map(|p| p.id).collect();
+    let mut rows = Vec::new();
+    // The tabs hang off a parent that is not a page (-1 in a usual hotel).
+    let mut tops: Vec<i64> = pages.iter().map(|p| p.parent_id).filter(|parent| !ids.contains(parent)).collect();
+    tops.sort_unstable();
+    tops.dedup();
+    for top in tops {
+        if under(top) > 1 {
+            rows.push((top, 0, under(top)));
+        }
+    }
+    for row in catalog_admin::tree(pages) {
+        let page = &pages[row.index];
+        let count = under(page.id);
+        if count > 1 {
+            rows.push((page.id, row.depth + 1, count));
+        }
+    }
+    rows
+}
+
+/// The Page order tab: every heading of the catalogue or the Builders Club, each with a Sort button for the pages
+/// under it.
+fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
+    ui.label(widgets::title_text(t("Page order"), 17.0));
+    widgets::muted(ui, palette, t("Every page with two or more pages under it (and the top level, the tabs). Sort puts the pages directly under it in a new order on up to 3 keys; the pages under those keep theirs."), 12.5);
+    ui.add_space(6.0);
+    let ready = s.session.is_some() && !s.busy;
+    ui.horizontal(|ui| {
+        for (cat, label) in [(Catalogue::Normal, t("Catalogue")), (Catalogue::Builders, t("Builders Club"))] {
+            if ui.selectable_label(s.order_cat == cat, RichText::new(label).size(13.5)).clicked() && s.order_cat != cat {
+                s.order_cat = cat;
+                if cat == Catalogue::Builders && s.bc_pages.is_none() && s.session.is_some() {
+                    actions.push(Action::LoadBcPages);
+                }
+            }
+        }
+        ui.add_space(12.0);
+        if ui.add_enabled(ready, small(t("Reload"))).clicked() {
+            actions.push(if s.order_cat == Catalogue::Builders { Action::LoadBcPages } else { Action::Refresh });
+        }
+        ui.add_sized([260.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.order_search).hint_text(t("Search by name or page id")));
+    });
+    ui.add_space(6.0);
+    let pages = if s.order_cat == Catalogue::Builders {
+        match s.bc_pages.as_ref() {
+            Some(pages) => pages,
+            None => {
+                widgets::muted(ui, palette, t("Loading ..."), 12.5);
+                return;
+            }
+        }
+    } else {
+        &s.pages
+    };
+    let rows = headings(pages);
+    let query = s.order_search.trim().to_lowercase();
+    let mut shown = 0;
+    for (id, depth, count) in rows {
+        let name = heading_name(pages, id);
+        if !query.is_empty() && !name.to_lowercase().contains(&query) && id.to_string() != query {
+            continue;
+        }
+        shown += 1;
+        ui.horizontal(|ui| {
+            ui.add_space(depth as f32 * 18.0);
+            if ui.add_enabled(ready, small(t("Sort ..."))).clicked() {
+                let sort = s.last_order.unwrap_or(PageSort::of(&[(PageKey::Caption, false)]));
+                s.order_form = Some((s.order_cat, id, sort));
+            }
+            ui.label(RichText::new(&name).size(13.0));
+            let facts = if pages.iter().any(|p| p.id == id) {
+                tf("#{id} · {count} pages under it", &[("id", &id.to_string()), ("count", &count.to_string())])
+            } else {
+                tf("{count} tabs", &[("count", &count.to_string())])
+            };
+            widgets::muted(ui, palette, &facts, 11.5);
+        });
+    }
+    if shown == 0 {
+        widgets::muted(ui, palette, t("No page has two or more pages under it."), 12.5);
+    }
+}
+
+/// The sort window of the Page order tab.
+fn page_order_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
+    let Some((cat, parent, sort)) = s.order_form.as_mut() else { return };
+    let (cat, parent) = (*cat, *parent);
+    let pages = if cat == Catalogue::Builders { s.bc_pages.as_deref().unwrap_or_default() } else { &s.pages };
+    let count = pages.iter().filter(|p| p.parent_id == parent && p.id != parent).count();
+    let title = tf("Sort the {count} pages under {page}", &[("count", &count.to_string()), ("page", &heading_name(pages, parent))]);
+    match multi_sort::window(ctx, palette, "manager-pages", &title, t("Sort the pages"), &PageKey::of(cat), sort, s.busy) {
+        multi_sort::Outcome::Open => {}
+        multi_sort::Outcome::Close => s.order_form = None,
+        multi_sort::Outcome::Apply(sort) => {
+            s.order_form = None;
+            s.last_order = Some(sort);
+            actions.push(Action::SortPages { cat, parent, sort });
+        }
     }
 }
 
@@ -2261,6 +2446,14 @@ mod tests {
         let mut shown: Vec<&catalog_health::Problem> = list.iter().collect();
         Sort::of(&[(ProblemKey::Catalogue, false), (ProblemKey::Value, true), (ProblemKey::Id, false)]).apply(&mut shown, ProblemKey::compare);
         assert_eq!(shown.iter().map(|p| p.id).collect::<Vec<_>>(), [9, 4, 1]);
+    }
+
+    #[test]
+    fn headings_are_the_pages_with_two_or_more_under_them() {
+        let page = |id: i64, parent: i64, order: i64| Page { id, parent_id: parent, caption: format!("p{id}"), order_num: order, ..Page::default() };
+        let pages = [page(1, -1, 1), page(2, -1, 2), page(3, 1, 1), page(4, 1, 2), page(5, 2, 1), page(6, 4, 1), page(7, 4, 2)];
+        assert_eq!(headings(&pages), [(-1, 0, 2), (1, 1, 2), (4, 2, 2)]);
+        assert_eq!(heading_name(&pages, 4), "p4");
     }
 
     #[test]

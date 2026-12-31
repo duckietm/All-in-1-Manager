@@ -1687,6 +1687,10 @@ page has the rest:
   A tile whose end date passed is marked *Ended*: the emulator no longer sends it (an emulator before that fix kept
   showing it for good), so clear the date to show it again, or remove it. **Save front page** replaces the whole set at once. The table is MyISAM, so a save that fails
   halfway is not rolled back: save again.
+- **Page order** lists every heading of the catalogue or the Builders Club warehouse: each page with two or more pages
+  under it, and the top level (the tabs). **Sort ...** on a heading puts the pages directly under it in a new order on
+  up to 3 keys (page name, internal name, page id, layout, icon number, minimum rank, shown or hidden, on or off, the
+  order now), in one transaction; **History** undoes it and **Publish** shows it in the hotel.
 - **Everything a search finds at once**: in **Club gifts**, **Add all found (N)** above the search results adds every
   furni found that is not a gift yet (and **Tick all found (N)** in **Choose HC furni ...**); in a bundle's **Add furni
   ...** and **Add an offer ...**, **Add all found (N)** puts every result in it (one already in it counts once more).

@@ -661,8 +661,7 @@ impl GetAssetsView {
                 if ui.add(widgets::secondary_button(t("Open the folder"))).clicked() {
                     open_folder(&custom);
                 }
-                if ui
-                    .add_enabled(!running, widgets::secondary_button(t("Convert the kept .swf files")))
+                if widgets::button(ui, !running, widgets::Look::Secondary, t("Convert the kept .swf files"))
                     .on_hover_text(t("Converts the .swf files in source/ to .hab, without downloading them again."))
                     .clicked()
                 {
@@ -746,10 +745,10 @@ impl View for GetAssetsView {
                 ui.horizontal(|ui| {
                     ui.label(widgets::title_text(t("What to download"), 15.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(!running, egui::Button::new(t("None")).small()).clicked() {
+                        if widgets::enabled(ui, !running, egui::Button::new(t("None")).small()).clicked() {
                             self.selected.clear();
                         }
-                        if ui.add_enabled(!running, egui::Button::new(t("All")).small()).clicked() {
+                        if widgets::enabled(ui, !running, egui::Button::new(t("All")).small()).clicked() {
                             self.selected = Asset::ALL.iter().copied().collect();
                         }
                     });
@@ -823,8 +822,7 @@ impl View for GetAssetsView {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let count = self.selected.len();
-                    if ui
-                        .add_enabled(!running && count > 0, widgets::primary_button(&tf("Download the selected ({count})", &[("count", &count.to_string())])))
+                    if widgets::button(ui, !running && count > 0, widgets::Look::Primary, &tf("Download the selected ({count})", &[("count", &count.to_string())]))
                         .clicked()
                     {
                         start = Some(Asset::ALL.iter().copied().filter(|a| self.selected.contains(a)).map(Job::Habbo).collect());

@@ -1213,7 +1213,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             action_label(ui, t("Credits"));
             let enter = field(ui, &mut inputs.credits, t("Amount"), control);
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready, button(t("Give"))).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).clicked() || enter) && ready {
                     send(Rcon::GiveCredits(number(&inputs.credits)));
                 }
             });
@@ -1246,7 +1246,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             ui.vertical(|ui| {
                 // The button beside the amount, on the second line.
                 ui.add_space(ROW + 6.0);
-                if (ui.add_enabled(ready, button(t("Give"))).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).clicked() || enter) && ready {
                     let kind = inputs.points_type.trim().parse::<i64>().unwrap_or(5);
                     send(Rcon::GivePoints(kind, number(&inputs.points)));
                 }
@@ -1258,7 +1258,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             action_label(ui, t("Badge"));
             let enter = field(ui, &mut inputs.badge, t("Badge code"), control);
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready, button(t("Give"))).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).clicked() || enter) && ready {
                     send(Rcon::GiveBadge(inputs.badge.trim().to_string()));
                 }
             });
@@ -1277,7 +1277,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 }
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(ready && !s.ranks.is_empty(), button(t("Set rank"))).clicked() {
+                if widgets::enabled(ui, ready && !s.ranks.is_empty(), button(t("Set rank"))).clicked() {
                     send(Rcon::SetRank(chosen));
                 }
             });
@@ -1295,10 +1295,10 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 }
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(ready, button(t("Mute"))).clicked() {
+                if widgets::enabled(ui, ready, button(t("Mute"))).clicked() {
                     send(Rcon::Mute(MUTE_LENGTHS[chosen]));
                 }
-                if ui.add_enabled(ready && muted, button(t("Unmute"))).on_disabled_hover_text(t("The player is not muted.")).clicked() {
+                if widgets::enabled(ui, ready && muted, button(t("Unmute"))).on_disabled_hover_text(t("The player is not muted.")).clicked() {
                     send(Rcon::Unmute);
                 }
             });
@@ -1335,10 +1335,10 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             ui.vertical(|ui| {
                 ui.add_space(ROW + 6.0);
                 ui.horizontal(|ui| {
-                    if (ui.add_enabled(ready, button(t("Ban"))).clicked() || enter) && ready {
+                    if (widgets::enabled(ui, ready, button(t("Ban"))).clicked() || enter) && ready {
                         send(Rcon::Ban(BAN_LENGTHS[ban_length], inputs.ban_reason.clone(), ban_kind));
                     }
-                    if ui.add_enabled(ready && banned, button(t("Lift the bans"))).on_disabled_hover_text(t("The player has no active ban.")).clicked() {
+                    if widgets::enabled(ui, ready && banned, button(t("Lift the bans"))).on_disabled_hover_text(t("The player has no active ban.")).clicked() {
                         send(Rcon::Unban);
                     }
                 });
@@ -1369,7 +1369,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 });
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(ready && chosen > 0, button(t("Give"))).on_hover_text(t("The rank for a while; the rank before it comes back by itself.")).clicked() {
+                if widgets::enabled(ui, ready && chosen > 0, button(t("Give"))).on_hover_text(t("The rank for a while; the rank before it comes back by itself.")).clicked() {
                     hk_send(Hk::TemporaryRank { user: id, rank: chosen, seconds: RANK_LENGTHS[length] });
                 }
             });
@@ -1388,7 +1388,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 .inner;
             ui.horizontal(|ui| {
                 let hint = t("1 to 100 copies, into the inventory: a player who is online sees them in the open inventory at once. Floor and wall furni only.");
-                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
                     let quantity = if inputs.item_quantity.trim().is_empty() { 1 } else { number(&inputs.item_quantity) };
                     send(Rcon::GiveFurni(players_admin::Furni::parse(&inputs.item), quantity));
                 }
@@ -1421,7 +1421,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             ui.vertical(|ui| {
                 ui.add_space(ROW + 6.0);
                 let hint = t("Straight into the pet inventory. The type is a pet_actions pet_type (0 dog, 1 cat, 15 horse); monster plants, gnomes and leprechauns cannot be given here.");
-                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
                     send(Rcon::GivePet(players_admin::Pet {
                         kind: number(&inputs.pet_type),
                         race: number(&inputs.pet_race),
@@ -1454,7 +1454,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                     }
                 });
                 let hint = t("Into the effects list, as buying it that many times. For good, or lasting that long once it is switched on.");
-                if (ui.add_enabled(ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Give"))).on_hover_text(hint).clicked() || enter) && ready {
                     let amount = if inputs.effect_amount.trim().is_empty() { 1 } else { number(&inputs.effect_amount) };
                     send(Rcon::GiveEffect(number(&inputs.effect), EFFECT_LENGTHS[length], amount));
                 }
@@ -1466,7 +1466,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             action_label(ui, t("Club"));
             let enter = field(ui, &mut inputs.club_days, t("Days from now (0 ends it)"), control);
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready && !inputs.club_days.trim().is_empty(), button(t("Set"))).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready && !inputs.club_days.trim().is_empty(), button(t("Set"))).clicked() || enter) && ready {
                     hk_send(Hk::SetClub { user: id, days: number(&inputs.club_days) });
                 }
             });
@@ -1490,7 +1490,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 })
                 .inner;
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready, button(t("Lock"))).clicked() || enter) && ready {
+                if (widgets::enabled(ui, ready, button(t("Lock"))).clicked() || enter) && ready {
                     hk_send(Hk::TradeLock { user: id, hours: TRADE_HOURS[length], reason: inputs.trade_reason.clone() });
                 }
             });
@@ -1502,7 +1502,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
             let enter = field(ui, &mut inputs.kick_reason, t("Reason the player sees"), control);
             let hint = if online { "" } else { t("Only to a player who is online.") };
             ui.horizontal(|ui| {
-                if (ui.add_enabled(ready && online, button(t("Kick"))).on_disabled_hover_text(hint).clicked() || (enter && online)) && ready {
+                if (widgets::enabled(ui, ready && online, button(t("Kick"))).on_disabled_hover_text(hint).clicked() || (enter && online)) && ready {
                     hk_send(Hk::Kick { user: id, reason: inputs.kick_reason.clone() });
                 }
             });
@@ -1516,7 +1516,7 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 widgets::muted(ui, palette, t("A new random password, shown once."), 12.5);
             });
             ui.horizontal(|ui| {
-                if ui.add_enabled(ready, button(t("Reset"))).clicked() {
+                if widgets::enabled(ui, ready, button(t("Reset"))).clicked() {
                     hk_send(Hk::ResetPassword { user: id });
                 }
             });
@@ -1530,10 +1530,10 @@ fn controls(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let hint = if online { "" } else { t("Only to a player who is online.") };
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(ready && online, button(t("Send alert"))).on_disabled_hover_text(hint).clicked() {
+                    if widgets::enabled(ui, ready && online, button(t("Send alert"))).on_disabled_hover_text(hint).clicked() {
                         send(Rcon::Alert(inputs.alert.trim().to_string()));
                     }
-                    if ui.add_enabled(ready && online, button(t("Disconnect"))).on_disabled_hover_text(hint).clicked() {
+                    if widgets::enabled(ui, ready && online, button(t("Disconnect"))).on_disabled_hover_text(hint).clicked() {
                         send(Rcon::Disconnect);
                     }
                 });

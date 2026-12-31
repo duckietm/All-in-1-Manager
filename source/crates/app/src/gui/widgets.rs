@@ -101,7 +101,75 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, look: Look, text: &str) -> egui:
         Look::Small => (RichText::new(text.to_string()).size(12.5).color(ink), 28.0),
     };
     let radius = if look == Look::Small { 8 } else { radius };
-    ui.add(egui::Button::new(label).fill(face).stroke(edge).corner_radius(radius).min_size(egui::vec2(0.0, height)).sense(egui::Sense::hover()))
+    let mut response = ui.add(egui::Button::new(label).fill(face).stroke(edge).corner_radius(radius).min_size(egui::vec2(0.0, height)).sense(egui::Sense::hover()));
+    switched_off(&mut response);
+    response
+}
+
+/// Any widget that can be off ([`button`] for the usual buttons): off, it is drawn with the theme's colours and its
+/// text dimmed instead of egui's fade halfway to the background, and does nothing. For a widget that changes a
+/// value, use [`enabled_with`].
+pub fn enabled(ui: &mut egui::Ui, enabled: bool, widget: impl egui::Widget) -> egui::Response {
+    if enabled {
+        return ui.add(widget);
+    }
+    ui.scope(|ui| {
+        dim(ui);
+        let mut response = ui.add(widget);
+        switched_off(&mut response);
+        response
+    })
+    .inner
+}
+
+/// [`enabled`] for a widget that changes a value (a checkbox, a number): off, it is shown with a copy, so nothing
+/// it does reaches the value.
+pub fn enabled_with<T: Copy>(ui: &mut egui::Ui, on: bool, value: &mut T, add: impl FnOnce(&mut egui::Ui, &mut T) -> egui::Response) -> egui::Response {
+    if on {
+        return add(ui, value);
+    }
+    let mut copy = *value;
+    ui.scope(|ui| {
+        dim(ui);
+        let mut response = add(ui, &mut copy);
+        switched_off(&mut response);
+        response
+    })
+    .inner
+}
+
+/// The look of a widget that is off: the theme's faces without hover or press, the text and marks dimmed.
+fn dim(ui: &mut egui::Ui) {
+    let visuals = ui.visuals_mut();
+    let face = visuals.widgets.inactive.weak_bg_fill;
+    let ink = visuals.text_color().lerp_to_gamma(face, 0.45);
+    let mut look = visuals.widgets.inactive;
+    look.fg_stroke.color = ink;
+    look.bg_stroke.color = look.bg_stroke.color.lerp_to_gamma(face, 0.5);
+    visuals.widgets.inactive = look;
+    visuals.widgets.hovered = look;
+    visuals.widgets.active = look;
+    visuals.override_text_color = Some(ink);
+}
+
+/// A widget that is off answers as egui's own do: not enabled (so `on_disabled_hover_text` shows), never clicked,
+/// dragged or changed, and without the keyboard.
+fn switched_off(response: &mut egui::Response) {
+    use egui::response::Flags;
+    response.flags.remove(
+        Flags::ENABLED
+            | Flags::CLICKED
+            | Flags::FAKE_PRIMARY_CLICKED
+            | Flags::LONG_TOUCHED
+            | Flags::DRAG_STARTED
+            | Flags::DRAGGED
+            | Flags::DRAG_STOPPED
+            | Flags::IS_POINTER_BUTTON_DOWN_ON
+            | Flags::CHANGED,
+    );
+    if response.has_focus() {
+        response.surrender_focus();
+    }
 }
 
 /// The small button of a toolbar, on.

@@ -2146,7 +2146,7 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
                 ui.horizontal(|ui| {
                     let mut ticked = s.duplicates_ticked.contains(&offer.id);
                     let can = catalog_admin::offer_delete_problem(offer).is_none();
-                    if ui.add_enabled(can && !busy, egui::Checkbox::without_text(&mut ticked)).changed() {
+                    if widgets::enabled_with(ui, can && !busy, &mut ticked, |ui, value| ui.add(egui::Checkbox::without_text(value))).changed() {
                         if ticked {
                             s.duplicates_ticked.insert(offer.id);
                         } else {

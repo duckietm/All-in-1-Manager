@@ -497,7 +497,7 @@ impl ImportAssetsStep {
         ui.horizontal_wrapped(|ui| {
             for name in &profiles {
                 let button = egui::Button::new(RichText::new(name).size(13.0).strong()).selected(current.as_deref() == Some(name.as_str()));
-                if ui.add_enabled(!preparing, button).clicked() {
+                if widgets::enabled(ui, !preparing, button).clicked() {
                     clicked = Some(name.clone());
                 }
             }

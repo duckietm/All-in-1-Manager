@@ -1357,7 +1357,7 @@ fn permissions(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mu
                         v => v.to_string(),
                     };
                     let next = if value >= p.max { 0 } else { value + 1 };
-                    if ui.add_enabled(!busy, egui::Button::new(RichText::new(label).size(13.0)).min_size(egui::vec2(40.0, 22.0))).on_hover_text(tf("Click: {next}", &[("next", &next.to_string())])).clicked() {
+                    if widgets::enabled(ui, !busy, egui::Button::new(RichText::new(label).size(13.0)).min_size(egui::vec2(40.0, 22.0))).on_hover_text(tf("Click: {next}", &[("next", &next.to_string())])).clicked() {
                         send(
                             actions,
                             Hk::SetPermission { permission: p.key.clone(), rank: *rank, value: next },

@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use crate::gui::icons::Icon;
 use crate::gui::step::{InstallStep, Intro, StepOutcome, StepUi};
 use crate::gui::theme::Palette;
-use crate::gui::widgets::ResultKind;
+use crate::gui::widgets::{self, ResultKind};
 use crate::gui::wizard::Wizard;
 use crate::gui::Shared;
 use crate::i18n::{n, t, tf};
@@ -215,7 +215,7 @@ impl InstallStep for AssetSyncStep {
                 ui.end_row();
                 for row in &form.rows {
                     let selected = form.selected.entry(row.name.clone()).or_insert(true);
-                    ui.add_enabled(row.uploads, egui::Checkbox::new(selected, &row.name));
+                    widgets::enabled_with(ui, row.uploads, &mut *selected, |ui, value| ui.add(egui::Checkbox::new(value, &row.name)));
                     small(ui, &row.target, 12.0, palette.muted, false);
                     small(ui, &row.here, 12.0, palette.muted, false);
                     small(ui, &row.upload, 12.0, if row.uploads { palette.text } else { palette.subtle }, row.uploads);

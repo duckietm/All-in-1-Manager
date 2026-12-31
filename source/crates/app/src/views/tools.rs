@@ -453,7 +453,7 @@ impl ToolsView {
                     let button = egui::Button::image_and_text(icons::image(icon, 16.0, Fixed::brand()), RichText::new(t(action.title())).size(13.0).strong())
                         .corner_radius(if theme::hotel() { 6 } else { 8 })
                         .min_size(egui::vec2(0.0, 36.0));
-                    if ui.add_enabled(!running, button).clicked() {
+                    if widgets::enabled(ui, !running, button).clicked() {
                         clicked_settings = Some(action);
                     }
                     ui.add_space(4.0);

@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use crate::gui::icons::Icon;
 use crate::gui::step::{InstallStep, Intro, StepOutcome, StepUi};
 use crate::gui::theme::Palette;
-use crate::gui::widgets::ResultKind;
+use crate::gui::widgets::{self, ResultKind};
 use crate::gui::wizard::Wizard;
 use crate::gui::Shared;
 use crate::i18n::{n, t, tf};
@@ -117,7 +117,7 @@ impl InstallStep for RemoveCmsStep {
         let mut form = self.form.lock();
         let form = &mut *form;
         ui.add_space(2.0);
-        ui.add_enabled(form.delete_enabled, egui::Checkbox::new(&mut form.delete_files, t("Also delete the CMS' folder and its NGINX site file (cannot be undone)")));
+        widgets::enabled_with(ui, form.delete_enabled, &mut form.delete_files, |ui, value| ui.add(egui::Checkbox::new(value, t("Also delete the CMS' folder and its NGINX site file (cannot be undone)"))));
         if !form.delete_what.is_empty() {
             ui.add(egui::Label::new(RichText::new(&form.delete_what).size(12.0).color(palette.subtle)).wrap());
         }

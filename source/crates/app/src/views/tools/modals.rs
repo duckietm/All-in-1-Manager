@@ -336,7 +336,7 @@ fn show_firewall(ctx: &egui::Context, palette: &Palette, dialog: &mut FirewallMo
                 ui.label(RichText::new(t("Comment")).size(11.5).color(palette.subtle));
                 ui.end_row();
                 for (rule, ticked) in dialog.state.rules.iter().zip(dialog.remove.iter_mut()) {
-                    let check = ui.add_enabled(rule.delete.is_some(), egui::Checkbox::without_text(ticked));
+                    let check = widgets::enabled_with(ui, rule.delete.is_some(), &mut *ticked, |ui, value| ui.add(egui::Checkbox::without_text(value)));
                     if rule.delete.is_none() {
                         check.on_disabled_hover_text(t("This rule has characters the app does not pass on: remove it in the SSH terminal (sudo ufw delete ...)."));
                     }
@@ -448,8 +448,7 @@ fn show_firewall(ctx: &egui::Context, palette: &Palette, dialog: &mut FirewallMo
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             let cloudflare = dialog.state.cloudflare_rules();
-            let sync = ui
-                .add_enabled(cloudflare > 0, widgets::secondary_button(t("Sync Cloudflare IPs")))
+            let sync = widgets::button(ui, cloudflare > 0, widgets::Look::Secondary, t("Sync Cloudflare IPs"))
                 .on_hover_text(tf(
                     "Downloads Cloudflare's current IP ranges and makes the {count} Cloudflare rules for 80/443 equal to them: new ranges are added, ranges Cloudflare no longer uses are removed. Changes ticked or added here are saved first. The weekly Cloudflare refresh does the same.",
                     &[("count", &cloudflare.to_string())],

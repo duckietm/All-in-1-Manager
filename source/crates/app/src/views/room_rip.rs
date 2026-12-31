@@ -610,8 +610,7 @@ impl RoomRipView {
                     ui.label(tf("room {id} of {owner} on {server}", &[("id", &record.room_id.to_string()), ("owner", &record.owner_name), ("server", &record.server)]));
                     ui.label(RichText::new(&record.imported_at).size(11.5).color(palette.subtle));
                     let here = shared.session().is_some_and(|s| s.login().host == record.server);
-                    if ui
-                        .add_enabled(here && !working, widgets::secondary_button(t("Undo")))
+                    if widgets::button(ui, here && !working, widgets::Look::Secondary, t("Undo"))
                         .on_disabled_hover_text(tf("Log in to {server} to undo it.", &[("server", &record.server)]))
                         .clicked()
                     {
@@ -753,8 +752,7 @@ fn valuables(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan, include: &
                 .color(palette.warning_text),
         );
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(left_out > 0, widgets::secondary_button(t("Include all")))
+            if widgets::button(ui, left_out > 0, widgets::Look::Secondary, t("Include all"))
                 .on_hover_text(t("Every LTD, rare and currency furni of the room becomes a tradeable copy in your hotel."))
                 .clicked()
             {

@@ -2460,7 +2460,7 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
                 } else {
                     tf("Select all found ({count})", &[("count", &found.len().to_string())])
                 };
-                if ui.add_enabled(!found.is_empty(), egui::Button::new(RichText::new(label).size(11.5))).on_hover_text(t("Selects every furni the search finds (Ctrl+A); then drag one of them to take them all.")).clicked() {
+                if widgets::enabled(ui, !found.is_empty(), egui::Button::new(RichText::new(label).size(11.5))).on_hover_text(t("Selects every furni the search finds (Ctrl+A); then drag one of them to take them all.")).clicked() {
                     pane.furni_selected = found.to_vec();
                 }
                 if !pane.furni_selected.is_empty() && ui.add(egui::Button::new(RichText::new(tf("Clear ({count})", &[("count", &pane.furni_selected.len().to_string())])).size(11.5))).clicked() {
@@ -2678,8 +2678,7 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
             } else {
                 tf("Select all ({count})", &[("count", &found.len().to_string())])
             };
-            if ui
-                .add_enabled(!found.is_empty(), egui::Button::new(RichText::new(label).size(11.5)))
+            if widgets::enabled(ui, !found.is_empty(), egui::Button::new(RichText::new(label).size(11.5)))
                 .on_hover_text(t("Selects every offer the search finds (Ctrl+A over the page); then drag one of them to take them all."))
                 .clicked()
             {
@@ -3849,7 +3848,7 @@ fn move_offers_window(ctx: &egui::Context, palette: &Palette, s: &mut State, ima
                         sharp_image(ui.painter(), &texture, rect.center(), rect.size(), 1);
                     }
                     let button = egui::Button::new(RichText::new(format!("{name}  #{id}")).size(12.5)).frame(false);
-                    if ui.add_enabled(!busy, button).clicked() {
+                    if widgets::enabled(ui, !busy, button).clicked() {
                         actions.push(Action::Place { ids: form.ids.clone(), page: *id, before: None, copy: form.copy });
                         close = true;
                     }
@@ -3922,11 +3921,11 @@ fn offer_change_window(ctx: &egui::Context, palette: &Palette, s: &mut State, im
                 ("amount", &mut form.amount, 10_000),
             ] {
                 ui.checkbox(&mut field.0, label);
-                ui.add_enabled(field.0, egui::DragValue::new(&mut field.1).range(if label == "amount" { 1 } else { 0 }..=max));
+                widgets::enabled_with(ui, field.0, &mut field.1, |ui, value| ui.add(egui::DragValue::new(value).range(if label == "amount" { 1 } else { 0 }..=max)));
                 ui.end_row();
             }
             ui.checkbox(&mut form.club_only.0, "club_only");
-            ui.add_enabled(form.club_only.0, egui::Checkbox::new(&mut form.club_only.1, t("Habbo Club only")));
+            widgets::enabled_with(ui, form.club_only.0, &mut form.club_only.1, |ui, value| ui.add(egui::Checkbox::new(value, t("Habbo Club only"))));
             ui.end_row();
         });
         ui.add_space(6.0);

@@ -516,7 +516,7 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     ui.horizontal(|ui| {
         for (mode, label) in [(Mode::Form, t("Settings")), (Mode::Text, t("Text"))] {
             let enabled = mode == Mode::Text || can_form;
-            let response = ui.add_enabled(enabled, egui::SelectableLabel::new(doc.mode == mode, RichText::new(label).size(13.0)));
+            let response = widgets::enabled(ui, enabled, egui::SelectableLabel::new(doc.mode == mode, RichText::new(label).size(13.0)));
             let response = if mode == Mode::Form && !can_form { response.on_disabled_hover_text(t("This file is not a list of settings: it is edited as text.")) } else { response };
             if response.clicked() && doc.mode != mode {
                 match mode {

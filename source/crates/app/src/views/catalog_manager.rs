@@ -21,7 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
-use super::catalog_explorer::{sorted_pages, PageKey, PageSort};
+use super::catalog_explorer::{first_furni, sorted_offers, sorted_pages, OfferSort, PageKey, PageSort, SortKey};
 use super::multi_sort::{self, Sort};
 use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
@@ -155,6 +155,11 @@ struct State {
     order_search: String,
     order_form: Option<(Catalogue, i64, PageSort)>,
     last_order: Option<PageSort>,
+    /// The Page order tab's furni sort: the page search, the page whose furni are being sorted (with its catalogue and
+    /// keys), and the keys chosen last.
+    furni_page_search: String,
+    furni_form: Option<(Catalogue, i64, OfferSort)>,
+    last_furni_sort: Option<OfferSort>,
     busy: bool,
     /// Saved since the last publish: the hotel still shows the old catalogue.
     unpublished: bool,
@@ -367,6 +372,48 @@ impl Ctl {
         } else {
             self.load_pages().await;
         }
+    }
+
+    /// Sorts the furni (offers) of a page on up to 3 keys: they are numbered 1, 2, 3 ... in one transaction.
+    async fn sort_furni(self, cat: Catalogue, page: i64, sort: OfferSort) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let caption = {
+            let s = self.lock();
+            let pages = if cat == Catalogue::Builders { s.bc_pages.clone().unwrap_or_default() } else { s.pages.clone() };
+            heading_name(&pages, page)
+        };
+        self.with(generation, |s| s.busy = true);
+        let result = async {
+            let mut offers = catalog_admin::load_offers(&session, &database, cat, page).await?;
+            offers.sort_by_key(|o| (o.order_number, o.id));
+            let ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
+            let wanted: Vec<i64> = offers.iter().filter_map(first_furni).collect();
+            let furni = catalog_admin::furni_by_ids(&session, &database, &wanted).await?;
+            let find = |o: &Offer| first_furni(o).and_then(|id| furni.iter().find(|f| f.id == id));
+            let named = |o: &Offer| find(o).map(|f| f.public_name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| o.catalog_name.clone());
+            let class = |o: &Offer| find(o).map(|f| (f.item_name.clone(), f.kind.clone())).unwrap_or_default();
+            let order = sorted_offers(&offers, &ids, sort, named, class);
+            let numbered: Vec<(i64, i64)> = order.iter().enumerate().map(|(i, id)| (*id, i as i64 + 1)).collect();
+            if numbered.len() > 1 {
+                catalog_admin::set_offer_order(&session, &database, cat, &numbered).await?;
+            }
+            anyhow::Ok(numbered.len())
+        }
+        .await;
+        self.with(generation, |s| {
+            s.busy = false;
+            match result {
+                Ok(count) if count > 1 => {
+                    s.status = Status::ok(tf(
+                        "The {count} furni of {page} are sorted: {sort}. Publish to show it in the hotel; History can undo it.",
+                        &[("count", &count.to_string()), ("page", &caption), ("sort", &sort.describe())],
+                    ));
+                    s.unpublished = true;
+                }
+                Ok(_) => s.status = Status::ok(tf("{page} has fewer than two furni: nothing to sort.", &[("page", &caption)])),
+                Err(error) => s.status = Status::error(error.to_string()),
+            }
+        });
     }
 
     async fn load_featured(&self) {
@@ -1113,6 +1160,7 @@ enum Action {
     LoadLimited,
     LoadBcPages,
     SortPages { cat: Catalogue, parent: i64, sort: PageSort },
+    SortFurni { cat: Catalogue, page: i64, sort: OfferSort },
     ChangeLimited(i64, LimitedAction),
     LoadVouchers,
     VoucherUses(i64),
@@ -1200,6 +1248,7 @@ impl View for CatalogManagerView {
                 Action::LoadLimited => ctl.spawn(|c| async move { c.load_limited().await }),
                 Action::LoadBcPages => ctl.spawn(|c| async move { c.load_bc_pages().await }),
                 Action::SortPages { cat, parent, sort } => ctl.spawn(move |c| c.sort_pages(cat, parent, sort)),
+                Action::SortFurni { cat, page, sort } => ctl.spawn(move |c| c.sort_furni(cat, page, sort)),
                 Action::ChangeLimited(offer_id, action) => ctl.spawn(move |c| c.change_limited(offer_id, action)),
                 Action::LoadVouchers => ctl.spawn(|c| async move { c.load_vouchers(None).await }),
                 Action::VoucherUses(id) => ctl.spawn(move |c| async move { c.load_voucher_uses(id).await }),
@@ -1355,6 +1404,7 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut FrontI
             egui::ScrollArea::vertical().id_salt("catalog-page-order").auto_shrink([false, false]).show(ui, |ui| page_order(ui, palette, s, actions));
         });
         page_order_window(ui.ctx(), palette, s, actions);
+        furni_sort_window(ui.ctx(), palette, s, actions);
         return;
     }
     if s.tab == Tab::Limited {
@@ -1612,6 +1662,53 @@ fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
     }
     if shown == 0 {
         widgets::muted(ui, palette, t("No page has two or more pages under it."), 12.5);
+    }
+
+    // The furni of one page: find it, then sort its offers.
+    ui.add_space(14.0);
+    ui.label(widgets::title_text(t("Furni on a page"), 15.0));
+    widgets::muted(ui, palette, t("Find a page, then Sort furni ... puts its offers in a new order on up to 3 keys (name, class name, price, currency, HC, limited ...)."), 12.5);
+    ui.add_space(4.0);
+    ui.add_sized([260.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.furni_page_search).hint_text(t("Search by name or page id")));
+    ui.add_space(4.0);
+    let query = s.furni_page_search.trim().to_lowercase();
+    if query.is_empty() {
+        widgets::muted(ui, palette, t("Type a page name or id to find the page."), 12.0);
+        return;
+    }
+    let found: Vec<&Page> = pages.iter().filter(|p| p.caption.to_lowercase().contains(&query) || p.caption_save.to_lowercase().contains(&query) || p.id.to_string() == query).take(FURNI_PAGES_SHOWN).collect();
+    if found.is_empty() {
+        widgets::muted(ui, palette, t("No page found."), 12.0);
+    }
+    for page in found {
+        ui.horizontal(|ui| {
+            if ui.add_enabled(ready, small(t("Sort furni ..."))).clicked() {
+                let sort = s.last_furni_sort.unwrap_or(OfferSort::NAME_UP);
+                s.furni_form = Some((s.order_cat, page.id, sort));
+            }
+            ui.label(RichText::new(&page.caption).size(13.0));
+            widgets::muted(ui, palette, &format!("#{} · {}", page.id, page.layout), 11.5);
+        });
+    }
+}
+
+/// The most pages the furni search lists at once.
+const FURNI_PAGES_SHOWN: usize = 40;
+
+/// The furni sort window of the Page order tab.
+fn furni_sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
+    let Some((cat, page, sort)) = s.furni_form.as_mut() else { return };
+    let (cat, page) = (*cat, *page);
+    let pages = if cat == Catalogue::Builders { s.bc_pages.as_deref().unwrap_or_default() } else { &s.pages };
+    let title = tf("Sort the furni of {page}", &[("page", &heading_name(pages, page))]);
+    match multi_sort::window(ctx, palette, "manager-furni", &title, t("Sort the furni"), &SortKey::of(cat), sort, s.busy) {
+        multi_sort::Outcome::Open => {}
+        multi_sort::Outcome::Close => s.furni_form = None,
+        multi_sort::Outcome::Apply(sort) => {
+            s.furni_form = None;
+            s.last_furni_sort = Some(sort);
+            actions.push(Action::SortFurni { cat, page, sort });
+        }
     }
 }
 

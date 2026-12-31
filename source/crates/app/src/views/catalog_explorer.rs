@@ -2239,7 +2239,7 @@ fn released<P: std::any::Any + Send + Sync>(response: &egui::Response) -> Option
 }
 
 /// The furni an offer shows: its first items_base id.
-fn first_furni(offer: &Offer) -> Option<i64> {
+pub(super) fn first_furni(offer: &Offer) -> Option<i64> {
     catalog_admin::item_ids(&offer.item_ids).and_then(|ids| ids.first().copied())
 }
 
@@ -4298,7 +4298,7 @@ fn shown_name(images: &Images, offer: &Offer, furni: Option<&Furni>) -> String {
 
 /// What offers can be sorted on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SortKey {
+pub(super) enum SortKey {
     /// The name the windows show: furnidata's (or the habbicon's, the chat bubble's), case blind.
     Name,
     /// The furni's class name (items_base.item_name), case blind.
@@ -4347,7 +4347,7 @@ impl SortKey {
         [SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type, SortKey::Price, SortKey::Currency, SortKey::Hc, SortKey::Limited];
 
     /// The keys a catalogue has: the Builders Club sells free, one at a time, never HC or limited.
-    fn of(cat: Catalogue) -> Vec<SortKey> {
+    pub(super) fn of(cat: Catalogue) -> Vec<SortKey> {
         match cat {
             Catalogue::Normal => SortKey::ALL.to_vec(),
             _ => vec![SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type],
@@ -4356,7 +4356,7 @@ impl SortKey {
 }
 
 /// How a selection of offers is sorted: up to three keys; then by id.
-type OfferSort = multi_sort::Sort<SortKey>;
+pub(super) type OfferSort = multi_sort::Sort<SortKey>;
 
 /// What the pages under a page can be sorted on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4427,7 +4427,7 @@ pub(super) fn sorted_pages(pages: &[Page], parent: i64, sort: &PageSort) -> Vec<
 }
 
 impl OfferSort {
-    const NAME_UP: OfferSort = multi_sort::Sort([Some((SortKey::Name, false)), None, None]);
+    pub(super) const NAME_UP: OfferSort = multi_sort::Sort([Some((SortKey::Name, false)), None, None]);
     const NAME_DOWN: OfferSort = multi_sort::Sort([Some((SortKey::Name, true)), None, None]);
     const CHEAPEST: OfferSort = multi_sort::Sort([Some((SortKey::Price, false)), Some((SortKey::Name, false)), None]);
     const DEAREST: OfferSort = multi_sort::Sort([Some((SortKey::Price, true)), Some((SortKey::Name, false)), None]);
@@ -4435,7 +4435,7 @@ impl OfferSort {
 
 /// The page's offers in their new order: the ones of `ids` sorted in the places they had, the others where they are.
 /// `name`: the name the windows show; `furni`: the furni's class name and type.
-fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String, furni: impl Fn(&Offer) -> (String, String)) -> Vec<i64> {
+pub(super) fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String, furni: impl Fn(&Offer) -> (String, String)) -> Vec<i64> {
     let mut chosen: Vec<(&Offer, String, (String, String))> = offers
         .iter()
         .filter(|o| ids.contains(&o.id))

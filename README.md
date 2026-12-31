@@ -1691,6 +1691,9 @@ page has the rest:
   under it, and the top level (the tabs). **Sort ...** on a heading puts the pages directly under it in a new order on
   up to 3 keys (page name, internal name, page id, layout, icon number, minimum rank, shown or hidden, on or off, the
   order now), in one transaction; **History** undoes it and **Publish** shows it in the hotel.
+  Below the headings, **Furni on a page**: find a page by name or id and **Sort furni ...** puts its offers in a new
+  order on up to 3 keys, the same keys as the Catalogue explorer (name, class name, catalogue name, furni type, price,
+  currency, HC, limited; the Builders Club the first four), numbered 1, 2, 3 ... in one transaction.
 - **Everything a search finds at once**: in **Club gifts**, **Add all found (N)** above the search results adds every
   furni found that is not a gift yet (and **Tick all found (N)** in **Choose HC furni ...**); in a bundle's **Add furni
   ...** and **Add an offer ...**, **Add all found (N)** puts every result in it (one already in it counts once more).

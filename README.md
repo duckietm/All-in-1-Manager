@@ -2448,6 +2448,9 @@ which is stopped as soon as the SSH channel closes), so nothing keeps running th
 
 ## Tools
 
+At the bottom of the Tools page: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>,
+its releases and its issues, as on About, Settings and the health check.
+
 The sidebar's **TOOLS** section is for running the hotel. The page shows the server tools, and the settings
 backup at the bottom. Without a login the server tools are greyed out, with a **Log in** button above them.
 

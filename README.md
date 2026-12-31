@@ -1,7 +1,9 @@
 # All-in-1 Manager
 
 A desktop installer, written in Rust, that sets up a **full hotel server** on an **Ubuntu Server or Debian**
-machine over SSH:
+machine over SSH. Its home is <https://github.com/Octane-Emulator/All-in-1-Manager>: the
+[releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases) to download, and the
+[issues](https://github.com/Octane-Emulator/All-in-1-Manager/issues) to report a problem.
 
 | Component | Repository |
 |-----------|------------|
@@ -2543,8 +2545,10 @@ recorded.
 
 ## Updating the installer itself
 
-**Moved to Octane-Emulator.** The repository is now `Octane-Emulator/All-in-1-Manager` (it was
-`duckietm/All-in-1-Manager`); GitHub sends the old address on to the new one, so older versions still find updates.
+**Moved to Octane-Emulator.** The program now lives in <https://github.com/Octane-Emulator/All-in-1-Manager>, and
+version 2.0.41 and later look for updates there. Versions up to 2.0.40 still ask `duckietm/All-in-1-Manager`, so that
+repository carries a copy of the 2.0.41 release: an older version updates to it once and from then on follows the new
+repository.
 
 **Renamed from All-in-1 Installer.** The repository was `duckietm/All-in-1-installer` and the program
 `all-in-1-installer`. Releases carry only the new names (`all-in-1-manager-windows-x64.exe` / `-linux-x64`), so a

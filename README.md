@@ -1703,8 +1703,16 @@ page has the rest:
   (name, class name, furni or offer, how many, id; **Save** keeps it), in **Limited** (catalogue name, page, sold,
   series size, left to sell, offer id) and above **Offers that sell the same furni** in **Checks** (catalogue name,
   page, price, currency, HC, LTD, offer id: the offers in each group, then the groups by their first offer) and above
-  the **health check** in **Checks** (catalogue or Builders Club, page or offer id, name, the wrong value: inside each
-  kind of problem). The last three only change how the list is shown (**As loaded** goes back); nothing is written.
+  the **health check** in **Checks** (catalogue or Builders Club, page or offer id, name, the wrong value, **Club gifts**
+  first or last, **HC days needed**: inside each kind of problem). The last three only change how the list is shown
+  (**As loaded** goes back); nothing is written.
+- **Club gifts in the health check**: besides what the emulator's own check finds, the health check reports club gift
+  pages the emulator does not use (hidden, disabled or staff only: `MANAGER_CLUB_GIFT_PAGE_IGNORED`), gifts whose HC
+  days (extradata) are not a whole number of 0 or more, which the emulator reads as 0 (`MANAGER_CLUB_GIFT_DAYS_INVALID`),
+  gifts that are not one furni (`MANAGER_CLUB_GIFT_NOT_ONE_FURNI`) and gifts with a price, which members never pay
+  (`MANAGER_CLUB_GIFT_PRICED`). Every problem on a club gift page or one of its gifts, the emulator's own and the
+  missing furni files too, carries a **Club gift** mark, and sorting on **Club gifts** and **HC days needed** puts them
+  together in the order of the days a member needs. The Builders Club has no club gifts.
 - **Club gifts** (the second tab): the free gifts Habbo Club members choose in the catalogue. A member gets one gift
   for every started 31 days of HC (all their HC time, earlier memberships too) minus the gifts already taken
   (`users_settings.hc_gifts_claimed`). The gifts are the offers of the page with the layout `club_gift`: the emulator

@@ -152,7 +152,7 @@ fn chosen_page(s: &State) -> Option<i64> {
     pages.iter().find(|p| catalog_admin::club_gift_page_problem(p).is_none()).or(pages.first()).map(|p| p.id)
 }
 
-fn problem_text(problem: &str) -> &'static str {
+pub(super) fn problem_text(problem: &str) -> &'static str {
     match problem {
         "hidden" => t("It is hidden (not visible)."),
         "disabled" => t("It is disabled."),

@@ -2293,6 +2293,10 @@ fn kind_title(kind: Kind) -> &'static str {
         Kind::PageUnreachable => t("Visible pages players never reach"),
         Kind::OfferBundleMissing => t("Offers whose furni has no bundle on the server"),
         Kind::OfferIconMissing => t("Offers whose furni has no icon on the server"),
+        Kind::ClubGiftPageIgnored => t("Club gift pages the emulator does not use"),
+        Kind::ClubGiftDaysInvalid => t("Club gifts whose HC days are not a number"),
+        Kind::ClubGiftNotOneFurni => t("Club gifts that are not one furni"),
+        Kind::ClubGiftPriced => t("Club gifts with a price"),
     }
 }
 
@@ -2320,6 +2324,13 @@ fn problem_text(problem: &catalog_health::Problem) -> String {
         Kind::PageUnreachable => tf("Page {page} above it is hidden.", &[("page", v)]),
         Kind::OfferBundleMissing => tf("The furniture folder has no {file}: the furni stays invisible in the client.", &[("file", v)]),
         Kind::OfferIconMissing => tf("The icons folder has no {file}: the offer shows an empty square.", &[("file", v)]),
+        Kind::ClubGiftPageIgnored => format!("{} {}", club_gifts::problem_text(v), t("The emulator only takes a club gift page that is visible, enabled and open to every rank.")),
+        Kind::ClubGiftDaysInvalid => tf("HC days \"{days}\" is not a whole number of 0 or more: the emulator reads 0, so members can take it at once.", &[("days", v)]),
+        Kind::ClubGiftNotOneFurni => tf("It holds {items}: a club gift is one furni, as the Club gifts tab makes them.", &[("items", v)]),
+        Kind::ClubGiftPriced => {
+            let (credits, points) = v.split_once('/').unwrap_or((v, "0"));
+            tf("It costs {credits} credits and {points} points, but members take a gift for free: set the price to 0.", &[("credits", credits), ("points", points)])
+        }
     }
 }
 
@@ -2331,10 +2342,14 @@ enum ProblemKey {
     Id,
     Name,
     Value,
+    /// The club gift page and its gifts first (or last).
+    ClubGift,
+    /// The HC days a club gift asks for.
+    GiftDays,
 }
 
 impl ProblemKey {
-    const ALL: [ProblemKey; 4] = [ProblemKey::Catalogue, ProblemKey::Id, ProblemKey::Name, ProblemKey::Value];
+    const ALL: [ProblemKey; 6] = [ProblemKey::Catalogue, ProblemKey::Id, ProblemKey::Name, ProblemKey::Value, ProblemKey::ClubGift, ProblemKey::GiftDays];
 
     fn compare(a: &&catalog_health::Problem, b: &&catalog_health::Problem, key: ProblemKey) -> std::cmp::Ordering {
         match key {
@@ -2342,6 +2357,8 @@ impl ProblemKey {
             ProblemKey::Id => a.id.cmp(&b.id),
             ProblemKey::Name => multi_sort::text(&a.name, &b.name),
             ProblemKey::Value => multi_sort::text(&a.value, &b.value),
+            ProblemKey::ClubGift => b.club_gift.cmp(&a.club_gift),
+            ProblemKey::GiftDays => a.gift_days.cmp(&b.gift_days),
         }
     }
 }
@@ -2353,6 +2370,8 @@ impl multi_sort::Field for ProblemKey {
             ProblemKey::Id => t("Page or offer id"),
             ProblemKey::Name => t("Name"),
             ProblemKey::Value => t("What is wrong (the value)"),
+            ProblemKey::ClubGift => t("Club gifts"),
+            ProblemKey::GiftDays => t("HC days needed"),
         }
     }
 
@@ -2361,6 +2380,8 @@ impl multi_sort::Field for ProblemKey {
             ProblemKey::Catalogue => [t("catalogue first"), t("Builders Club first")],
             ProblemKey::Id => multi_sort::numeric(),
             ProblemKey::Name | ProblemKey::Value => multi_sort::alphabetical(),
+            ProblemKey::ClubGift => [t("club gifts first"), t("club gifts last")],
+            ProblemKey::GiftDays => [t("fewest days first"), t("most days first")],
         }
     }
 }
@@ -2402,6 +2423,9 @@ fn health(ui: &mut egui::Ui, palette: &Palette, problems: &[catalog_health::Prob
                     ui.horizontal_wrapped(|ui| {
                         if problem.cat == Catalogue::Builders {
                             ui.label(RichText::new("BC").size(11.0).strong().color(egui::Color32::from_rgb(226, 132, 10)));
+                        }
+                        if problem.club_gift {
+                            ui.label(RichText::new(t("Club gift")).size(11.0).strong().color(palette.warning_text));
                         }
                         let what = if kind.is_page() { t("Page") } else { t("Offer") };
                         ui.label(RichText::new(format!("{what} #{} {}", problem.id, problem.name)).size(12.5).strong());
@@ -2594,11 +2618,37 @@ mod tests {
 
     #[test]
     fn health_problems_sort_inside_their_kind() {
-        let problem = |cat: Catalogue, id: i64, value: &str| catalog_health::Problem { kind: Kind::OfferIconMissing, cat, id, name: String::new(), value: value.into() };
+        let problem = |cat: Catalogue, id: i64, value: &str| catalog_health::Problem { kind: Kind::OfferIconMissing, cat, id, name: String::new(), value: value.into(), club_gift: false, gift_days: 0 };
         let list = [problem(Catalogue::Builders, 1, "b"), problem(Catalogue::Normal, 9, "b"), problem(Catalogue::Normal, 4, "a")];
         let mut shown: Vec<&catalog_health::Problem> = list.iter().collect();
         Sort::of(&[(ProblemKey::Catalogue, false), (ProblemKey::Value, true), (ProblemKey::Id, false)]).apply(&mut shown, ProblemKey::compare);
         assert_eq!(shown.iter().map(|p| p.id).collect::<Vec<_>>(), [9, 4, 1]);
+    }
+
+    #[test]
+    fn health_problems_put_the_club_gifts_together_by_their_days() {
+        let problem = |id: i64, club_gift: bool, gift_days: i64| catalog_health::Problem { kind: Kind::OfferIconMissing, cat: Catalogue::Normal, id, name: String::new(), value: String::new(), club_gift, gift_days };
+        let list = [problem(1, false, 0), problem(2, true, 62), problem(3, true, 31), problem(4, false, 0), problem(5, true, 0)];
+        let mut shown: Vec<&catalog_health::Problem> = list.iter().collect();
+        Sort::of(&[(ProblemKey::ClubGift, false), (ProblemKey::GiftDays, false), (ProblemKey::Id, false)]).apply(&mut shown, ProblemKey::compare);
+        assert_eq!(shown.iter().map(|p| p.id).collect::<Vec<_>>(), [5, 3, 2, 1, 4]);
+        Sort::of(&[(ProblemKey::ClubGift, true), (ProblemKey::GiftDays, true)]).apply(&mut shown, ProblemKey::compare);
+        assert_eq!(shown.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 4, 2, 3, 5]);
+    }
+
+    #[test]
+    fn the_club_gift_problems_read_as_words() {
+        for (kind, value, words) in [
+            (Kind::ClubGiftPageIgnored, "hidden", "visible, enabled"),
+            (Kind::ClubGiftDaysInvalid, "a month", "a month"),
+            (Kind::ClubGiftNotOneFurni, "5;6", "5;6"),
+            (Kind::ClubGiftPriced, "25/3", "25 credits and 3 points"),
+        ] {
+            let problem = catalog_health::Problem { kind, cat: Catalogue::Normal, id: 1, name: String::new(), value: value.into(), club_gift: true, gift_days: 0 };
+            let text = problem_text(&problem);
+            assert!(text.contains(words), "{kind:?}: {text}");
+            assert!(!kind_title(kind).is_empty());
+        }
     }
 
     #[test]
@@ -2621,7 +2671,7 @@ mod tests {
     #[test]
     fn every_manager_problem_reads_as_words() {
         for kind in [Kind::OfferBundleMissing, Kind::OfferIconMissing] {
-            let problem = catalog_health::Problem { kind, cat: Catalogue::Normal, id: 1, name: "offer".into(), value: "chair.hab".into() };
+            let problem = catalog_health::Problem { kind, cat: Catalogue::Normal, id: 1, name: "offer".into(), value: "chair.hab".into(), club_gift: false, gift_days: 0 };
             let text = problem_text(&problem);
             assert!(text.contains("chair.hab"), "{kind:?}: {text}");
             assert!(!kind_title(kind).is_empty(), "{kind:?} has no title");

@@ -157,6 +157,9 @@ by the wizard.
 
 ## Install New Server, step by step
 
+Under the steps: this program's version and the links to <https://github.com/Octane-Emulator/All-in-1-Manager>, its
+releases and its issues (to report a step that fails), as on the other pages.
+
 **Skip what is installed** (next to the buttons, on by default): every step first looks at the server. A step that is
 installed already is skipped by itself, and the wizard stops at each step that is missing, so after deleting a part
 (such as `/var/www/Octane-UI`, `/var/www/Octane-Renderer`, the Polaris clone in `/var/www/emulator`, or `/opt/traefik`) a

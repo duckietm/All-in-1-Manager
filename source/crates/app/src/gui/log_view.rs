@@ -123,7 +123,8 @@ pub fn show(ui: &mut egui::Ui, id: &str, log: &mut LogLines, height: Option<f32>
     });
     let selection = response.inner;
 
-    // Copy log, floating in the top right corner.
+    // Copy log, floating in the top right corner. The log is dark in both themes, so the button's text is light in
+    // both (the light theme's dark text was unreadable on it).
     let rect = response.response.rect;
     if !log.is_empty() {
         let now = ui.input(|i| i.time);
@@ -143,7 +144,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, log: &mut LogLines, height: Option<f32>
         // (a page's status line) was then drawn over the log's first lines.
         let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(button_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let button = corner
-            .add_sized(button_rect.size(), egui::Button::new(RichText::new(caption).size(11.0)).fill(Color32::from_rgba_unmultiplied(40, 50, 64, 220)))
+            .add_sized(button_rect.size(), egui::Button::new(RichText::new(caption).size(11.0).color(Color32::from_rgb(226, 232, 240))).fill(Color32::from_rgba_unmultiplied(40, 50, 64, 220)))
             .on_hover_text(t("Copies the whole log to the clipboard, or only the lines you selected. Ctrl+C does the same."));
         if button.clicked() {
             let copied = copy(ui.ctx(), log, selection);

@@ -130,6 +130,8 @@ struct Pane {
     /// The Without offer tab: the furni selected (items_base ids) and the search.
     furni_selected: Vec<i64>,
     furni_search: String,
+    /// The search of the open page's offers: the ones it finds can be selected at once, the others are dimmed.
+    offer_search: String,
 }
 
 /// The page text translator: the language, which text columns, and whether it is busy.
@@ -2329,6 +2331,7 @@ fn tabs(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut Imag
         pane.page = (id != UNOFFERED).then_some(id);
         pane.selected.clear();
         pane.search.clear();
+        pane.offer_search.clear();
         if id == UNOFFERED && s.unoffered.is_none() && !s.unoffered_loading && !s.sample {
             s.unoffered_loading = true;
             actions.push(Action::LoadUnoffered);
@@ -2600,11 +2603,48 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
             ui.label(RichText::new(t("Loading ...")).color(game::MUTED));
             return;
         };
+        // Find offers on the page, and select every one it finds (or all of them) at once, to drag them together.
+        let found: Vec<i64> = {
+            let search = s.panes[index].offer_search.clone();
+            offers.iter().filter(|o| offer_matches(s, o, &search)).map(|o| o.id).collect()
+        };
+        let searching = !s.panes[index].offer_search.trim().is_empty();
+        ui.horizontal(|ui| {
+            light_fields(ui);
+            let pane = &mut s.panes[index];
+            ui.add(egui::TextEdit::singleline(&mut pane.offer_search).hint_text(RichText::new(t("Find on this page")).italics()).desired_width(200.0));
+            let label = if searching {
+                tf("Select all found ({count})", &[("count", &found.len().to_string())])
+            } else {
+                tf("Select all ({count})", &[("count", &found.len().to_string())])
+            };
+            if ui
+                .add_enabled(!found.is_empty(), egui::Button::new(RichText::new(label).size(11.5)))
+                .on_hover_text(t("Selects every offer the search finds (Ctrl+A over the page); then drag one of them to take them all."))
+                .clicked()
+            {
+                pane.selected = found.clone();
+                pane.anchor = found.first().copied();
+            }
+            if !pane.selected.is_empty() {
+                ui.label(RichText::new(tf("{count} selected.", &[("count", &pane.selected.len().to_string())])).size(11.5).color(game::MUTED));
+                if ui.add(egui::Button::new(RichText::new(tf("Clear ({count})", &[("count", &pane.selected.len().to_string())])).size(11.5))).clicked() {
+                    pane.selected.clear();
+                    pane.anchor = None;
+                }
+            }
+        });
+        ui.add_space(6.0);
         let info_height = 96.0;
         let grid_height = (ui.available_height() - info_height - 8.0).max(120.0);
         let width = ui.available_width();
         // Clicks: a right-click on the page's empty room opens its menu (the furni, drawn later, take their own).
         let (area, area_response) = ui.allocate_exact_size(egui::vec2(width, grid_height), Sense::click());
+        // Ctrl+A over the page selects what the search finds (every offer without a search).
+        if ui.rect_contains_pointer(area) && !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) {
+            s.panes[index].selected = found.clone();
+            s.panes[index].anchor = found.first().copied();
+        }
         let mut grid = ui.new_child(egui::UiBuilder::new().max_rect(area));
         let mut hovered_before: Option<(i64, egui::Rect)> = None;
         egui::ScrollArea::vertical().id_salt(("catalog-grid", index, page_id)).auto_shrink([false, false]).show(&mut grid, |ui| {
@@ -2645,6 +2685,10 @@ fn content(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut I
                         }
                         if price_height > 0.0 {
                             draw_prices(painter, images, offer, egui::Rect::from_min_max(egui::pos2(cell.left(), rect.bottom() + 2.0), cell.max));
+                        }
+                        // While searching, what the search does not find is dimmed.
+                        if searching && !found.contains(&offer.id) {
+                            painter.rect_filled(cell, CornerRadius::same(6), Color32::from_black_alpha(140));
                         }
                         if catalog_admin::item_ids(&offer.item_ids).is_some_and(|ids| ids.len() > 1) {
                             painter.text(rect.left_top() + egui::vec2(4.0, 3.0), egui::Align2::LEFT_TOP, "+", egui::FontId::proportional(11.0), game::accent());
@@ -2922,6 +2966,17 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
             }
         });
     });
+}
+
+/// Whether the page search finds an offer: by the name shown, the furni's class name, the offer's catalogue name or
+/// its id (an empty search finds every offer).
+fn offer_matches(s: &State, offer: &Offer, search: &str) -> bool {
+    let search = search.trim().to_lowercase();
+    if search.is_empty() || offer.id.to_string() == search || offer.catalog_name.to_lowercase().contains(&search) {
+        return true;
+    }
+    let furni = first_furni(offer).and_then(|id| s.furni.get(&id));
+    furni.is_some_and(|f| f.item_name.to_lowercase().contains(&search)) || offer_name(offer, furni, &s.chat_styles).to_lowercase().contains(&search)
 }
 
 /// The furni of the Without offer list that the search finds: by class name, name or id.
@@ -4834,6 +4889,19 @@ mod tests {
         assert_eq!(ids("CHAIR"), [1, 3]);
         assert_eq!(ids("42"), [42]);
         assert_eq!(ids(" "), [1, 2, 3, 42]);
+    }
+
+    #[test]
+    fn the_page_search_finds_offers_by_name_class_or_id() {
+        let mut s = State::default();
+        s.furni.insert(7, Furni { id: 7, item_name: "chair_norja".into(), public_name: "Norja Seat".into(), ..Furni::default() });
+        let offer = |id: i64, name: &str, items: &str| Offer { id, catalog_name: name.into(), item_ids: items.into(), ..Offer::default() };
+        let offers = [offer(1, "offer_a", "7"), offer(2, "big_chair", ""), offer(3, "bed", "")];
+        let found = |search: &str| offers.iter().filter(|o| offer_matches(&s, o, search)).map(|o| o.id).collect::<Vec<_>>();
+        assert_eq!(found("Chair"), [1, 2]);
+        assert_eq!(found("norja seat"), [1]);
+        assert_eq!(found("3"), [3]);
+        assert_eq!(found(""), [1, 2, 3]);
     }
 
     #[test]

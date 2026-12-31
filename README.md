@@ -1879,6 +1879,10 @@ class name, at the price set under the list: credits, points and the points type
 **Select all found (N)** under the search (or Ctrl+A over the list) selects every furni the search finds, also the
 ones past the first that are shown; drag one of them and all selected furni go along. **Clear** empties the selection;
 Ctrl- or Shift-click still adds or takes away one.
+A page has the same above its furni: **Find on this page** (the name shown, the class name, the catalogue name or the
+offer id) dims what it does not find, and **Select all found (N)** (**Select all (N)** without a search, or Ctrl+A
+over the page) selects the offers it finds; drag one of them to move them all (Ctrl to copy), or right-click for the
+selection's menu (sort, change price, delete ...). **Clear** empties the selection.
 
 **Right-click** a furni (in a page or on the Without offer tab) and **Edit furni** opens its `items_base` row: every
 column of the table as this emulator has it, read from the database (so other columns work too). The `enum('0','1')`

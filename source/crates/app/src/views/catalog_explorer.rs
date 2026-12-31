@@ -2119,7 +2119,7 @@ impl View for CatalogExplorerView {
                             Some(sprite) => sprite.name.clone(),
                             None => offer_name(o, first_furni(o).and_then(|id| s.furni.get(&id)), &s.chat_styles),
                         };
-                        let class = |o: &Offer| first_furni(o).and_then(|id| s.furni.get(&id)).map(|f| f.item_name.clone()).unwrap_or_default();
+                        let class = |o: &Offer| first_furni(o).and_then(|id| s.furni.get(&id)).map(|f| (f.item_name.clone(), f.kind.clone())).unwrap_or_default();
                         s.offers.get(&page).map(|offers| sorted_offers(offers, &ids, sort, named, class)).unwrap_or_default()
                     };
                     if self.state.lock().sample {
@@ -4225,10 +4225,15 @@ enum SortKey {
     Hc,
     /// Limited series first, the smallest series first.
     Limited,
+    /// The furni's type (items_base.type): badge, effect, floor, wall, ... by its letter.
+    Type,
+    /// The offer's own name (catalog_items.catalog_name), case blind.
+    CatalogName,
 }
 
 impl SortKey {
-    const ALL: [SortKey; 6] = [SortKey::Name, SortKey::ClassName, SortKey::Price, SortKey::Currency, SortKey::Hc, SortKey::Limited];
+    const ALL: [SortKey; 8] =
+        [SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type, SortKey::Price, SortKey::Currency, SortKey::Hc, SortKey::Limited];
 
     fn label(self) -> &'static str {
         match self {
@@ -4238,13 +4243,15 @@ impl SortKey {
             SortKey::Currency => t("Currency"),
             SortKey::Hc => "HC",
             SortKey::Limited => t("Limited (LTD)"),
+            SortKey::Type => t("Furni type"),
+            SortKey::CatalogName => t("Catalogue name"),
         }
     }
 
     /// The two directions, the usual one first.
     fn directions(self) -> [&'static str; 2] {
         match self {
-            SortKey::Name | SortKey::ClassName => [t("A to Z"), t("Z to A")],
+            SortKey::Name | SortKey::ClassName | SortKey::CatalogName | SortKey::Type => [t("A to Z"), t("Z to A")],
             SortKey::Price => [t("cheapest first"), t("most expensive first")],
             SortKey::Currency => [t("credits first, then by currency number"), t("highest currency number first")],
             SortKey::Hc => [t("HC first"), t("HC last")],
@@ -4252,11 +4259,11 @@ impl SortKey {
         }
     }
 
-    /// The keys a catalogue has: the Builders Club sells without a price.
+    /// The keys a catalogue has: the Builders Club sells free, one at a time, never HC or limited.
     fn of(cat: Catalogue) -> Vec<SortKey> {
         match cat {
             Catalogue::Normal => SortKey::ALL.to_vec(),
-            _ => vec![SortKey::Name, SortKey::ClassName],
+            _ => vec![SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type],
         }
     }
 }
@@ -4282,16 +4289,24 @@ impl OfferSort {
 }
 
 /// The page's offers in their new order: the ones of `ids` sorted in the places they had, the others where they are.
-/// `name`: the name the windows show; `class`: the furni's class name.
-fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String, class: impl Fn(&Offer) -> String) -> Vec<i64> {
-    let mut chosen: Vec<(&Offer, String, String)> =
-        offers.iter().filter(|o| ids.contains(&o.id)).map(|o| (o, name(o).to_lowercase(), class(o).to_lowercase())).collect();
-    chosen.sort_by(|(a, a_name, a_class), (b, b_name, b_class)| {
+/// `name`: the name the windows show; `furni`: the furni's class name and type.
+fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String, furni: impl Fn(&Offer) -> (String, String)) -> Vec<i64> {
+    let mut chosen: Vec<(&Offer, String, (String, String))> = offers
+        .iter()
+        .filter(|o| ids.contains(&o.id))
+        .map(|o| {
+            let (class, kind) = furni(o);
+            (o, name(o).to_lowercase(), (class.to_lowercase(), kind))
+        })
+        .collect();
+    chosen.sort_by(|(a, a_name, (a_class, a_kind)), (b, b_name, (b_class, b_kind))| {
         let mut order = std::cmp::Ordering::Equal;
         for (key, down) in sort.keys() {
             let next = match key {
                 SortKey::Name => a_name.cmp(b_name),
                 SortKey::ClassName => a_class.cmp(b_class),
+                SortKey::CatalogName => a.catalog_name.to_lowercase().cmp(&b.catalog_name.to_lowercase()),
+                SortKey::Type => a_kind.cmp(b_kind),
                 SortKey::Price => (a.cost_credits, a.cost_points).cmp(&(b.cost_credits, b.cost_points)),
                 SortKey::Currency => {
                     let currency = |o: &Offer| if o.cost_points > 0 { o.points_type } else { -1 };
@@ -4853,7 +4868,7 @@ mod tests {
         let page = [offer(1, 20, 0), offer(2, 99, 0), offer(3, 5, 0), offer(4, 5, 100), offer(5, 1, 0)];
         // 2 and 5 stay; 1, 3 and 4 share their three places by price.
         let name = |o: &Offer| o.catalog_name.clone();
-        let none = |_: &Offer| String::new();
+        let none = |_: &Offer| (String::new(), String::new());
         assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::CHEAPEST, name, none), [3, 2, 4, 1, 5]);
         assert_eq!(sorted_offers(&page, &[1, 3, 4], OfferSort::DEAREST, name, none), [1, 2, 4, 3, 5]);
         assert_eq!(sorted_offers(&page, &[1, 2, 3, 4, 5], OfferSort::CHEAPEST, name, none), [5, 3, 4, 1, 2]);
@@ -4882,7 +4897,7 @@ mod tests {
             offer(5, "chair", true, 0, 0, 0),
         ];
         let all = [1, 2, 3, 4, 5];
-        let class = |o: &Offer| o.catalog_name.clone();
+        let class = |o: &Offer| (o.catalog_name.clone(), String::new());
         let none = |_: &Offer| String::new();
         let sort = |keys: &[(SortKey, bool)]| OfferSort([keys.first().copied(), keys.get(1).copied(), keys.get(2).copied()]);
         // Class name, then HC first, then LTD first: equal ones by id.
@@ -4895,6 +4910,19 @@ mod tests {
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Limited, false)]), none, class), [4, 3, 1, 2, 5]);
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Currency, false)]), none, class), [1, 2, 5, 4, 3]);
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Currency, true)]), none, class), [3, 4, 1, 2, 5]);
+    }
+
+    #[test]
+    fn the_builders_club_sorts_on_three_keys_of_its_own() {
+        let keys = SortKey::of(Catalogue::Builders);
+        assert_eq!(keys, [SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type]);
+        let offer = |id: i64, name: &str| Offer { id, catalog_name: name.into(), ..Offer::default() };
+        let page = [offer(1, "b_chair"), offer(2, "a_poster"), offer(3, "a_chair"), offer(4, "b_chair")];
+        let kind = |o: &Offer| (String::new(), if o.catalog_name.ends_with("poster") { "i" } else { "s" }.to_string());
+        let shown = |o: &Offer| ["", "Chair", "Poster", "Chair", "Armchair"][o.id as usize].to_string();
+        // Floor before wall (A to Z on the letter is i, s: Z to A puts s first), then the name shown, then the catalogue name.
+        let by = OfferSort([Some((SortKey::Type, true)), Some((SortKey::Name, false)), Some((SortKey::CatalogName, false))]);
+        assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], by, shown, kind), [4, 3, 1, 2]);
     }
 
     #[test]

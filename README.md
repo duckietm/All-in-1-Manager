@@ -1818,11 +1818,13 @@ the chat bubble's) or by price (cheapest or most expensive first: credits, then 
 page (the other offers stay); on one offer it sorts the whole page. Undo puts the old order back.
 **Sort → Sort N offers on up to 3 keys ...** (also **Sort the furni on up to 3 keys ...** in a page's menu) combines
 keys: *Sort by*, *Then by*, *Then by*, each with its direction. The keys: **Name (furnidata)** (the name the hotel shows,
-A to Z or Z to A), **Furni class name** (items_base.item_name), **Price** (credits, then points), **Currency** (credits
+A to Z or Z to A), **Furni class name** (items_base.item_name), **Catalogue name** (catalog_items.catalog_name),
+**Furni type** (items_base.type by its letter: i wall, s floor, ...), **Price** (credits, then points), **Currency** (credits
 only first, then by points_type: duckets 0, diamonds 5, ...), **HC** (club_only first or last) and **Limited (LTD)**
 (limited series first, the smallest series first, or last). For example furni class name, then HC first, then LTD
-first. Offers equal on all keys stay in id order; the window remembers the last keys. The Builders Club explorer has
-only the two names (it sells without a price).
+first. Offers equal on all keys stay in id order; the window remembers the last keys. The Builders Club explorer
+combines its own four keys the same way, up to three at once: the furnidata name, the class name, the catalogue name and
+the furni type (it sells free and never HC or limited).
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's

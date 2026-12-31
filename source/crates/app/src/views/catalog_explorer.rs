@@ -2392,6 +2392,22 @@ fn navigation(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mu
         light_fields(ui);
         if s.panes[index].root == Some(UNOFFERED) {
             ui.add(egui::TextEdit::singleline(&mut s.panes[index].furni_search).hint_text(RichText::new(t("Search furni")).italics()).desired_width(NAV_WIDTH - 12.0));
+            // Select every furni the search finds at once, to drag them together.
+            let found: Vec<i64> = s.unoffered.as_ref().map(|list| matching_furni(list, &s.panes[index].furni_search).map(|f| f.id).collect()).unwrap_or_default();
+            let pane = &mut s.panes[index];
+            ui.horizontal_wrapped(|ui| {
+                let label = if pane.furni_search.trim().is_empty() {
+                    tf("Select all ({count})", &[("count", &found.len().to_string())])
+                } else {
+                    tf("Select all found ({count})", &[("count", &found.len().to_string())])
+                };
+                if ui.add_enabled(!found.is_empty(), egui::Button::new(RichText::new(label).size(11.5))).on_hover_text(t("Selects every furni the search finds (Ctrl+A); then drag one of them to take them all.")).clicked() {
+                    pane.furni_selected = found.clone();
+                }
+                if !pane.furni_selected.is_empty() && ui.add(egui::Button::new(RichText::new(tf("Clear ({count})", &[("count", &pane.furni_selected.len().to_string())])).size(11.5))).clicked() {
+                    pane.furni_selected.clear();
+                }
+            });
             ui.add_space(6.0);
             if s.cat == Catalogue::Builders {
                 ui.add(egui::Label::new(RichText::new(t("Furni the Builders Club warehouse has no offer for yet. Drag them onto a page in the other window (or a page in its tree): each gets an offer there, free for members to place.")).size(11.5).color(game::MUTED)).wrap());
@@ -2830,18 +2846,19 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
             ui.painter().text(bar.left_center() + egui::vec2(12.0, 9.0), egui::Align2::LEFT_CENTER, t("Reading the furni and the offers ..."), egui::FontId::proportional(11.0), game::MUTED);
             return;
         };
-        let search = s.panes[index].furni_search.trim().to_lowercase();
-        let shown: Vec<Furni> = list
-            .iter()
-            .filter(|f| search.is_empty() || f.item_name.to_lowercase().contains(&search) || f.public_name.to_lowercase().contains(&search) || f.id.to_string() == search)
-            .take(UNOFFERED_SHOWN)
-            .cloned()
-            .collect();
+        let shown: Vec<Furni> = matching_furni(&list, &s.panes[index].furni_search).take(UNOFFERED_SHOWN).cloned().collect();
+        // Ctrl+A over the list selects every furni the search finds, the ones not shown too.
+        let over = ui.rect_contains_pointer(ui.max_rect());
+        if over && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A)) && !ctx.wants_keyboard_input() {
+            s.panes[index].furni_selected = matching_furni(&list, &s.panes[index].furni_search).map(|f| f.id).collect();
+        }
+        let selected_count = s.panes[index].furni_selected.len();
         let facts = if shown.len() == UNOFFERED_SHOWN {
             tf("{count} furni without an offer; the first {shown} shown, search to narrow it.", &[("count", &list.len().to_string()), ("shown", &UNOFFERED_SHOWN.to_string())])
         } else {
             tf("{count} furni without an offer.", &[("count", &list.len().to_string())])
         };
+        let facts = if selected_count > 0 { format!("{facts}  {}", tf("{count} selected.", &[("count", &selected_count.to_string())])) } else { facts };
         ui.painter().text(bar.left_center() + egui::vec2(12.0, 9.0), egui::Align2::LEFT_CENTER, facts, egui::FontId::proportional(11.0), game::MUTED);
         ui.add_space(8.0);
         let width = ui.available_width();
@@ -2883,7 +2900,9 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
                             if !pane.furni_selected.contains(&furni.id) {
                                 pane.furni_selected = vec![furni.id];
                             }
-                            let ids: Vec<i64> = shown.iter().map(|f| f.id).filter(|id| pane.furni_selected.contains(id)).collect();
+                            // Every selected furni, in the list's order: also the ones the list does not show.
+                            let chosen: HashSet<i64> = pane.furni_selected.iter().copied().collect();
+                            let ids: Vec<i64> = list.iter().map(|f| f.id).filter(|id| chosen.contains(id)).collect();
                             egui::DragAndDrop::set_payload(ctx, DragFurni(ids));
                         } else if response.clicked() {
                             let modifiers = ctx.input(|i| i.modifiers);
@@ -2903,6 +2922,12 @@ fn unoffered(ui: &mut egui::Ui, ctx: &egui::Context, s: &mut State, images: &mut
             }
         });
     });
+}
+
+/// The furni of the Without offer list that the search finds: by class name, name or id.
+fn matching_furni<'a>(list: &'a [Furni], search: &str) -> impl Iterator<Item = &'a Furni> + 'a {
+    let search = search.trim().to_lowercase();
+    list.iter().filter(move |f| search.is_empty() || f.item_name.to_lowercase().contains(&search) || f.public_name.to_lowercase().contains(&search) || f.id.to_string() == search)
 }
 
 /// The furni editor: every items_base column of one furni, the flags as ticks, the rest in the table's order.
@@ -4799,6 +4824,16 @@ mod tests {
         let shown = |o: &Offer| ["", "Zebra", "apple", "Mango", "banana", "cherry"][o.id as usize].to_string();
         assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NAME_UP, shown, none), [2, 4, 3, 1, 5]);
         assert_eq!(sorted_offers(&page, &[1, 2, 3, 4], OfferSort::NAME_DOWN, shown, none), [1, 3, 4, 2, 5]);
+    }
+
+    #[test]
+    fn select_all_takes_every_furni_the_search_finds() {
+        let furni = |id: i64, class: &str, name: &str| Furni { id, item_name: class.into(), public_name: name.into(), ..Furni::default() };
+        let list = [furni(1, "chair_norja", "Norja Chair"), furni(2, "bed_polyfon", "Double Bed"), furni(3, "rare_chair", "Throne"), furni(42, "x", "y")];
+        let ids = |search: &str| matching_furni(&list, search).map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(ids("CHAIR"), [1, 3]);
+        assert_eq!(ids("42"), [42]);
+        assert_eq!(ids(" "), [1, 2, 3, 42]);
     }
 
     #[test]

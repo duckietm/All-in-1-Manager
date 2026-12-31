@@ -1876,6 +1876,9 @@ A page never goes under itself or one of its own pages, and nothing goes into a 
 The **Without offer** tab (after the root pages) lists the furni no offer sells yet (search on the name, class name or
 id): drag them onto a page in the other window, or a page in its tree, and each gets an offer there (named after its
 class name, at the price set under the list: credits, points and the points type, 3 credits to start with).
+**Select all found (N)** under the search (or Ctrl+A over the list) selects every furni the search finds, also the
+ones past the first that are shown; drag one of them and all selected furni go along. **Clear** empties the selection;
+Ctrl- or Shift-click still adds or takes away one.
 
 **Right-click** a furni (in a page or on the Without offer tab) and **Edit furni** opens its `items_base` row: every
 column of the table as this emulator has it, read from the database (so other columns work too). The `enum('0','1')`

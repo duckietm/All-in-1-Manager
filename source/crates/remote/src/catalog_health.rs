@@ -328,6 +328,71 @@ pub fn club_gift_problems(catalog: &Catalog) -> Vec<Problem> {
     found
 }
 
+/// What fixing the club gift problems changes: the pages and offers as they become.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClubGiftFix {
+    pub pages: Vec<Page>,
+    pub offers: Vec<Offer>,
+    /// The problems it leaves: a gift whose furni cannot be told (an `@` reference to an offer without furni ids),
+    /// or a page left hidden because another club gift page is in use already.
+    pub left: usize,
+}
+
+/// The fix of [`club_gift_problems`]: an ignored page is made visible, enabled and open to every rank, but only when no
+/// club gift page is in use (the first by id; a second page would only show the gifts twice); a gift's HC days that
+/// are not a number become 0, which the emulator reads already; a gift becomes its first furni, one of it (that of the
+/// offer an `@` names); a gift's price becomes 0.
+pub fn club_gift_fix(catalog: &Catalog) -> ClubGiftFix {
+    let mut fix = ClubGiftFix::default();
+    let problems = club_gift_problems(catalog);
+    let pages = catalog_admin::club_gift_pages(&catalog.pages);
+    let in_use = pages.iter().any(|p| catalog_admin::club_gift_page_problem(p).is_none());
+    let mut fixed_page = in_use;
+    for page in pages.iter().filter(|p| problems.iter().any(|x| x.kind == Kind::ClubGiftPageIgnored && x.id == p.id)) {
+        if fixed_page {
+            fix.left += 1;
+            continue;
+        }
+        fixed_page = true;
+        fix.pages.push(Page { visible: true, enabled: true, min_rank: page.min_rank.min(1), ..(*page).clone() });
+    }
+    let offers: HashMap<i64, &Offer> = catalog.offers.iter().map(|o| (o.id, o)).collect();
+    // The first plain furni id of item_ids, following an `@` to the offer it names (once).
+    let first_furni = |items: &str| -> Option<i64> {
+        let plain = |items: &str| items.split(';').map(str::trim).find_map(|t| t.split(':').next().and_then(|id| id.trim().parse::<i64>().ok()).filter(|id| *id > 0));
+        let first = items.split(';').map(str::trim).find(|t| !t.is_empty())?;
+        match first.strip_prefix('@') {
+            Some(_) => crate::bundle_admin::parse(first).and_then(|e| e.first().copied()).and_then(|e| offers.get(&e.id())).and_then(|o| plain(&o.item_ids)),
+            None => plain(items),
+        }
+    };
+    let mut ids: Vec<i64> = problems.iter().filter(|p| p.kind != Kind::ClubGiftPageIgnored).map(|p| p.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let Some(offer) = offers.get(&id) else { continue };
+        let mut gift = (*offer).clone();
+        for problem in problems.iter().filter(|p| p.id == id && p.kind != Kind::ClubGiftPageIgnored) {
+            match problem.kind {
+                Kind::ClubGiftDaysInvalid => gift.extradata = "0".into(),
+                Kind::ClubGiftPriced => {
+                    gift.cost_credits = 0;
+                    gift.cost_points = 0;
+                }
+                Kind::ClubGiftNotOneFurni => match first_furni(&gift.item_ids) {
+                    Some(furni) => gift.item_ids = furni.to_string(),
+                    None => fix.left += 1,
+                },
+                _ => {}
+            }
+        }
+        if gift != **offer {
+            fix.offers.push(gift);
+        }
+    }
+    fix
+}
+
 /// Marks the problems of the club gift pages and their gifts, with each gift's HC days, so the list can sort them
 /// together (the emulator's own problems and the files of a gift's furni too).
 pub fn mark_club_gifts(cat: Catalogue, catalog: &Catalog, problems: &mut [Problem]) {
@@ -629,6 +694,41 @@ mod tests {
         assert!(Kind::ClubGiftPriced.is_manager() && Kind::ClubGiftPageIgnored.is_page() && !Kind::ClubGiftPriced.is_page());
         // The Builders Club has no club gifts.
         assert!(problems(Catalogue::Builders, &catalog, &Reference::default()).iter().all(|p| !p.kind.code().starts_with("MANAGER_CLUB_GIFT") && !p.club_gift));
+    }
+
+    #[test]
+    fn the_club_gift_fix_makes_each_gift_one_free_furni_and_one_page_usable() {
+        let gift_page = |id: i64, visible: bool, min_rank: i64| Page { layout: catalog_admin::CLUB_GIFT_LAYOUT.into(), enabled: true, min_rank, ..page(id, -1, id, visible) };
+        let gift = |id: i64, items: &str, days: &str, credits: i64| Offer { extradata: days.into(), cost_credits: credits, ..offer(id, 2, items) };
+        let mut catalog = Catalog {
+            pages: vec![gift_page(2, false, 1), gift_page(3, true, 4)],
+            offers: vec![
+                gift(10, "5", "31", 0),
+                gift(11, "7:3;8", "a month", 0),
+                Offer { cost_points: 10, ..gift(12, "@20", "0", 25) },
+                gift(13, "@99", "0", 0),
+                offer(20, 1, "9:2"),
+            ],
+            ..Catalog::default()
+        };
+        let fix = club_gift_fix(&catalog);
+        // Neither page is in use: the first becomes usable, the second stays (it would show the gifts twice).
+        assert_eq!(fix.pages.iter().map(|p| (p.id, p.visible, p.enabled, p.min_rank)).collect::<Vec<_>>(), [(2, true, true, 1)]);
+        let gifts: Vec<(i64, &str, &str, i64, i64)> = fix.offers.iter().map(|o| (o.id, o.item_ids.as_str(), o.extradata.as_str(), o.cost_credits, o.cost_points)).collect();
+        assert_eq!(gifts, [(11, "7", "0", 0, 0), (12, "9", "0", 0, 0)], "@20 is offer 20's furni; gift 10 is fine");
+        assert_eq!(fix.left, 2, "page 3, and @99 names no offer");
+        // A page in use already: the hidden one is left alone.
+        catalog.pages.push(gift_page(4, true, 1));
+        let fix = club_gift_fix(&catalog);
+        assert!(fix.pages.is_empty());
+        assert_eq!(fix.left, 3);
+        // After the fix, only what it leaves is found.
+        let fixed = Catalog {
+            pages: catalog.pages.iter().map(|p| club_gift_fix(&catalog).pages.into_iter().find(|f| f.id == p.id).unwrap_or_else(|| p.clone())).collect(),
+            offers: catalog.offers.iter().map(|o| fix.offers.iter().find(|f| f.id == o.id).cloned().unwrap_or_else(|| o.clone())).collect(),
+            ..Catalog::default()
+        };
+        assert_eq!(kinds(&club_gift_problems(&fixed)), [(Kind::ClubGiftPageIgnored, 2), (Kind::ClubGiftPageIgnored, 3), (Kind::ClubGiftNotOneFurni, 13)]);
     }
 
     #[test]

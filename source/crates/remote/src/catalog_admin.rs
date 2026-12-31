@@ -814,19 +814,30 @@ pub async fn save_offer(session: &SqlSession, database: &str, cat: Catalogue, of
     Ok(id)
 }
 
-/// Saves offers that are there already (id > 0), in one transaction with one history row: the club gifts saved
-/// together were some 12 round trips and a history row each.
-pub async fn update_offers(session: &SqlSession, database: &str, cat: Catalogue, offers: &[Offer], summary: &str) -> Result<u64> {
+/// Saves pages and offers that are there already (id > 0), in one transaction with one history row (undone as one).
+pub async fn update_rows(session: &SqlSession, database: &str, cat: Catalogue, pages: &[Page], offers: &[Offer], summary: &str) -> Result<u64> {
+    let pages: Vec<&Page> = pages.iter().filter(|p| p.id > 0).collect();
     let offers: Vec<&Offer> = offers.iter().filter(|o| o.id > 0).collect();
-    if offers.is_empty() {
+    if pages.is_empty() && offers.is_empty() {
         return Ok(0);
     }
-    let ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
-    let snapshot = snapshot_of(session, database, cat, &[], &ids).await;
-    let statements: Vec<_> = offers.iter().map(|o| (update_offer_sql(database, cat), update_offer_params(o, cat))).collect();
+    let page_ids: Vec<i64> = pages.iter().map(|p| p.id).collect();
+    let offer_ids: Vec<i64> = offers.iter().map(|o| o.id).collect();
+    let snapshot = snapshot_of(session, database, cat, &page_ids, &offer_ids).await;
+    let statements: Vec<_> = pages
+        .iter()
+        .map(|p| (update_page_sql(database, cat), update_page_params(p, cat)))
+        .chain(offers.iter().map(|o| (update_offer_sql(database, cat), update_offer_params(o, cat))))
+        .collect();
     let changed = session.execute(&statements).await?.0;
     record(session, database, summary, snapshot).await;
     Ok(changed)
+}
+
+/// Saves offers that are there already (id > 0), in one transaction with one history row: the club gifts saved
+/// together were some 12 round trips and a history row each.
+pub async fn update_offers(session: &SqlSession, database: &str, cat: Catalogue, offers: &[Offer], summary: &str) -> Result<u64> {
+    update_rows(session, database, cat, &[], offers, summary).await
 }
 
 /// [`save_offer`] without a history row: for changes that write one row for all they do.
@@ -2532,6 +2543,45 @@ pub fn new_club_gift_page(pages: &[Page]) -> Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against a real MariaDB (AIO_TEST_MARIADB): pages and offers saved together in one transaction, and none of
+    /// them when one fails.
+    #[tokio::test]
+    async fn pages_and_offers_are_updated_together_or_not_at_all() {
+        let Some(session) = crate::sql_session::test_session().await else { return };
+        let plain = |sql: &str| (sql.to_string(), Vec::<SqlValue>::new());
+        session
+            .execute(&[
+                // A database of its own: other tests use catalog_items of aio_batch at the same time.
+                plain("CREATE DATABASE IF NOT EXISTS aio_rows"),
+                plain("DROP TABLE IF EXISTS aio_rows.catalog_pages"),
+                plain("DROP TABLE IF EXISTS aio_rows.catalog_items"),
+                plain(
+                    "CREATE TABLE aio_rows.catalog_pages (id INT PRIMARY KEY, parent_id INT, caption VARCHAR(100), caption_save VARCHAR(100), page_layout VARCHAR(50), \
+                     icon_image INT, min_rank INT, order_num INT, visible ENUM('0','1'), enabled ENUM('0','1'), club_only ENUM('0','1'), catalog_mode VARCHAR(10))",
+                ),
+                plain(
+                    "CREATE TABLE aio_rows.catalog_items (id INT PRIMARY KEY, page_id INT, catalog_name VARCHAR(100), item_ids VARCHAR(100), cost_credits INT, \
+                     cost_points INT, points_type INT, amount INT, limited_stack INT, limited_sells INT, order_number INT, offer_id INT, \
+                     club_only ENUM('0','1'), have_offer ENUM('0','1'), extradata VARCHAR(100))",
+                ),
+                plain("INSERT INTO aio_rows.catalog_pages VALUES (2, -1, 'Gifts', 'club_gifts', 'club_gift', 0, 4, 1, '0', '1', '0', 'NORMAL')"),
+                plain("INSERT INTO aio_rows.catalog_items VALUES (10, 2, 'club_gift_a', '5;6', 25, 0, 0, 1, 0, 0, 1, -1, '1', '0', 'x')"),
+            ])
+            .await
+            .unwrap();
+        let db = "aio_rows";
+        let page = Page { id: 2, parent_id: -1, caption: "Gifts".into(), caption_save: "club_gifts".into(), layout: "club_gift".into(), min_rank: 1, order_num: 1, visible: true, enabled: true, ..Page::default() };
+        let gift = Offer { id: 10, page_id: 2, catalog_name: "club_gift_a".into(), item_ids: "5".into(), amount: 1, order_number: 1, offer_id: -1, club_only: true, extradata: "0".into(), ..Offer::default() };
+        // The page id 0 is skipped; a statement that fails (a caption too long for the column) undoes all.
+        let too_long = Page { caption: "x".repeat(500), ..page.clone() };
+        assert!(update_rows(&session, db, Catalogue::Normal, std::slice::from_ref(&too_long), std::slice::from_ref(&gift), "fix").await.is_err());
+        let read = |sql: &'static str| session.select(sql, vec![]);
+        assert_eq!(read("SELECT item_ids, cost_credits FROM aio_rows.catalog_items").await.unwrap()[0], vec![SqlValue::Text("5;6".into()), SqlValue::Int(25)], "rolled back");
+        update_rows(&session, db, Catalogue::Normal, &[page, Page::default()], &[gift], "fix").await.unwrap();
+        assert_eq!(read("SELECT visible, min_rank FROM aio_rows.catalog_pages").await.unwrap()[0], vec![SqlValue::Text("1".into()), SqlValue::Int(1)]);
+        assert_eq!(read("SELECT item_ids, cost_credits, extradata FROM aio_rows.catalog_items").await.unwrap()[0], vec![SqlValue::Text("5".into()), SqlValue::Int(0), SqlValue::Text("0".into())]);
+    }
 
     /// Against a real MariaDB (AIO_TEST_MARIADB): new furni dropped on a page, and offers copied with their habbicon,
     /// go in at once with the id sequence and one by one without it, with the same rows.

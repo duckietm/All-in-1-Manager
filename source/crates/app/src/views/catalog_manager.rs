@@ -705,6 +705,53 @@ impl Ctl {
         self.load_vouchers(None).await;
     }
 
+    /// Fixes what the health check found wrong with the club gifts, in one transaction with one history row (so
+    /// History undoes it), after asking; then checks again.
+    async fn fix_club_gifts(self) {
+        let Some((generation, session, database)) = self.session() else { return };
+        let fix = {
+            let s = self.lock();
+            let Some(offers) = s.all_offers.clone() else { return };
+            catalog_health::club_gift_fix(&catalog_health::Catalog { pages: s.pages.to_vec(), offers, ..Default::default() })
+        };
+        if fix.pages.is_empty() && fix.offers.is_empty() {
+            self.with(generation, |s| s.status = Status::error(t("There is nothing the fix can change: check again.").into()));
+            return;
+        }
+        let mut message = tf("{pages} club gift pages and {offers} club gifts change:", &[("pages", &fix.pages.len().to_string()), ("offers", &fix.offers.len().to_string())]);
+        message.push_str(&format!(
+            "\n- {}\n- {}\n- {}\n- {}",
+            t("a page the emulator does not use becomes visible, enabled and open to every rank (only when no club gift page is in use);"),
+            t("HC days that are not a number become 0, which the emulator reads already;"),
+            t("a gift of several furni, or of more than one, becomes its first furni, one of it;"),
+            t("a gift's price becomes 0."),
+        ));
+        if fix.left > 0 {
+            message.push_str("\n\n");
+            message.push_str(&tf("{count} problems stay: fix them in the Club gifts tab or the Catalogue explorer.", &[("count", &fix.left.to_string())]));
+        }
+        message.push_str("\n\n");
+        message.push_str(t("History can undo it. Publish afterwards to show it in the hotel."));
+        let options = vec![Choice::new(t("Fix them"), t("Write the changes in one go."), true).primary(), Choice::new(t("Cancel"), t("Leave it."), false)];
+        if !self.shared.dialogs.choose(t("Fix the club gifts"), t("Fix the club gifts"), &message, false, options).await {
+            return;
+        }
+        self.with(generation, |s| s.busy = true);
+        let summary = format!("Fixed the club gifts ({} pages, {} gifts)", fix.pages.len(), fix.offers.len());
+        let result = catalog_admin::update_rows(&session, &database, Catalogue::Normal, &fix.pages, &fix.offers, &summary).await;
+        self.with(generation, |s| {
+            s.busy = false;
+            match result {
+                Ok(_) => {
+                    s.unpublished = true;
+                    s.status = Status::ok(t("The club gifts are fixed. Publish to show it in the hotel.").into());
+                }
+                Err(error) => s.status = Status::error(error.to_string()),
+            }
+        });
+        self.load_checks().await;
+    }
+
     async fn load_checks(&self) {
         let Some((generation, session, database)) = self.session() else { return };
         self.with(generation, |s| s.busy = true);
@@ -1204,6 +1251,8 @@ enum Action {
     DeleteVoucher,
     GenerateVouchers,
     LoadChecks,
+    /// Asks first, then fixes the club gift problems of the health check.
+    FixClubGifts,
     DeleteDuplicates,
     LoadBackups,
     LoadHistory,
@@ -1294,6 +1343,7 @@ impl View for CatalogManagerView {
                 Action::DeleteVoucher => ctl.spawn(|c| c.delete_voucher()),
                 Action::GenerateVouchers => ctl.spawn(|c| c.generate_vouchers()),
                 Action::LoadChecks => ctl.spawn(|c| async move { c.load_checks().await }),
+                Action::FixClubGifts => ctl.spawn(|c| c.fix_club_gifts()),
                 Action::DeleteDuplicates => ctl.spawn(|c| c.delete_duplicates()),
                 Action::LoadBackups => ctl.spawn(|c| async move { c.load_backups().await }),
                 Action::LoadHistory => ctl.spawn(|c| async move { c.load_history().await }),
@@ -2023,6 +2073,14 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
         sort_bar(ui, palette, &mut s.health_sort, &mut s.health_sort_open, ProblemKey::Id, count > 1);
         let title = tf("Sort {count} problems", &[("count", &count.to_string())]);
         sort_list_window(ui.ctx(), palette, "catalog-health", &title, &ProblemKey::ALL, &mut s.health_sort, &mut s.health_sort_open);
+    }
+    let gift_problems = s.health.as_ref().map_or(0, |p| p.iter().filter(|p| p.kind.code().starts_with("MANAGER_CLUB_GIFT")).count());
+    if gift_problems > 0 {
+        let label = tf("Fix the club gifts ({count}) ...", &[("count", &gift_problems.to_string())]);
+        let hover = t("Makes the club gift page usable, the HC days a number, each gift one furni and free: in one go, which History can undo.");
+        if ui.add_enabled(s.session.is_some() && !busy, small(&label)).on_hover_text(hover).clicked() {
+            actions.push(Action::FixClubGifts);
+        }
     }
     health(ui, palette, s.health.as_deref().unwrap_or(&[]), s.health.is_some(), s.assets_read, s.health_sort.as_ref());
     ui.add_space(12.0);

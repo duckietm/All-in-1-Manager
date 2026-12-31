@@ -1713,6 +1713,12 @@ page has the rest:
   (`MANAGER_CLUB_GIFT_PRICED`). Every problem on a club gift page or one of its gifts, the emulator's own and the
   missing furni files too, carries a **Club gift** mark, and sorting on **Club gifts** and **HC days needed** puts them
   together in the order of the days a member needs. The Builders Club has no club gifts.
+  **Fix the club gifts (N) ...** above the list fixes them after asking, in one transaction with one History row
+  (History undoes it): a club gift page the emulator does not use becomes visible, enabled and open to every rank, but
+  only the first and only when no club gift page is in use (a second would show the gifts twice); HC days that are not
+  a number become 0, which the emulator reads already; a gift of several furni, or of more than one, becomes its first
+  furni, one of it (an `@` reference: the first furni of the offer it names); a gift's price becomes 0. What it cannot
+  fix (a second page, an `@` to an offer without furni) stays in the list. **Publish** shows it in the hotel.
 - **Club gifts** (the second tab): the free gifts Habbo Club members choose in the catalogue. A member gets one gift
   for every started 31 days of HC (all their HC time, earlier memberships too) minus the gifts already taken
   (`users_settings.hc_gifts_claimed`). The gifts are the offers of the page with the layout `club_gift`: the emulator

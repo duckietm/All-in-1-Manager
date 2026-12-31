@@ -4051,6 +4051,7 @@
   "Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.": "Ton proxy le transmet à Polaris. Les joueurs reçoivent la nouvelle configuration quand ils rechargent l'hôtel.",
   "Your proxy passes it to the emulator. Players get the new configuration when they reload the hotel.": "Ton proxy le transmet à l'émulateur. Les joueurs reçoivent la nouvelle configuration en rechargeant l'hôtel.",
   "Your proxy server's IP addresses": "Adresses IP de ton serveur proxy",
+  "Your servers": "Vos serveurs",
   "Z to A": "Z à A",
   "ZIP files": "Fichiers ZIP",
   "a folder per .hab: its .json and image, to edit": "un dossier par .hab : son .json et son image, à modifier",

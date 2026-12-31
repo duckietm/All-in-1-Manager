@@ -4051,6 +4051,7 @@
   "Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.": "Välityspalvelimesi välittää sen Polarikselle. Pelaajat saavat uuden määrityksen, kun he lataavat hotellin uudelleen.",
   "Your proxy passes it to the emulator. Players get the new configuration when they reload the hotel.": "Välityspalvelimesi välittää sen emulaattorille. Pelaajat saavat uudet asetukset, kun he lataavat hotellin uudelleen.",
   "Your proxy server's IP addresses": "Välityspalvelimesi IP-osoitteet",
+  "Your servers": "Palvelimesi",
   "Z to A": "Ö–A",
   "ZIP files": "ZIP-tiedostot",
   "a folder per .hab: its .json and image, to edit": "kansio jokaista .hab-tiedostoa kohden: sen .json ja kuva muokattavaksi",

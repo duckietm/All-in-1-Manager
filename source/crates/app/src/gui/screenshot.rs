@@ -47,6 +47,9 @@ impl Screenshot {
                 super::theme::set_hotel(!look.eq_ignore_ascii_case("professional"));
                 super::theme::install_fonts(ctx);
             }
+            if var("SCREENSHOT_SERVERS").is_some() {
+                ctx.memory_mut(|m| m.open_popup(eframe::egui::Id::new("login-servers")));
+            }
             if var("SCREENSHOT_LANGUAGES").is_some() {
                 super::language_picker::open(ctx);
             }

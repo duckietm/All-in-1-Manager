@@ -4051,6 +4051,7 @@
   "Your proxy passes it to Polaris. Players get the new configuration when they reload the hotel.": "Proxy'n bunu Polaris'e iletir. Oyuncular oteli yeniden yüklediklerinde yeni yapılandırmayı alır.",
   "Your proxy passes it to the emulator. Players get the new configuration when they reload the hotel.": "Proxy'n bunu emülatöre iletir. Oyuncular oteli yeniden yüklediklerinde yeni yapılandırmayı alır.",
   "Your proxy server's IP addresses": "Proxy sunucunun IP adresleri",
+  "Your servers": "Sunucularınız",
   "Z to A": "Z'den A'ya",
   "ZIP files": "ZIP dosyaları",
   "a folder per .hab: its .json and image, to edit": "her .hab için bir klasör: düzenlemek için .json dosyası ve görseli",

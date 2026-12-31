@@ -515,11 +515,16 @@ impl Form {
             label(ui, palette, t("Server IP / hostname (your servers from Settings in the list, or type another)"));
             let host_id = egui::Id::new("login-host");
             ui.horizontal(|ui| {
+                // The field's frame: its text row and the margin of [`field`] around it (the response covers the text
+                // only). The list button is a square as tall as that frame, at the right edge like the fields below.
+                let row = ui.fonts(|f| f.row_height(&egui::FontId::proportional(14.0)));
+                let side = row + 2.0 * FIELD_MARGIN.y;
                 let response = ui.add(
                     field(palette, &mut self.host, t("192.168.1.10 or hotel.example.com (add :2222 for another SSH port)"))
                         .id(host_id)
-                        .desired_width(ui.available_width() - 44.0),
+                        .desired_width(ui.available_width() - side - ui.spacing().item_spacing.x - 2.0 * FIELD_MARGIN.x),
                 );
+                let frame = response.rect.expand2(FIELD_MARGIN);
                 if response.changed() {
                     self.error.clear();
                 }
@@ -529,16 +534,42 @@ impl Form {
                         self.refresh_keys();
                     }
                 }
+                // A square button as tall as the field, its arrow in the middle; the list opens under the field, as
+                // wide as it (a combo box here sat high and opened past the window's edge).
+                let (rect, button) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+                let button = button.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t("Your servers"));
+                let popup = egui::Id::new("login-servers");
+                let open = ui.memory(|m| m.is_popup_open(popup));
+                let style = if button.hovered() || open { &ui.visuals().widgets.hovered } else { &ui.visuals().widgets.inactive };
+                let (fill, stroke) = (if button.hovered() || open { palette.hover } else { ui.visuals().extreme_bg_color }, style.bg_stroke);
+                let radius = ui.visuals().widgets.inactive.corner_radius;
+                ui.painter().rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+                let center = rect.center();
+                let (w, h) = (5.0, 3.0);
+                let points = if open {
+                    vec![center + egui::vec2(-w, h), center + egui::vec2(w, h), center + egui::vec2(0.0, -h)]
+                } else {
+                    vec![center + egui::vec2(-w, -h), center + egui::vec2(w, -h), center + egui::vec2(0.0, h)]
+                };
+                ui.painter().add(egui::Shape::convex_polygon(points, palette.muted, egui::Stroke::NONE));
+                if button.clicked() {
+                    ui.memory_mut(|m| m.toggle_popup(popup));
+                }
                 let mut chosen = None;
-                egui::ComboBox::from_id_salt("login-servers").selected_text("").width(28.0).show_ui(ui, |ui| {
-                    if self.servers.is_empty() {
-                        ui.label(RichText::new(t("No servers yet: add one below.")).color(palette.subtle));
-                    }
-                    for server in &self.servers {
-                        if ui.selectable_label(server.eq_ignore_ascii_case(&self.host), server).clicked() {
-                            chosen = Some(server.clone());
+                let below = button.clone().with_new_rect(frame.union(rect));
+                egui::popup::popup_below_widget(ui, popup, &below, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+                    ui.set_min_width(below.rect.width() - 12.0);
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                        if self.servers.is_empty() {
+                            ui.label(RichText::new(t("No servers yet: add one below.")).color(palette.subtle));
                         }
-                    }
+                        for server in &self.servers {
+                            let label = egui::SelectableLabel::new(server.eq_ignore_ascii_case(&self.host), RichText::new(server).size(14.0));
+                            if ui.add(label).clicked() {
+                                chosen = Some(server.clone());
+                            }
+                        }
+                    });
                 });
                 if let Some(server) = chosen {
                     self.host = server;
@@ -670,8 +701,11 @@ impl Form {
     }
 }
 
+/// The space between a field's frame and its text.
+const FIELD_MARGIN: egui::Vec2 = egui::vec2(12.0, 8.0);
+
 fn field<'a>(palette: &Palette, text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
-    egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(palette.subtle)).font(egui::FontId::proportional(14.0)).margin(egui::Margin::symmetric(12, 8))
+    egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(palette.subtle)).font(egui::FontId::proportional(14.0)).margin(egui::Margin::symmetric(FIELD_MARGIN.x as i8, FIELD_MARGIN.y as i8))
 }
 
 fn label(ui: &mut egui::Ui, palette: &Palette, text: &str) {

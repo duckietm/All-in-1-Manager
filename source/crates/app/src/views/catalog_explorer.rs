@@ -2388,6 +2388,17 @@ fn light_fields(ui: &mut egui::Ui) {
     visuals.override_text_color = Some(game::TEXT);
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, game::TILE_EDGE);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, game::accent());
+    // Buttons in the light panes: light grey like the game's, so their dark text reads (the app's own dark blue made
+    // Select all and Clear almost unreadable here).
+    for (state, fill) in [
+        (&mut visuals.widgets.inactive, game::TILE),
+        (&mut visuals.widgets.hovered, Color32::from_rgb(222, 227, 232)),
+        (&mut visuals.widgets.active, game::TILE_EDGE),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_fill = fill;
+    }
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, game::accent());
     visuals.selection.stroke = Stroke::new(1.0_f32, game::accent());
     visuals.text_cursor.stroke = Stroke::new(1.5_f32, game::TEXT);
 }

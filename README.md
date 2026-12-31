@@ -5,7 +5,7 @@ machine over SSH. Its home is <https://github.com/Octane-Emulator/All-in-1-Manag
 [releases](https://github.com/Octane-Emulator/All-in-1-Manager/releases) to download, and the
 [issues](https://github.com/Octane-Emulator/All-in-1-Manager/issues) to report a problem.
 The window's footer shows the same on every page: **All-in-1 Manager <version>**, **GitHub**, **Releases** and
-**Report a problem** (the About page has them too).
+**Report a problem** (the About page has them too, and the login dialog, which covers the footer, next to its buttons).
 
 | Component | Repository |
 |-----------|------------|

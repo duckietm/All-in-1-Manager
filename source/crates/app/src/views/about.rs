@@ -43,17 +43,44 @@ pub fn project_urls() -> [(String, String); 3] {
     ]
 }
 
-/// The window's footer, on every page: the version and short links to GitHub. Laid out right to left, so the links
+/// The window's footer, on every page: the version and short links to GitHub. Laid out right to left, so the parts
 /// are added in reverse.
 pub fn footer_links(ui: &mut egui::Ui, palette: &Palette) {
+    let mut parts = short_links(palette);
+    parts.reverse();
+    add_parts(ui, parts);
+}
+
+/// The same, left to right (the login dialog, which covers the footer).
+pub fn short_links_left_to_right(ui: &mut egui::Ui, palette: &Palette) {
+    add_parts(ui, short_links(palette));
+}
+
+/// The version (no address) and the three links: GitHub, Releases, Report a problem.
+fn short_links(palette: &Palette) -> Vec<(RichText, Option<String>)> {
     let [home, releases, issues] = project_urls();
-    for (label, url) in [(t("Report a problem").to_string(), issues.1), (releases.0, releases.1), ("GitHub".to_string(), home.1)] {
-        if ui.link(RichText::new(label).size(12.0)).on_hover_text(&url).clicked() {
-            crate::gui::open_url(&url);
+    vec![
+        (RichText::new(tf("All-in-1 Manager {version}", &[("version", update::CURRENT_VERSION)])).size(12.0).color(palette.subtle), None),
+        (RichText::new("GitHub").size(12.0), Some(home.1)),
+        (RichText::new(releases.0).size(12.0), Some(releases.1)),
+        (RichText::new(t("Report a problem")).size(12.0), Some(issues.1)),
+    ]
+}
+
+fn add_parts(ui: &mut egui::Ui, parts: Vec<(RichText, Option<String>)>) {
+    for (text, url) in parts {
+        match url {
+            Some(url) => {
+                if ui.link(text).on_hover_text(&url).clicked() {
+                    crate::gui::open_url(&url);
+                }
+            }
+            None => {
+                ui.label(text);
+            }
         }
         ui.add_space(6.0);
     }
-    ui.label(RichText::new(tf("All-in-1 Manager {version}", &[("version", update::CURRENT_VERSION)])).size(12.0).color(palette.subtle));
 }
 
 /// Where the program lives now: its code, releases and issues.

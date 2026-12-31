@@ -665,6 +665,10 @@ impl Form {
             if ui.add_enabled(enabled, widgets::secondary_button(t("Not now"))).clicked() {
                 action = Some(Action::Later);
             }
+            // Left of the buttons: the program's version and its GitHub links (the dialog covers the window's footer).
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                crate::views::about::short_links_left_to_right(ui, palette);
+            });
         });
         action
     }

@@ -14,6 +14,7 @@ use super::{small, Action, Ctl, State, Status, FIELD_HEIGHT};
 use crate::gui::theme::Palette;
 use crate::gui::widgets;
 use crate::i18n::{t, tf};
+use crate::views::multi_sort::{self, Sort};
 
 /// The bundle being edited: as loaded and as edited, with what is needed to show its contents.
 #[derive(Clone)]
@@ -91,6 +92,67 @@ pub(super) struct BundlesTab {
     pub add: Option<AddWindow>,
     /// The image window: which picture, and its filter.
     pub picture: Option<(Picture, String)>,
+    /// The sort window of the contents (Some while it is open), and the keys it chose last.
+    pub sort: Option<Sort<EntryKey>>,
+    pub last_sort: Option<Sort<EntryKey>>,
+}
+
+/// What a bundle's contents can be sorted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryKey {
+    Name,
+    ClassName,
+    Kind,
+    Count,
+    Id,
+}
+
+impl EntryKey {
+    const ALL: [EntryKey; 5] = [EntryKey::Name, EntryKey::ClassName, EntryKey::Kind, EntryKey::Count, EntryKey::Id];
+}
+
+impl multi_sort::Field for EntryKey {
+    fn label(self) -> &'static str {
+        match self {
+            EntryKey::Name => t("Name (furnidata)"),
+            EntryKey::ClassName => t("Furni class name"),
+            EntryKey::Kind => t("Furni or offer"),
+            EntryKey::Count => t("How many"),
+            EntryKey::Id => t("Furni or offer id"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            EntryKey::Name | EntryKey::ClassName => multi_sort::alphabetical(),
+            EntryKey::Kind => [t("furni first"), t("offers first")],
+            EntryKey::Count | EntryKey::Id => multi_sort::numeric(),
+        }
+    }
+}
+
+/// The contents in the order of `sort` (equal ones keep their order): by the name and class name of the furni, or of an
+/// offer's first furni.
+fn sorted_entries(editor: &Editor, entries: &[Entry], sort: &Sort<EntryKey>) -> Vec<Entry> {
+    let furni_of = |entry: &Entry| match *entry {
+        Entry::Furni { id, .. } => Some(id),
+        Entry::Offer { id, .. } => editor.offers.get(&id).and_then(|o| bundle_admin::furni_ids(&o.item_ids).first().copied()),
+    };
+    let name = |entry: &Entry| match (*entry, furni_of(entry)) {
+        (_, Some(id)) => editor.furni_name(id),
+        (Entry::Offer { id, .. }, None) => editor.offers.get(&id).map(|o| o.name.clone()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let class = |entry: &Entry| furni_of(entry).and_then(|id| editor.furni.get(&id)).map(|f| f.item_name.clone()).unwrap_or_default();
+    let mut sorted = entries.to_vec();
+    sort.apply(&mut sorted, |a, b, key| match key {
+        EntryKey::Name => multi_sort::text(&name(a), &name(b)),
+        EntryKey::ClassName => multi_sort::text(&class(a), &class(b)),
+        EntryKey::Kind => matches!(a, Entry::Offer { .. }).cmp(&matches!(b, Entry::Offer { .. })),
+        EntryKey::Count => a.count().cmp(&b.count()),
+        EntryKey::Id => a.id().cmp(&b.id()),
+    });
+    sorted
 }
 
 fn currency_name(points_type: i64) -> String {
@@ -522,7 +584,25 @@ fn settings(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: &mut Fr
     let mut entries = editor.entries();
     let mut changed = false;
 
-    ui.label(RichText::new(t("What is in it")).size(14.0).strong());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t("What is in it")).size(14.0).strong());
+        if ui.add_enabled(entries.len() > 1, small(t("Sort ..."))).on_hover_text(t("Sort the contents on up to 3 keys; Save keeps the order.")).clicked() {
+            s.bundles.sort = Some(s.bundles.last_sort.unwrap_or(Sort::of(&[(EntryKey::Name, false)])));
+        }
+    });
+    if let Some(mut sort) = s.bundles.sort.take() {
+        let title = tf("Sort the {count} parts of the bundle", &[("count", &entries.len().to_string())]);
+        match multi_sort::window(ui.ctx(), palette, "bundle-contents", &title, &title, &EntryKey::ALL, &mut sort, s.busy) {
+            multi_sort::Outcome::Open => s.bundles.sort = Some(sort),
+            multi_sort::Outcome::Close => {}
+            multi_sort::Outcome::Apply(sort) => {
+                entries = sorted_entries(editor, &entries, &sort);
+                changed = true;
+                s.bundles.last_sort = Some(sort);
+                s.status = Status::ok(tf("The bundle's contents are sorted: {sort}. Save to keep the order.", &[("sort", &sort.describe())]));
+            }
+        }
+    }
     let mut remove = None;
     let mut swap = None;
     let count = entries.len();

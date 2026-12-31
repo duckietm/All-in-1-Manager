@@ -9,6 +9,7 @@ use eframe::egui::{self, RichText};
 use super::{small, Action, Ctl, State, Status, FIELD_HEIGHT};
 use super::front_page::FrontImages;
 use crate::gui::dialogs::Choice;
+use crate::views::multi_sort::{self, Sort};
 use crate::gui::theme::Palette;
 use crate::gui::widgets;
 use crate::i18n::{n, t, tf};
@@ -51,6 +52,63 @@ pub(super) struct ClubGifts {
     pub results: Option<Vec<Furni>>,
     /// The window of the club furni to choose from (Some while it is open).
     pub picker: Option<Picker>,
+    /// The sort window (Some while it is open), and the keys it chose last.
+    pub sort: Option<Sort<GiftKey>>,
+    pub last_sort: Option<Sort<GiftKey>>,
+}
+
+/// What the gifts can be sorted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GiftKey {
+    Name,
+    ClassName,
+    CatalogName,
+    Days,
+    Vip,
+}
+
+impl GiftKey {
+    const ALL: [GiftKey; 5] = [GiftKey::Name, GiftKey::ClassName, GiftKey::CatalogName, GiftKey::Days, GiftKey::Vip];
+
+    fn compare(a: &Gift, b: &Gift, key: GiftKey) -> std::cmp::Ordering {
+        let class = |g: &Gift| g.furni.first().map(|f| f.item_name.clone()).unwrap_or_default();
+        match key {
+            GiftKey::Name => multi_sort::text(&a.title(), &b.title()),
+            GiftKey::ClassName => multi_sort::text(&class(a), &class(b)),
+            GiftKey::CatalogName => multi_sort::text(&a.offer.catalog_name, &b.offer.catalog_name),
+            GiftKey::Days => a.days().cmp(&b.days()),
+            GiftKey::Vip => b.offer.club_only.cmp(&a.offer.club_only),
+        }
+    }
+}
+
+impl multi_sort::Field for GiftKey {
+    fn label(self) -> &'static str {
+        match self {
+            GiftKey::Name => t("Name (furnidata)"),
+            GiftKey::ClassName => t("Furni class name"),
+            GiftKey::CatalogName => t("Catalogue name"),
+            GiftKey::Days => t("HC days needed"),
+            GiftKey::Vip => t("VIP mark"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            GiftKey::Name | GiftKey::ClassName | GiftKey::CatalogName => multi_sort::alphabetical(),
+            GiftKey::Days => [t("fewest days first"), t("most days first")],
+            GiftKey::Vip => [t("with the mark first"), t("with the mark last")],
+        }
+    }
+}
+
+/// Puts the gifts in the order of `sort` (equal ones keep their order) and numbers them 1, 2, 3 ... as the list shows
+/// them; Save keeps the order.
+fn sort_gifts(gifts: &mut [Gift], sort: &Sort<GiftKey>) {
+    sort.apply(gifts, GiftKey::compare);
+    for (index, gift) in gifts.iter_mut().enumerate() {
+        gift.offer.order_number = index as i64 + 1;
+    }
 }
 
 /// The club furni window: every furni whose class name starts with [`PICKER_PREFIX`], a filter, and the ones ticked.
@@ -349,7 +407,26 @@ pub(super) fn show(ui: &mut egui::Ui, palette: &Palette, s: &mut State, images: 
         if ui.add_enabled(ready, small(t("Reload"))).clicked() {
             actions.push(Action::LoadGifts);
         }
+        let count = s.gifts_tab.gifts.as_ref().map_or(0, |g| g.len());
+        if ui.add_enabled(ready && count > 1, small(t("Sort ..."))).on_hover_text(t("Sort the gifts on up to 3 keys; Save keeps the order.")).clicked() {
+            s.gifts_tab.sort = Some(s.gifts_tab.last_sort.unwrap_or(Sort::of(&[(GiftKey::Name, false)])));
+        }
     });
+    if let Some(mut sort) = s.gifts_tab.sort.take() {
+        let count = s.gifts_tab.gifts.as_ref().map_or(0, |g| g.len()).to_string();
+        let title = tf("Sort {count} club gifts", &[("count", &count)]);
+        match multi_sort::window(ui.ctx(), palette, "club-gifts", &title, &title, &GiftKey::ALL, &mut sort, s.busy) {
+            multi_sort::Outcome::Open => s.gifts_tab.sort = Some(sort),
+            multi_sort::Outcome::Close => {}
+            multi_sort::Outcome::Apply(sort) => {
+                if let Some(gifts) = s.gifts_tab.gifts.as_mut() {
+                    sort_gifts(gifts, &sort);
+                }
+                s.gifts_tab.last_sort = Some(sort);
+                s.status = Status::ok(tf("The gifts are sorted: {sort}. Save the changes to keep the order.", &[("sort", &sort.describe())]));
+            }
+        }
+    }
     widgets::muted(
         ui,
         palette,
@@ -637,5 +714,23 @@ fn picker(ctx: &egui::Context, palette: &Palette, s: &mut State, images: &mut Fr
         });
     if !open || close {
         s.gifts_tab.picker = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sorted_gifts_are_numbered_in_their_new_order() {
+        let gift = |id: i64, class: &str, days: &str, vip: bool| {
+            let offer = Offer { id, order_number: id, extradata: days.into(), club_only: vip, ..Offer::default() };
+            Gift { saved: offer.clone(), offer, furni: vec![Furni { id, item_name: class.into(), ..Furni::default() }] }
+        };
+        let mut gifts = vec![gift(1, "hc_chair", "31", true), gift(2, "hc_bed", "0", false), gift(3, "hc_lamp", "0", true)];
+        sort_gifts(&mut gifts, &Sort::of(&[(GiftKey::Days, false), (GiftKey::Vip, false), (GiftKey::ClassName, false)]));
+        assert_eq!(gifts.iter().map(|g| (g.offer.id, g.offer.order_number)).collect::<Vec<_>>(), [(3, 1), (2, 2), (1, 3)]);
+        // Only the ones whose place changed are saved.
+        assert_eq!(gifts.iter().map(|g| g.changed()).collect::<Vec<_>>(), [true, false, true]);
     }
 }

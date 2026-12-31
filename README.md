@@ -1687,6 +1687,13 @@ page has the rest:
   A tile whose end date passed is marked *Ended*: the emulator no longer sends it (an emulator before that fix kept
   showing it for good), so clear the date to show it again, or remove it. **Save front page** replaces the whole set at once. The table is MyISAM, so a save that fails
   halfway is not rolled back: save again.
+- **Sorting on up to 3 keys** (the same window as the Catalogue explorer's: *Sort by*, *Then by*, *Then by*, each
+  with its direction): **Sort ...** in **Club gifts** (name from furnidata, furni class name, catalogue name, HC days
+  needed, VIP mark; numbers the gifts in the new order, **Save the changes** keeps it), in a bundle's **What is in it**
+  (name, class name, furni or offer, how many, id; **Save** keeps it), in **Limited** (catalogue name, page, sold,
+  series size, left to sell, offer id) and above **Offers that sell the same furni** in **Checks** (catalogue name,
+  page, price, currency, HC, LTD, offer id: the offers in each group, then the groups by their first offer). The last two
+  only change how the list is shown (**As loaded** goes back); nothing is written.
 - **Club gifts** (the second tab): the free gifts Habbo Club members choose in the catalogue. A member gets one gift
   for every started 31 days of HC (all their HC time, earlier memberships too) minus the gifts already taken
   (`users_settings.hc_gifts_claimed`). The gifts are the offers of the page with the layout `club_gift`: the emulator

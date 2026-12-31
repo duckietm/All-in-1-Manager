@@ -44,6 +44,7 @@ pub mod line_chart;
 pub mod login;
 pub mod mariadb;
 pub mod migrate;
+pub mod multi_sort;
 pub mod nginx;
 pub mod octane;
 pub mod octane_cms;

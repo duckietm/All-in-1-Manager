@@ -21,6 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
+use super::multi_sort::{self, Sort};
 use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
 use crate::gui::theme::Palette;
@@ -101,6 +102,9 @@ struct State {
     limited: Option<Vec<LimitedSeries>>,
     limited_sizes: std::collections::HashMap<i64, i64>,
     limited_search: String,
+    /// The order of the limited list (None: as loaded), and its sort window while open.
+    limited_sort: Option<Sort<LimitedKey>>,
+    limited_sort_open: Option<Sort<LimitedKey>>,
     /// The vouchers (None until the tab is opened), the one shown as loaded and as edited, its uses, the search, and
     /// the code generator's prefix, length and count.
     vouchers: Option<Vec<Voucher>>,
@@ -119,6 +123,9 @@ struct State {
     /// as a hotel whose furni are all there.
     assets_read: bool,
     duplicates_ticked: std::collections::HashSet<i64>,
+    /// The order of the duplicate offers (None: as found), and its sort window while open.
+    duplicates_sort: Option<Sort<DuplicateKey>>,
+    duplicates_sort_open: Option<Sort<DuplicateKey>>,
     /// The Backups tab: the backups on the server (None until it is opened) and the label for a new one.
     backups: Option<Vec<CatalogBackup>>,
     /// The History tab: the latest operations (None until it is opened; Some(None) when the database has no history).
@@ -1297,6 +1304,147 @@ fn number(ui: &mut egui::Ui, value: &mut i64, range: std::ops::RangeInclusive<i6
     ui.add(egui::DragValue::new(value).range(range).speed(1));
 }
 
+/// What the limited series can be sorted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LimitedKey {
+    CatalogName,
+    Page,
+    Sold,
+    Size,
+    Left,
+    Id,
+}
+
+impl LimitedKey {
+    const ALL: [LimitedKey; 6] = [LimitedKey::CatalogName, LimitedKey::Page, LimitedKey::Sold, LimitedKey::Size, LimitedKey::Left, LimitedKey::Id];
+
+    fn compare(a: &&LimitedSeries, b: &&LimitedSeries, key: LimitedKey) -> std::cmp::Ordering {
+        match key {
+            LimitedKey::CatalogName => multi_sort::text(&a.catalog_name, &b.catalog_name),
+            LimitedKey::Page => multi_sort::text(&a.page_caption, &b.page_caption).then(a.page_id.cmp(&b.page_id)),
+            LimitedKey::Sold => a.sold.cmp(&b.sold),
+            LimitedKey::Size => a.stack.cmp(&b.stack),
+            LimitedKey::Left => (a.stack - a.sold).cmp(&(b.stack - b.sold)),
+            LimitedKey::Id => a.offer_id.cmp(&b.offer_id),
+        }
+    }
+}
+
+impl multi_sort::Field for LimitedKey {
+    fn label(self) -> &'static str {
+        match self {
+            LimitedKey::CatalogName => t("Catalogue name"),
+            LimitedKey::Page => t("Page"),
+            LimitedKey::Sold => t("Sold"),
+            LimitedKey::Size => t("Series size"),
+            LimitedKey::Left => t("Left to sell"),
+            LimitedKey::Id => t("Offer id"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            LimitedKey::CatalogName | LimitedKey::Page => multi_sort::alphabetical(),
+            _ => multi_sort::numeric(),
+        }
+    }
+}
+
+/// What the duplicate offers can be sorted on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DuplicateKey {
+    CatalogName,
+    Page,
+    Price,
+    Currency,
+    Hc,
+    Limited,
+    Id,
+}
+
+impl DuplicateKey {
+    const ALL: [DuplicateKey; 7] =
+        [DuplicateKey::CatalogName, DuplicateKey::Page, DuplicateKey::Price, DuplicateKey::Currency, DuplicateKey::Hc, DuplicateKey::Limited, DuplicateKey::Id];
+
+    fn compare(a: &Offer, b: &Offer, key: DuplicateKey, page: &impl Fn(i64) -> String) -> std::cmp::Ordering {
+        match key {
+            DuplicateKey::CatalogName => multi_sort::text(&a.catalog_name, &b.catalog_name),
+            DuplicateKey::Page => multi_sort::text(&page(a.page_id), &page(b.page_id)),
+            DuplicateKey::Price => (a.cost_credits, a.cost_points).cmp(&(b.cost_credits, b.cost_points)),
+            DuplicateKey::Currency => {
+                let currency = |o: &Offer| if o.cost_points > 0 { o.points_type } else { -1 };
+                currency(a).cmp(&currency(b))
+            }
+            DuplicateKey::Hc => b.club_only.cmp(&a.club_only),
+            DuplicateKey::Limited => (a.limited_stack <= 0, a.limited_stack).cmp(&(b.limited_stack <= 0, b.limited_stack)),
+            DuplicateKey::Id => a.id.cmp(&b.id),
+        }
+    }
+}
+
+impl multi_sort::Field for DuplicateKey {
+    fn label(self) -> &'static str {
+        match self {
+            DuplicateKey::CatalogName => t("Catalogue name"),
+            DuplicateKey::Page => t("Page"),
+            DuplicateKey::Price => t("Price"),
+            DuplicateKey::Currency => t("Currency"),
+            DuplicateKey::Hc => "HC",
+            DuplicateKey::Limited => t("Limited (LTD)"),
+            DuplicateKey::Id => t("Offer id"),
+        }
+    }
+
+    fn directions(self) -> [&'static str; 2] {
+        match self {
+            DuplicateKey::CatalogName | DuplicateKey::Page => multi_sort::alphabetical(),
+            DuplicateKey::Price => [t("cheapest first"), t("most expensive first")],
+            DuplicateKey::Currency => [t("credits first, then by currency number"), t("highest currency number first")],
+            DuplicateKey::Hc => [t("HC first"), t("HC last")],
+            DuplicateKey::Limited => [t("LTD first, smallest series first"), t("LTD last")],
+            DuplicateKey::Id => multi_sort::numeric(),
+        }
+    }
+}
+
+/// The duplicate groups with their offers in the order of `sort`, and the groups in the order of their first offer.
+fn sorted_groups(offers: &[Offer], mut groups: Vec<Vec<usize>>, sort: &Sort<DuplicateKey>, page: &impl Fn(i64) -> String) -> Vec<Vec<usize>> {
+    let compare = |a: &usize, b: &usize, key: DuplicateKey| DuplicateKey::compare(&offers[*a], &offers[*b], key, page);
+    for group in &mut groups {
+        sort.apply(group, compare);
+    }
+    groups.sort_by(|a, b| match (a.first(), b.first()) {
+        (Some(a), Some(b)) => sort.compare(a, b, compare),
+        _ => std::cmp::Ordering::Equal,
+    });
+    groups
+}
+
+/// A "Sort ..." button and, when the list is sorted, how; "As loaded" goes back to the order it came in.
+fn sort_bar<K: multi_sort::Field>(ui: &mut egui::Ui, palette: &Palette, sort: &mut Option<Sort<K>>, open: &mut Option<Sort<K>>, first: K, enabled: bool) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.add_enabled(enabled, small(t("Sort ..."))).on_hover_text(t("Sort this list on up to 3 keys (only how it is shown).")).clicked() {
+            *open = Some(sort.unwrap_or(Sort::of(&[(first, false)])));
+        }
+        if let Some(current) = sort {
+            ui.label(RichText::new(tf("Sorted: {sort}", &[("sort", &current.describe())])).size(12.0).color(palette.muted));
+            if ui.add(small(t("As loaded"))).clicked() {
+                *sort = None;
+            }
+        }
+    });
+}
+
+/// The sort window of a list that is only shown sorted: Apply keeps the keys for the list.
+fn sort_list_window<K: multi_sort::Field>(ctx: &egui::Context, palette: &Palette, id: &str, title: &str, keys: &[K], sort: &mut Option<Sort<K>>, open: &mut Option<Sort<K>>) {
+    let Some(mut chosen) = open.take() else { return };
+    match multi_sort::window(ctx, palette, id, title, t("Sort"), keys, &mut chosen, false) {
+        multi_sort::Outcome::Open => *open = Some(chosen),
+        multi_sort::Outcome::Close => {}
+        multi_sort::Outcome::Apply(chosen) => *sort = Some(chosen),
+    }
+}
+
 fn limited(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
     ui.label(widgets::title_text(t("Limited series"), 17.0));
     widgets::muted(ui, palette, t("Every limited offer with how many are sold. A series only grows; one with no sales can end, one with sales can be removed with them (furni already bought keeps its number)."), 12.5);
@@ -1314,10 +1462,16 @@ fn limited(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Ve
         return;
     };
     let query = s.limited_search.trim().to_lowercase();
-    let shown: Vec<&LimitedSeries> = list
+    let mut shown: Vec<&LimitedSeries> = list
         .iter()
         .filter(|l| query.is_empty() || l.catalog_name.to_lowercase().contains(&query) || l.page_caption.to_lowercase().contains(&query) || l.offer_id.to_string() == query)
         .collect();
+    sort_bar(ui, palette, &mut s.limited_sort, &mut s.limited_sort_open, LimitedKey::CatalogName, list.len() > 1);
+    let title = tf("Sort {count} limited series", &[("count", &list.len().to_string())]);
+    sort_list_window(ui.ctx(), palette, "catalog-limited", &title, &LimitedKey::ALL, &mut s.limited_sort, &mut s.limited_sort_open);
+    if let Some(sort) = &s.limited_sort {
+        sort.apply(&mut shown, LimitedKey::compare);
+    }
     if shown.is_empty() {
         widgets::muted(ui, palette, t("No limited series."), 12.5);
         return;
@@ -1562,8 +1716,14 @@ fn checks(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
     }
 
     ui.add_space(12.0);
-    let groups = catalog_admin::duplicate_offer_groups(&offers);
+    let mut groups = catalog_admin::duplicate_offer_groups(&offers);
     ui.label(RichText::new(tf("Offers that sell the same furni ({count})", &[("count", &groups.len().to_string())])).size(14.0).strong());
+    sort_bar(ui, palette, &mut s.duplicates_sort, &mut s.duplicates_sort_open, DuplicateKey::CatalogName, !groups.is_empty());
+    let title = tf("Sort {count} groups of offers", &[("count", &groups.len().to_string())]);
+    sort_list_window(ui.ctx(), palette, "catalog-duplicates", &title, &DuplicateKey::ALL, &mut s.duplicates_sort, &mut s.duplicates_sort_open);
+    if let Some(sort) = &s.duplicates_sort {
+        groups = sorted_groups(&offers, groups, sort, &page_name);
+    }
     widgets::muted(ui, palette, t("Tick the copies to delete; offers with sold limited numbers are kept. Same furni with other extra data (a poster, a trophy text) is not counted."), 12.0);
     let ticked_count = offers.iter().filter(|o| s.duplicates_ticked.contains(&o.id)).count();
     ui.horizontal(|ui| {
@@ -2026,6 +2186,28 @@ fn transfer(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_groups_sort_inside_and_by_their_first_offer() {
+        let offer = |id: i64, name: &str, credits: i64, club: bool| Offer { id, catalog_name: name.into(), cost_credits: credits, club_only: club, ..Offer::default() };
+        let offers = [offer(1, "chair", 5, false), offer(2, "Chair", 3, true), offer(3, "bed", 9, false), offer(4, "bed", 9, true)];
+        let groups = vec![vec![0, 1], vec![2, 3]];
+        let page = |id: i64| format!("#{id}");
+        // HC first, then cheapest: in each group, then the groups by their first offer.
+        let sort = Sort::of(&[(DuplicateKey::Hc, false), (DuplicateKey::Price, false)]);
+        assert_eq!(sorted_groups(&offers, groups.clone(), &sort, &page), [vec![1, 0], vec![3, 2]]);
+        let sort = Sort::of(&[(DuplicateKey::CatalogName, false), (DuplicateKey::Id, true)]);
+        assert_eq!(sorted_groups(&offers, groups, &sort, &page), [vec![3, 2], vec![1, 0]]);
+    }
+
+    #[test]
+    fn limited_series_sort_on_what_is_left() {
+        let series = |offer_id: i64, stack: i64, sold: i64| LimitedSeries { offer_id, stack, sold, ..LimitedSeries::default() };
+        let list = [series(1, 100, 90), series(2, 10, 5), series(3, 50, 40)];
+        let mut shown: Vec<&LimitedSeries> = list.iter().collect();
+        Sort::of(&[(LimitedKey::Left, false), (LimitedKey::Id, true)]).apply(&mut shown, LimitedKey::compare);
+        assert_eq!(shown.iter().map(|s| s.offer_id).collect::<Vec<_>>(), [2, 3, 1]);
+    }
 
     #[test]
     fn every_manager_problem_reads_as_words() {

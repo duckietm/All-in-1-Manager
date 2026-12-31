@@ -1954,7 +1954,8 @@ catalogue again, as on the Catalogue page.
 **HOTEL → Builders Club explorer** is the same explorer for the Builders Club warehouse: the pages and offers the
 emulator loads from `catalog_pages_bc` and `catalog_items_bc`, apart from the normal catalogue. Everything works as
 above (two windows, drag and drop of furni and pages, Ctrl to copy, Undo, **Without offer**, Build page, New / Delete
-page, Delete offer, Sort by name, and the right-click editors, which edit the `_bc` rows). Builders Club offers have
+page, Delete offer, Sort by name, the sort on up to 3 keys, **Find on this page** and **Select all found (N)** on a page
+and on **Without offer** with Ctrl+A, and the right-click editors, which edit the `_bc` rows). Builders Club offers have
 no price: members place them for free, so the info box says *Builders Club* and there is no price to set for new
 offers. `builders_club_frontpage` is locked like a front page. **Publish** makes the emulator load both catalogues
 again.

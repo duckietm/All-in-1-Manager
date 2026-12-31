@@ -1693,7 +1693,7 @@ page has the rest:
   order now), in one transaction; **History** undoes it and **Publish** shows it in the hotel.
   Below the headings, **Furni on a page**: find a page by name or id and **Sort furni ...** puts its offers in a new
   order on up to 3 keys, the same keys as the Catalogue explorer (name, class name, catalogue name, furni type, price,
-  currency, HC, limited; the Builders Club the first four), numbered 1, 2, 3 ... in one transaction.
+  currency, HC, limited; the Builders Club the first four; a club gift page the days of HC needed and the VIP mark), numbered 1, 2, 3 ... in one transaction.
 - **Everything a search finds at once**: in **Club gifts**, **Add all found (N)** above the search results adds every
   furni found that is not a gift yet (and **Tick all found (N)** in **Choose HC furni ...**); in a bundle's **Add furni
   ...** and **Add an offer ...**, **Add all found (N)** puts every result in it (one already in it counts once more).
@@ -1842,7 +1842,9 @@ only first, then by points_type: duckets 0, diamonds 5, ...), **HC** (club_only 
 (limited series first, the smallest series first, or last). For example furni class name, then HC first, then LTD
 first. Offers equal on all keys stay in id order; the window remembers the last keys. The Builders Club explorer
 combines its own four keys the same way, up to three at once: the furnidata name, the class name, the catalogue name and
-the furni type (it sells free and never HC or limited).
+the furni type (it sells free and never HC or limited). On a club gift page (layout `club_gift`) the keys are the
+gifts' own: the name, the class name, the catalogue name, **HC days needed** (fewest or most first) and **VIP mark**
+(first or last), so the gifts can be put in the order of the days a member needs, as the Club gifts tab does.
 The icons come from the downloaded assets (**Habbo assets** and the Nitro retro profiles); an icon those do not have
 (furni imported on the server only, Wired boxes newer than your download) is fetched from the server's gamedata
 `icons/` folder, only for the furni on screen. A page icon (`icon_<n>.png`) this computer lacks comes from the server's

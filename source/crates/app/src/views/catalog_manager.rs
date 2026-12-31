@@ -21,7 +21,7 @@ use aio_remote::Server;
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
 
-use super::catalog_explorer::{first_furni, sorted_offers, sorted_pages, OfferSort, PageKey, PageSort, SortKey};
+use super::catalog_explorer::{first_furni, opening_sort, page_layout, sorted_offers, sorted_pages, OfferSort, PageKey, PageSort, SortKey};
 use super::multi_sort::{self, Sort};
 use super::sql_editor::login::{self, Outcome, Prompt};
 use crate::gui::dialogs::Choice;
@@ -1727,7 +1727,7 @@ fn page_order(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
     for page in found {
         ui.horizontal(|ui| {
             if ui.add_enabled(ready, small(t("Sort furni ..."))).clicked() {
-                let sort = s.last_furni_sort.unwrap_or(OfferSort::NAME_UP);
+                let sort = opening_sort(s.last_furni_sort, &SortKey::of_page(s.order_cat, &page.layout));
                 s.furni_form = Some((s.order_cat, page.id, sort));
             }
             ui.label(RichText::new(&page.caption).size(13.0));
@@ -1745,7 +1745,7 @@ fn furni_sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
     let (cat, page) = (*cat, *page);
     let pages = if cat == Catalogue::Builders { s.bc_pages.as_deref().unwrap_or_default() } else { &s.pages };
     let title = tf("Sort the furni of {page}", &[("page", &heading_name(pages, page))]);
-    match multi_sort::window(ctx, palette, "manager-furni", &title, t("Sort the furni"), &SortKey::of(cat), sort, s.busy) {
+    match multi_sort::window(ctx, palette, "manager-furni", &title, t("Sort the furni"), &SortKey::of_page(cat, &page_layout(pages, page)), sort, s.busy) {
         multi_sort::Outcome::Open => {}
         multi_sort::Outcome::Close => s.furni_form = None,
         multi_sort::Outcome::Apply(sort) => {

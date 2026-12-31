@@ -2179,7 +2179,7 @@ impl View for CatalogExplorerView {
                 Action::SortPages { parent, sort } => ctl.spawn(move |c| c.sort_pages(parent, sort)),
                 Action::OpenSort { ids, page } => {
                     let mut s = self.state.lock();
-                    let sort = s.last_sort.unwrap_or(OfferSort::NAME_UP);
+                    let sort = opening_sort(s.last_sort, &SortKey::of_page(s.cat, &page_layout(&s.pages, page)));
                     s.sort_form = Some(SortForm { ids, page, sort });
                 }
                 Action::OpenOfferChange { ids, page } => {
@@ -3958,7 +3958,8 @@ struct SortForm {
 /// Sorts a page's offers (or a selection, in its own places) on up to three keys: first by, then by, then by.
 fn sort_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions: &mut Vec<Action>) {
     let busy = s.busy;
-    let keys = SortKey::of(s.cat);
+    let Some(page) = s.sort_form.as_ref().map(|f| f.page) else { return };
+    let keys = SortKey::of_page(s.cat, &page_layout(&s.pages, page));
     let Some(form) = s.sort_form.as_mut() else { return };
     let title = tf("Sort {count} offers", &[("count", &form.ids.len().to_string())]);
     match multi_sort::window(ctx, palette, "catalog-offers", &title, &title, &keys, &mut form.sort, busy) {
@@ -4339,6 +4340,10 @@ pub(super) enum SortKey {
     Type,
     /// The offer's own name (catalog_items.catalog_name), case blind.
     CatalogName,
+    /// A club gift's days of Habbo Club needed (its extradata). Club gift pages only.
+    Days,
+    /// A club gift's VIP mark (club_only). Club gift pages only.
+    Vip,
 }
 
 impl multi_sort::Field for SortKey {
@@ -4352,6 +4357,8 @@ impl multi_sort::Field for SortKey {
             SortKey::Limited => t("Limited (LTD)"),
             SortKey::Type => t("Furni type"),
             SortKey::CatalogName => t("Catalogue name"),
+            SortKey::Days => t("HC days needed"),
+            SortKey::Vip => t("VIP mark"),
         }
     }
 
@@ -4362,6 +4369,8 @@ impl multi_sort::Field for SortKey {
             SortKey::Currency => [t("credits first, then by currency number"), t("highest currency number first")],
             SortKey::Hc => [t("HC first"), t("HC last")],
             SortKey::Limited => [t("LTD first, smallest series first"), t("LTD last")],
+            SortKey::Days => [t("fewest days first"), t("most days first")],
+            SortKey::Vip => [t("with the mark first"), t("with the mark last")],
         }
     }
 }
@@ -4377,6 +4386,22 @@ impl SortKey {
             _ => vec![SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Type],
         }
     }
+
+    /// The keys of one page: a club gift page sorts on the days of HC needed and the VIP mark (its gifts are free,
+    /// so price, currency and limited mean nothing there).
+    pub(super) fn of_page(cat: Catalogue, layout: &str) -> Vec<SortKey> {
+        if cat == Catalogue::Normal && layout == catalog_admin::CLUB_GIFT_LAYOUT {
+            vec![SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Days, SortKey::Vip]
+        } else {
+            SortKey::of(cat)
+        }
+    }
+}
+
+/// The sort the window opens with: the last one when every key of it is one of `keys` (the page may be of another
+/// kind), else by name.
+pub(super) fn opening_sort(last: Option<OfferSort>, keys: &[SortKey]) -> OfferSort {
+    last.filter(|sort| sort.keys().all(|(key, _)| keys.contains(&key))).unwrap_or(OfferSort::NAME_UP)
 }
 
 /// How a selection of offers is sorted: up to three keys; then by id.
@@ -4457,6 +4482,11 @@ impl OfferSort {
     const DEAREST: OfferSort = multi_sort::Sort([Some((SortKey::Price, true)), Some((SortKey::Name, false)), None]);
 }
 
+/// The layout of a page ("" when it is not known).
+pub(super) fn page_layout(pages: &[Page], id: i64) -> String {
+    pages.iter().find(|p| p.id == id).map(|p| p.layout.clone()).unwrap_or_default()
+}
+
 /// The page's offers in their new order: the ones of `ids` sorted in the places they had, the others where they are.
 /// `name`: the name the windows show; `furni`: the furni's class name and type.
 pub(super) fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name: impl Fn(&Offer) -> String, furni: impl Fn(&Offer) -> (String, String)) -> Vec<i64> {
@@ -4479,7 +4509,8 @@ pub(super) fn sorted_offers(offers: &[Offer], ids: &[i64], sort: OfferSort, name
                     let currency = |o: &Offer| if o.cost_points > 0 { o.points_type } else { -1 };
                     currency(a).cmp(&currency(b))
                 }
-                SortKey::Hc => b.club_only.cmp(&a.club_only),
+                SortKey::Hc | SortKey::Vip => b.club_only.cmp(&a.club_only),
+                SortKey::Days => catalog_admin::club_gift_days(&a.extradata).cmp(&catalog_admin::club_gift_days(&b.extradata)),
                 SortKey::Limited => {
                     let series = |o: &Offer| (o.limited_stack <= 0, o.limited_stack);
                     series(a).cmp(&series(b))
@@ -5136,6 +5167,25 @@ mod tests {
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Limited, false)]), none, class), [4, 3, 1, 2, 5]);
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Currency, false)]), none, class), [1, 2, 5, 4, 3]);
         assert_eq!(sorted_offers(&page, &all, sort(&[(SortKey::Currency, true)]), none, class), [3, 4, 1, 2, 5]);
+    }
+
+    #[test]
+    fn a_club_gift_page_sorts_on_the_days_and_the_vip_mark() {
+        let keys = SortKey::of_page(Catalogue::Normal, catalog_admin::CLUB_GIFT_LAYOUT);
+        assert_eq!(keys, [SortKey::Name, SortKey::ClassName, SortKey::CatalogName, SortKey::Days, SortKey::Vip]);
+        assert_eq!(SortKey::of_page(Catalogue::Normal, "default_3x3"), SortKey::of(Catalogue::Normal));
+        let gift = |id: i64, days: &str, vip: bool| Offer { id, catalog_name: format!("club_gift_{id}"), extradata: days.into(), club_only: vip, ..Offer::default() };
+        let page = [gift(1, "62", false), gift(2, "31", true), gift(3, "0", false), gift(4, "31", false)];
+        let none = |_: &Offer| String::new();
+        let class = |_: &Offer| (String::new(), String::new());
+        let all = [1, 2, 3, 4];
+        assert_eq!(sorted_offers(&page, &all, OfferSort::of(&[(SortKey::Days, false)]), none, class), [3, 2, 4, 1]);
+        assert_eq!(sorted_offers(&page, &all, OfferSort::of(&[(SortKey::Days, true), (SortKey::Vip, true)]), none, class), [1, 4, 2, 3]);
+        // The last sort of a gift page does not open on a normal page, nor the other way.
+        let by_days = OfferSort::of(&[(SortKey::Days, false)]);
+        assert_eq!(opening_sort(Some(by_days), &SortKey::of(Catalogue::Normal)), OfferSort::NAME_UP);
+        assert_eq!(opening_sort(Some(by_days), &keys), by_days);
+        assert_eq!(opening_sort(Some(OfferSort::CHEAPEST), &keys), OfferSort::NAME_UP);
     }
 
     #[test]

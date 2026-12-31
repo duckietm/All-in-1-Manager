@@ -587,10 +587,6 @@ fn frame(palette: &Palette) -> egui::Frame {
     widgets::card_frame(palette).inner_margin(10).corner_radius(10)
 }
 
-fn small(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).size(12.5)).corner_radius(8).min_size(egui::vec2(0.0, 28.0))
-}
-
 /// A labelled one-line field; true when it changed.
 fn text_row(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) -> bool {
     ui.add_sized([LABEL_WIDTH, FIELD_HEIGHT], egui::Label::new(RichText::new(label).size(12.5)));
@@ -664,7 +660,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            let refresh = ui.add_enabled(ready, small(t("Refresh")));
+            let refresh = widgets::button(ui, ready, widgets::Look::Small, t("Refresh"));
             if refresh.clicked() {
                 actions.push(Action::Refresh);
             }
@@ -683,7 +679,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             "Polaris loads the hotel view again directly. An older emulator gets {command} sent as the staff player typed here, who must be online.",
             &[("command", admin::RELOAD_COMMAND)],
         );
-        if ui.add_enabled(ready, small(t("Reload in the hotel"))).on_hover_text(hover).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload in the hotel")).on_hover_text(hover).clicked() {
             actions.push(Action::Reload);
         }
         ui.label(RichText::new(t("Staff player for older emulators:")).size(12.5));
@@ -830,17 +826,17 @@ fn widgets_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mu
     let id = edit.slot.id;
     let cast = votes.iter().find(|(slot, _)| *slot == id).map(|(_, n)| *n).unwrap_or(0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && edit.dirty, widgets::primary_button(t("Save widget"))).clicked() {
+        if widgets::button(ui, ready && edit.dirty, widgets::Look::Primary, t("Save widget")).clicked() {
             actions.push(Action::SaveSlot);
         }
-        if ui.add_enabled(edit.dirty, small(t("Undo changes"))).clicked() {
+        if widgets::button(ui, edit.dirty, widgets::Look::Small, t("Undo changes")).clicked() {
             if let Some(stored) = slots.iter().find(|s| s.id == id) {
                 *edit = SlotEdit::new(stored);
             }
         }
         if cast > 0 {
             ui.label(RichText::new(tf("{count} votes cast", &[("count", &cast.to_string())])).size(12.5));
-            if ui.add_enabled(ready, small(t("Reset votes"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Reset votes")).clicked() {
                 actions.push(Action::ResetVotes(id, cast));
             }
         }
@@ -919,10 +915,10 @@ fn scene_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && s.scene_dirty, widgets::primary_button(t("Save scene"))).clicked() {
+        if widgets::button(ui, ready && s.scene_dirty, widgets::Look::Primary, t("Save scene")).clicked() {
             actions.push(Action::SaveScene);
         }
-        if ui.add_enabled(s.scene_dirty, small(t("Undo changes"))).clicked() {
+        if widgets::button(ui, s.scene_dirty, widgets::Look::Small, t("Undo changes")).clicked() {
             s.scene = s.data.as_ref().and_then(|d| d.scene.clone());
             s.scene_dirty = false;
         }
@@ -941,7 +937,7 @@ fn news_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
     ui.add_space(4.0);
     let current = s.news.as_ref().map(|n| n.id);
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready, small(t("New article"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("New article")).clicked() {
             s.news = Some(content_admin::new_row(&admin::NEWS, None));
             s.news_dirty = true;
         }
@@ -1011,10 +1007,10 @@ fn news_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && s.news_dirty, widgets::primary_button(t("Save article"))).clicked() {
+        if widgets::button(ui, ready && s.news_dirty, widgets::Look::Primary, t("Save article")).clicked() {
             actions.push(Action::SaveNews);
         }
-        if ui.add_enabled(ready, small(t("Delete"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Delete")).clicked() {
             actions.push(Action::DeleteNews);
         }
     });
@@ -1044,10 +1040,10 @@ fn settings_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &m
     ui.add_space(8.0);
     let changed = s.settings_changed().count();
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && changed > 0, widgets::primary_button(t("Save settings"))).clicked() {
+        if widgets::button(ui, ready && changed > 0, widgets::Look::Primary, t("Save settings")).clicked() {
             actions.push(Action::SaveSettings);
         }
-        if ui.add_enabled(changed > 0, small(t("Undo changes"))).clicked() {
+        if widgets::button(ui, changed > 0, widgets::Look::Small, t("Undo changes")).clicked() {
             s.settings = stored.iter().map(|x| (x.key.clone(), x.value.clone())).collect();
         }
     });

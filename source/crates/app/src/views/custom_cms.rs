@@ -236,7 +236,7 @@ impl InstallStep for CustomCmsStep {
                 hint(ui, palette, t("The https link of the repository. It must be public: for a private one, download it as a ZIP and choose ZIP."));
             } else {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!form.picking, widgets::secondary_button(t("Choose ZIP ..."))).clicked() {
+                    if widgets::button(ui, !form.picking, widgets::Look::Secondary, t("Choose ZIP ...")).clicked() {
                         choose = true;
                     }
                     ui.add_space(4.0);

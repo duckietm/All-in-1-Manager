@@ -73,6 +73,8 @@ pub enum Look {
     Secondary,
     /// A small button of a toolbar (12.5 points, 28 high).
     Small,
+    /// [`primary_button`] 28 high, for a toolbar.
+    SmallPrimary,
 }
 
 /// A button that can be off. egui draws a widget that is off faded halfway to the background, which left a green
@@ -84,6 +86,7 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, look: Look, text: &str) -> egui:
             Look::Primary => primary_button(text),
             Look::Secondary => secondary_button(text),
             Look::Small => small_button(text),
+            Look::SmallPrimary => primary_button(text).min_size(egui::vec2(0.0, 28.0)),
         });
     }
     let visuals = ui.visuals();
@@ -94,6 +97,7 @@ pub fn button(ui: &mut egui::Ui, enabled: bool, look: Look, text: &str) -> egui:
     let radius = if theme::hotel() { 6 } else { 8 };
     let (label, height) = match look {
         Look::Primary | Look::Secondary => (RichText::new(text.to_string()).strong().color(ink), 34.0),
+        Look::SmallPrimary => (RichText::new(text.to_string()).strong().color(ink), 28.0),
         Look::Small => (RichText::new(text.to_string()).size(12.5).color(ink), 28.0),
     };
     let radius = if look == Look::Small { 8 } else { radius };

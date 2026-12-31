@@ -298,7 +298,7 @@ impl CatalogRipView {
                         cancel.cancel();
                     }
                 }
-            } else if ui.add_enabled(self.normal || self.builders_club, widgets::primary_button(t("Start"))).clicked() {
+            } else if widgets::button(ui, self.normal || self.builders_club, widgets::Look::Primary, t("Start")).clicked() {
                 self.start_with(shared, None);
             }
         });
@@ -411,7 +411,7 @@ impl CatalogRipView {
                     } else {
                         t("Opens the Catalogue manager's Merge a rip with this rip: it is fitted into your catalogue and you see every change first; nothing is written until you click Apply there.")
                     };
-                    if ui.add_enabled(can_merge, widgets::primary_button(t("Merge into my catalogue"))).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                    if widgets::button(ui, can_merge, widgets::Look::Primary, t("Merge into my catalogue")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
                         click = Some(import_click(&result.folder));
                     }
                     if shared.session().is_none() && ui.add(widgets::secondary_button(t("Log in"))).clicked() {
@@ -693,7 +693,7 @@ fn result_card(ui: &mut egui::Ui, palette: &Palette, shared: &Shared, result: &R
         } else {
             t("Opens the Catalogue manager's Merge a rip with this rip: it is fitted into your catalogue and you see every change first; nothing is written until you click Apply there.")
         };
-        if ui.add_enabled(can_import, widgets::primary_button(t("Import into the hotel ..."))).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+        if widgets::button(ui, can_import, widgets::Look::Primary, t("Import into the hotel ...")).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
             click = Some(import_click(&result.folder));
         }
         if shared.session().is_none() && ui.add(widgets::secondary_button(t("Log in"))).clicked() {

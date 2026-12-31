@@ -202,8 +202,8 @@ impl MigrateView {
                     close = ui.add(widgets::primary_button(t("Continue"))).clicked();
                 } else {
                     let label = if s.error.is_some() { t("Try again") } else { t("Migrate emulator") };
-                    start = ui.add_enabled(!s.running, widgets::primary_button(label)).clicked();
-                    if ui.add_enabled(!s.running, widgets::secondary_button(t("Disconnect"))).clicked() {
+                    start = widgets::button(ui, !s.running, widgets::Look::Primary, label).clicked();
+                    if widgets::button(ui, !s.running, widgets::Look::Secondary, t("Disconnect")).clicked() {
                         action = Some(Action::Disconnect);
                     }
                     if s.running {

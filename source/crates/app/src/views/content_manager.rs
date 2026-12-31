@@ -1132,10 +1132,6 @@ fn frame(palette: &Palette) -> egui::Frame {
     widgets::card_frame(palette).inner_margin(10).corner_radius(10)
 }
 
-fn small(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text.to_string()).size(12.5)).corner_radius(8).min_size(egui::vec2(0.0, 28.0))
-}
-
 const FIELD_HEIGHT: f32 = 26.0;
 
 impl View for ContentManagerView {
@@ -1192,7 +1188,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            if ui.add_enabled(s.session.is_some() && !s.busy, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, s.session.is_some() && !s.busy, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::LoadTab(s.tab));
             }
             if s.login_visible && ui.add(widgets::primary_button(t("Log in to MariaDB"))).clicked() {
@@ -1231,7 +1227,7 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     ui.add_space(2.0);
     ui.horizontal_wrapped(|ui| {
         // RCON reloadcontent: the tab's :update_* command, without being logged in to the hotel.
-        if ui.add_enabled(s.session.is_some() && !s.busy, small(t("Reload in the hotel"))).clicked() {
+        if widgets::button(ui, s.session.is_some() && !s.busy, widgets::Look::Small, t("Reload in the hotel")).clicked() {
             actions.push(Action::ReloadHotel);
         }
         widgets::muted(ui, palette, s.tab.reload_note(), 12.0);
@@ -1277,7 +1273,7 @@ fn list(ui: &mut egui::Ui, palette: &Palette, s: &mut State, kind: Kind, height:
     let mut chosen = false;
     ui.horizontal(|ui| {
         let label = if kind == Kind::Questions { t("New question") } else { t("New") };
-        if ui.add_enabled(ready && table.rows.is_some(), small(label)).clicked() {
+        if widgets::button(ui, ready && table.rows.is_some(), widgets::Look::Small, label).clicked() {
             let mut row = content_admin::new_row(spec, parent);
             if kind == Kind::Questions {
                 let next = table.rows.as_ref().map_or(0, |rows| rows.len()) + 1;
@@ -1371,13 +1367,13 @@ fn form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, kind: Kind, actions
     let problem = kind.problem(&row, table.rows.as_deref().unwrap_or_default(), parent.as_ref());
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(changed && problem.is_none() && !busy, widgets::primary_button(if is_new { t("Add") } else { t("Save") })).clicked() {
+        if widgets::button(ui, changed && problem.is_none() && !busy, widgets::Look::Primary, if is_new { t("Add") } else { t("Save") }).clicked() {
             actions.push(Action::Save(kind));
         }
-        if changed && !is_new && ui.add_enabled(!busy, small(t("Undo changes"))).clicked() {
+        if changed && !is_new && widgets::button(ui, !busy, widgets::Look::Small, t("Undo changes")).clicked() {
             table.edit = table.row.clone();
         }
-        if !is_new && ui.add_enabled(!busy, small(t("Delete"))).clicked() {
+        if !is_new && widgets::button(ui, !busy, widgets::Look::Small, t("Delete")).clicked() {
             actions.push(Action::Delete(kind));
         }
         if changed {
@@ -1491,7 +1487,7 @@ fn currencies(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
             let changed = edit.trim() != setting.value;
             let problem = content_admin::setting_problem(&setting.key, edit);
             ui.horizontal(|ui| {
-                let button = ui.add_enabled(changed && problem.is_none() && !busy, small(t("Save")));
+                let button = widgets::button(ui, changed && problem.is_none() && !busy, widgets::Look::Small, t("Save"));
                 if button.clicked() {
                     actions.push(Action::SaveSetting(i));
                 }
@@ -1578,7 +1574,7 @@ fn discounts(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
     let changed = edits.iter().zip(&s.discount_stored).any(|(edit, stored)| edit.trim() != stored) || !s.discount_missing.is_empty();
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(changed && parsed.is_ok() && !busy, small(t("Save"))).clicked() {
+        if widgets::button(ui, changed && parsed.is_ok() && !busy, widgets::Look::Small, t("Save")).clicked() {
             actions.push(Action::SaveDiscounts);
         }
         match &parsed {

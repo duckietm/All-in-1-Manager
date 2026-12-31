@@ -152,11 +152,11 @@ pub(crate) fn show(ctx: &egui::Context, shared: &Shared, prompt: &mut UpdateProm
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(state == Download::Asking, widgets::primary_button(t("Update and restart"))).clicked() {
+                        if widgets::button(ui, state == Download::Asking, widgets::Look::Primary, t("Update and restart")).clicked() {
                             apply = true;
                         }
                         let later = if matches!(state, Download::Failed(_)) { t("Close") } else { t("Later") };
-                        if ui.add_enabled(!busy, widgets::secondary_button(later)).clicked() {
+                        if widgets::button(ui, !busy, widgets::Look::Secondary, later).clicked() {
                             closed = true;
                         }
                     });

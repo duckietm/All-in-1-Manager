@@ -2254,13 +2254,13 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             }
             let ready = (s.session.is_some() || s.sample) && !s.busy;
             let publish = if s.unpublished { t("Publish changes") } else { t("Publish") };
-            if ui.add_enabled(ready && !s.sample, widgets::primary_button(publish)).on_hover_text(t("The emulator loads the catalogue again and tells the players online to refresh it.")).clicked() {
+            if widgets::button(ui, ready && !s.sample, widgets::Look::Primary, publish).on_hover_text(t("The emulator loads the catalogue again and tells the players online to refresh it.")).clicked() {
                 actions.push(Action::Publish);
             }
-            if ui.add_enabled(ready && s.undo.is_some(), widgets::secondary_button(t("Undo"))).on_hover_text(t("Puts the last drop back.")).clicked() {
+            if widgets::button(ui, ready && s.undo.is_some(), widgets::Look::Secondary, t("Undo")).on_hover_text(t("Puts the last drop back.")).clicked() {
                 actions.push(Action::Undo);
             }
-            if ui.add_enabled(ready && !s.sample, widgets::secondary_button(t("Refresh"))).clicked() {
+            if widgets::button(ui, ready && !s.sample, widgets::Look::Secondary, t("Refresh")).clicked() {
                 actions.push(Action::Refresh);
             }
             let label = if s.two { t("One window") } else { t("Two windows") };
@@ -3116,7 +3116,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                     ui.label(RichText::new(caption).size(17.0).strong());
                     ui.label(RichText::new(format!("{} id {}", real_table(s.cat, "catalog_pages"), editor.id)).size(12.0).color(palette.muted));
                     ui.label(RichText::new(t("Every column of the page's catalog_pages row: caption, layout, icon, parent, order, rank, visible, texts and images ... Changed values are marked; Save writes only those.")).size(11.5).color(palette.muted));
-                    if ui.add_enabled(!editor.saving, widgets::secondary_button(t("Translate texts ..."))).on_hover_text(t("Translate the page's texts with Google Translate, as Octane UI's page editor does; the HTML stays as it is.")).clicked() {
+                    if widgets::button(ui, !editor.saving, widgets::Look::Secondary, t("Translate texts ...")).on_hover_text(t("Translate the page's texts with Google Translate, as Octane UI's page editor does; the HTML stays as it is.")).clicked() {
                         open_translator = true;
                     }
                 } else if editor.table == "catalog_items" {
@@ -3222,7 +3222,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                         });
                         if editor.table == "catalog_pages"
                             && catalog_admin::PAGE_TEXT_COLUMNS.contains(&column.name.as_str())
-                            && ui.add_enabled(!editor.nulls[i], widgets::secondary_button(t("HTML ..."))).on_hover_text(t("A small HTML editor with a preview; only the HTML Octane UI and the gameserver both show is kept.")).clicked()
+                            && widgets::button(ui, !editor.nulls[i], widgets::Look::Secondary, t("HTML ...")).on_hover_text(t("A small HTML editor with a preview; only the HTML Octane UI and the gameserver both show is kept.")).clicked()
                         {
                             open_html = Some(i);
                         }
@@ -3245,7 +3245,7 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
                             if let Some(texture) = texture {
                                 sharp_image(ui.painter(), &texture, rect.center(), rect.size(), 1);
                             }
-                            if ui.add_enabled(!editor.nulls[i], widgets::secondary_button(t("Choose ..."))).clicked() {
+                            if widgets::button(ui, !editor.nulls[i], widgets::Look::Secondary, t("Choose ...")).clicked() {
                                 open_picker = Some((i, icon));
                             }
                         }
@@ -3317,10 +3317,10 @@ fn editor_window(ctx: &egui::Context, palette: &Palette, s: &mut State, images: 
         }
         ui.horizontal(|ui| {
             let label = if changed > 0 { tf("Save changes ({count})", &[("count", &changed.to_string())]) } else { t("Save").to_string() };
-            if ui.add_enabled(changed > 0 && row_issue.is_none() && !editor.saving && !s.sample, widgets::primary_button(&label)).clicked() {
+            if widgets::button(ui, changed > 0 && row_issue.is_none() && !editor.saving && !s.sample, widgets::Look::Primary, &label).clicked() {
                 actions.push(Action::SaveRow);
             }
-            if ui.add_enabled(changed > 0 && !editor.saving, widgets::secondary_button(t("Undo changes"))).clicked() {
+            if widgets::button(ui, changed > 0 && !editor.saving, widgets::Look::Secondary, t("Undo changes")).clicked() {
                 editor.values = original.iter().map(|v| v.clone().unwrap_or_default()).collect();
                 editor.nulls = original.iter().map(Option::is_none).collect();
                 editor.status = Status::default();
@@ -3946,7 +3946,7 @@ fn offer_change_window(ctx: &egui::Context, palette: &Palette, s: &mut State, im
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let ready = !change.is_empty() && problem.is_none() && !busy;
-            if ui.add_enabled(ready, widgets::primary_button(&tf("Change {count} offers", &[("count", &form.ids.len().to_string())]))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Primary, &tf("Change {count} offers", &[("count", &form.ids.len().to_string())])).clicked() {
                 actions.push(Action::ChangeOffers);
             }
             if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
@@ -4207,7 +4207,7 @@ fn builder_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions
                 let response = ui.add(egui::TextEdit::singleline(&mut builder.prefix).hint_text("rare_dragonlamp").desired_width(200.0));
                 let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let ready = builder.prefix.trim().chars().count() >= 3 && !busy;
-                if (ui.add_enabled(ready, widgets::secondary_button(t("Find furni"))).clicked() || enter) && ready {
+                if (widgets::button(ui, ready, widgets::Look::Secondary, t("Find furni")).clicked() || enter) && ready {
                     actions.push(Action::BuilderFind);
                 }
             });
@@ -4245,7 +4245,7 @@ fn builder_window(ctx: &egui::Context, palette: &Palette, s: &mut State, actions
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             let ready = !busy && !builder.caption.trim().is_empty() && builder.found.as_ref().is_some_and(|f| !f.is_empty());
-            if ui.add_enabled(ready, widgets::primary_button(t("Build page"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Primary, t("Build page")).clicked() {
                 actions.push(Action::BuilderBuild);
             }
             if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {
@@ -4976,10 +4976,10 @@ fn translator_window(ctx: &egui::Context, palette: &Palette, s: &mut State, acti
         ui.horizontal(|ui| {
             let any = translator.columns.iter().any(|(_, on)| *on);
             let label = if translator.busy { t("Translating ...") } else { t("Translate") };
-            if ui.add_enabled(any && !translator.busy && !s.sample, widgets::primary_button(label)).clicked() {
+            if widgets::button(ui, any && !translator.busy && !s.sample, widgets::Look::Primary, label).clicked() {
                 actions.push(Action::TranslateTexts);
             }
-            if ui.add_enabled(!translator.busy, widgets::secondary_button(t("Cancel"))).clicked() {
+            if widgets::button(ui, !translator.busy, widgets::Look::Secondary, t("Cancel")).clicked() {
                 close = true;
             }
         });

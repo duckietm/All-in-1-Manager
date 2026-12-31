@@ -448,7 +448,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            if ui.add_enabled(s.session.is_some() && !s.busy, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, s.session.is_some() && !s.busy, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::Refresh);
             }
             if s.login_visible && ui.add(widgets::primary_button(t("Log in to MariaDB"))).clicked() {
@@ -544,10 +544,10 @@ fn filters(ui: &mut egui::Ui, s: &mut State, log: Log, actions: &mut Vec<Action>
         enter |= field(ui, &mut tab.inputs.from, "YYYY-MM-DD", 130.0);
         ui.label(RichText::new(t("Until")).size(12.5));
         enter |= field(ui, &mut tab.inputs.until, "YYYY-MM-DD", 130.0);
-        if ui.add_enabled(ready, small(t("Search"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Search")).clicked() {
             enter = true;
         }
-        if ui.add_enabled(ready, small(t("Clear"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Clear")).clicked() {
             tab.inputs = Inputs::default();
             enter = true;
         }
@@ -559,11 +559,11 @@ fn filters(ui: &mut egui::Ui, s: &mut State, log: Log, actions: &mut Vec<Action>
     ui.horizontal(|ui| {
         let number = tab.page_number;
         let more = tab.page.as_ref().is_some_and(|p| p.more);
-        if ui.add_enabled(ready && number > 0 && tab.page.is_some(), small(t("Previous"))).clicked() {
+        if widgets::button(ui, ready && number > 0 && tab.page.is_some(), widgets::Look::Small, t("Previous")).clicked() {
             actions.push(Action::Search(log, number - 1, false));
         }
         ui.label(RichText::new(tf("Page {page}", &[("page", &(number + 1).to_string())])).size(12.5));
-        if ui.add_enabled(ready && more, small(t("Next"))).clicked() {
+        if widgets::button(ui, ready && more, widgets::Look::Small, t("Next")).clicked() {
             actions.push(Action::Search(log, number + 1, false));
         }
         if tab.applied.as_ref().is_some_and(|f| *f != Filter::default()) {

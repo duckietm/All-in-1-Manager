@@ -253,7 +253,7 @@ fn show_whitelist(ctx: &egui::Context, palette: &Palette, dialog: &mut Whitelist
             Some(ip) => tf("Add my IP ({ip})", &[("ip", ip)]),
             None => t("Add my IP").to_string(),
         };
-        if ui.add_enabled(dialog.client_ip.is_some(), widgets::secondary_button(&label)).clicked() {
+        if widgets::button(ui, dialog.client_ip.is_some(), widgets::Look::Secondary, &label).clicked() {
             if let Some(ip) = &dialog.client_ip {
                 dialog.text = add_address(&dialog.text, ip);
             }

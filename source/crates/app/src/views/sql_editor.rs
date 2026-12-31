@@ -717,10 +717,6 @@ fn small(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).size(12.5)).corner_radius(8).min_size(egui::vec2(0.0, 28.0))
 }
 
-fn small_primary(text: &str) -> egui::Button<'static> {
-    widgets::primary_button(text).min_size(egui::vec2(0.0, 28.0))
-}
-
 fn status_label(ui: &mut egui::Ui, palette: &Palette, status: &Status) {
     ui.add(egui::Label::new(RichText::new(&status.text).size(12.0).color(if status.error { palette.error_text } else { palette.muted })).wrap());
 }
@@ -954,7 +950,7 @@ fn data_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
         let enabled = !s.data_busy;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if ui.add_enabled(enabled, small(t("Export CSV"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Small, t("Export CSV")).clicked() {
                 if let Some(grid) = &s.data {
                     if let Some(csv) = aio_remote::sql_session::csv_bytes(&grid.result) {
                         let name = s.table.as_ref().map(|t| t.table.clone()).unwrap_or_else(|| "data".into());
@@ -962,22 +958,22 @@ fn data_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut V
                     }
                 }
             }
-            if ui.add_enabled(enabled, small(t("Delete rows"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Small, t("Delete rows")).clicked() {
                 actions.push(Action::Delete);
             }
-            if ui.add_enabled(enabled, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::LoadData);
             }
             let full_page = s.data.as_ref().is_some_and(|d| d.result.rows.len() == PAGE_SIZE as usize);
-            if ui.add_enabled(enabled && full_page, small(t("Next ▶"))).clicked() {
+            if widgets::button(ui, enabled && full_page, widgets::Look::Small, t("Next ▶")).clicked() {
                 s.offset += PAGE_SIZE as i64;
                 actions.push(Action::LoadData);
             }
-            if ui.add_enabled(enabled && s.offset > 0, small(t("◀ Previous"))).clicked() {
+            if widgets::button(ui, enabled && s.offset > 0, widgets::Look::Small, t("◀ Previous")).clicked() {
                 s.offset = (s.offset - PAGE_SIZE as i64).max(0);
                 actions.push(Action::LoadData);
             }
-            if ui.add_enabled(enabled, small(t("Apply filter"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Small, t("Apply filter")).clicked() {
                 s.offset = 0;
                 actions.push(Action::LoadData);
             }
@@ -1056,10 +1052,10 @@ fn query_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
     egui::TopBottomPanel::top("sql-query-toolbar").frame(panel_frame(4, 8)).show_separator_line(false).show_inside(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            if ui.add_enabled(!running, small_primary(t("▶ Run (F9)"))).clicked() {
+            if widgets::button(ui, !running, widgets::Look::SmallPrimary, t("▶ Run (F9)")).clicked() {
                 actions.push(Action::Run(script_to_run(&ctx, editor_id, &s.editor)));
             }
-            if ui.add_enabled(running, small(t("■ Stop"))).clicked() {
+            if widgets::button(ui, running, widgets::Look::Small, t("■ Stop")).clicked() {
                 actions.push(Action::Stop);
             }
             ui.label(RichText::new(t("Database:")).size(12.5).color(palette.muted));

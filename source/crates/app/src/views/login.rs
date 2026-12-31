@@ -690,10 +690,10 @@ impl Form {
         }
         ui.add_space(4.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(enabled, widgets::primary_button(t("Connect"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Primary, t("Connect")).clicked() {
                 action = Some(Action::Connect);
             }
-            if ui.add_enabled(enabled, widgets::secondary_button(t("Not now"))).clicked() {
+            if widgets::button(ui, enabled, widgets::Look::Secondary, t("Not now")).clicked() {
                 action = Some(Action::Later);
             }
         });

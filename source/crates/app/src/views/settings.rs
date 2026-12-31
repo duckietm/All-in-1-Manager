@@ -948,14 +948,14 @@ impl SettingsView {
                 self.show_layout(&InstallerSettings::load().layout_of(self.profile.as_deref()));
                 self.layout_result = None;
             }
-            if ui.add_enabled(!changed, widgets::secondary_button(t("New profile"))).clicked() {
+            if widgets::button(ui, !changed, widgets::Look::Secondary, t("New profile")).clicked() {
                 self.ask_profile_name(shared, None);
             }
             if let Some(name) = self.profile.clone() {
-                if ui.add_enabled(!changed, widgets::secondary_button(t("Rename"))).clicked() {
+                if widgets::button(ui, !changed, widgets::Look::Secondary, t("Rename")).clicked() {
                     self.ask_profile_name(shared, Some(name.clone()));
                 }
-                if ui.add_enabled(!changed, widgets::secondary_button(t("Delete"))).clicked() {
+                if widgets::button(ui, !changed, widgets::Look::Secondary, t("Delete")).clicked() {
                     self.ask_delete_profile(shared, name);
                 }
             }

@@ -749,7 +749,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            if ui.add_enabled(s.session.is_some() && !s.busy, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, s.session.is_some() && !s.busy, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::Refresh);
             }
             if s.login_visible && ui.add(widgets::primary_button(t("Log in to MariaDB"))).clicked() {
@@ -791,7 +791,7 @@ fn list(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     let mut enter = false;
     ui.horizontal(|ui| {
         enter |= field(ui, &mut s.query, t("Name or id"), (ui.available_width() - 80.0).max(120.0));
-        if ui.add_enabled(ready, small(t("Search"))).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Search")).clicked() {
             enter = true;
         }
     });
@@ -807,11 +807,11 @@ fn list(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     ui.horizontal(|ui| {
         let number = s.page_number;
         let more = s.page.as_ref().is_some_and(|p| p.more);
-        if ui.add_enabled(ready && number > 0 && s.page.is_some(), small(t("Previous"))).clicked() {
+        if widgets::button(ui, ready && number > 0 && s.page.is_some(), widgets::Look::Small, t("Previous")).clicked() {
             actions.push(Action::Search(number - 1, false));
         }
         ui.label(RichText::new(tf("Page {page}", &[("page", &(number + 1).to_string())])).size(12.5));
-        if ui.add_enabled(ready && more, small(t("Next"))).clicked() {
+        if widgets::button(ui, ready && more, widgets::Look::Small, t("Next")).clicked() {
             actions.push(Action::Search(number + 1, false));
         }
     });
@@ -1073,7 +1073,7 @@ fn staff(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<
             for clone in &s.extra.clones {
                 ui.label(RichText::new(format!("{} ({})", clone.name, clone.id)).size(12.5));
                 ui.label(RichText::new(if clone.last_online > 0 { hk::when(clone.last_online) } else { "-".into() }).size(12.5));
-                if ui.add_enabled(ready, small(t("Open"))).clicked() {
+                if widgets::button(ui, ready, widgets::Look::Small, t("Open")).clicked() {
                     actions.push(Action::Open(clone.id));
                 }
                 ui.end_row();
@@ -1094,7 +1094,7 @@ fn staff(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<
         None => {
             ui.horizontal(|ui| {
                 widgets::muted(ui, palette, t("Hidden, as in the hotel's panel."), 12.5);
-                if ui.add_enabled(ready, small(t("Reveal"))).clicked() {
+                if widgets::button(ui, ready, widgets::Look::Small, t("Reveal")).clicked() {
                     actions.push(Action::Reveal(id));
                 }
             });
@@ -1161,7 +1161,7 @@ fn staff(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<
                     widgets::muted(ui, palette, &format!("{} · {}", note.author, hk::when(note.created_at)), 11.5);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.add_enabled(ready, small(t("Delete"))).clicked() {
+                    if widgets::button(ui, ready, widgets::Look::Small, t("Delete")).clicked() {
                         actions.push(Action::Housekeeping(id, name.clone(), Hk::DeleteNote { user: id, note: note.id }));
                     }
                 });
@@ -1172,7 +1172,7 @@ fn staff(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<
     ui.horizontal_top(|ui| {
         let width = (ui.available_width() - 110.0).clamp(160.0, 530.0);
         ui.add_sized([width, 48.0], egui::TextEdit::multiline(&mut s.inputs.note).hint_text(t("A note only staff see")));
-        if ui.add_enabled(ready && !s.inputs.note.trim().is_empty(), small(t("Add note"))).clicked() {
+        if widgets::button(ui, ready && !s.inputs.note.trim().is_empty(), widgets::Look::Small, t("Add note")).clicked() {
             actions.push(Action::Housekeeping(id, name.clone(), Hk::AddNote { user: id, note: s.inputs.note.clone() }));
         }
     });

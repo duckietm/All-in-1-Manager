@@ -251,7 +251,7 @@ impl RoomRipView {
                             self.command(Command::StopReading);
                         }
                     } else {
-                        if ui.add_enabled(connected.is_some(), widgets::primary_button(t("Read the wired"))).clicked() {
+                        if widgets::button(ui, connected.is_some(), widgets::Look::Primary, t("Read the wired")).clicked() {
                             self.state.lock().reading = true;
                             self.command(Command::ReadWired { double_click: self.double_click });
                         }
@@ -445,7 +445,7 @@ impl RoomRipView {
                     let wired = if summary.wired_boxes == 0 { "-".to_string() } else { format!("{} / {}", summary.wired_read, summary.wired_boxes) };
                     ui.label(wired);
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(shared.session().is_some(), widgets::primary_button(t("Import ..."))).on_disabled_hover_text(t("Log in to the server of your hotel first.")).clicked() {
+                        if widgets::button(ui, shared.session().is_some(), widgets::Look::Primary, t("Import ...")).on_disabled_hover_text(t("Log in to the server of your hotel first.")).clicked() {
                             open = Some(index);
                         }
                         if ui.add(widgets::secondary_button(t("Delete"))).clicked() {
@@ -525,10 +525,10 @@ impl RoomRipView {
             ui.add_space(8.0);
             let previewed = plan.as_ref().is_some_and(|(p, _)| p == &form.path);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!working && !form.owner.trim().is_empty(), widgets::secondary_button(t("Preview"))).clicked() {
+                if widgets::button(ui, !working && !form.owner.trim().is_empty(), widgets::Look::Secondary, t("Preview")).clicked() {
                     preview = true;
                 }
-                if ui.add_enabled(!working && previewed, widgets::primary_button(t("Import"))).clicked() {
+                if widgets::button(ui, !working && previewed, widgets::Look::Primary, t("Import")).clicked() {
                     import = true;
                 }
                 if working {
@@ -760,14 +760,14 @@ fn valuables(ui: &mut egui::Ui, palette: &Palette, plan: &ImportPlan, include: &
             {
                 set(include, &mut items.iter().map(|v| v.key), true);
             }
-            if ui.add_enabled(left_out < items.len(), widgets::secondary_button(t("Leave all out"))).clicked() {
+            if widgets::button(ui, left_out < items.len(), widgets::Look::Secondary, t("Leave all out")).clicked() {
                 set(include, &mut items.iter().map(|v| v.key), false);
             }
             // Every one of a reason: an LTD or a furnidata rare is never in another reason's group.
             for (order, why) in &reasons {
                 let keys: Vec<(char, i32)> = items.iter().filter(|v| reason_order(v.why) == *order).map(|v| v.key).collect();
                 let all_in = keys.iter().all(|k| include.contains(k));
-                if ui.add_enabled(!all_in, widgets::secondary_button(&tf("Include every one: {reason}", &[("reason", reason_text(*why))]))).clicked() {
+                if widgets::button(ui, !all_in, widgets::Look::Secondary, &tf("Include every one: {reason}", &[("reason", reason_text(*why))])).clicked() {
                     set(include, &mut keys.into_iter(), true);
                 }
             }

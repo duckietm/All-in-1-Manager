@@ -137,7 +137,7 @@ pub fn window<K: Field>(ctx: &egui::Context, palette: &Palette, id: &str, title:
         *sort = Sort::of(&kept);
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!sort.is_empty() && !busy, widgets::primary_button(button)).clicked() {
+            if widgets::button(ui, !sort.is_empty() && !busy, widgets::Look::Primary, button).clicked() {
                 outcome = Outcome::Apply(*sort);
             }
             if ui.add(widgets::secondary_button(t("Cancel"))).clicked() {

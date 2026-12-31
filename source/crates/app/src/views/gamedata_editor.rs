@@ -372,11 +372,11 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared) 
 
 fn file_bar(ui: &mut egui::Ui, palette: &Palette, doc: &Doc, file: GamedataFile, busy: bool, actions: &mut Vec<Action>) {
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(!busy, small(t("Load again"))).on_hover_text(t("Reads the file from the server; unsaved changes are dropped.")).clicked() {
+        if widgets::button(ui, !busy, widgets::Look::Small, t("Load again")).on_hover_text(t("Reads the file from the server; unsaved changes are dropped.")).clicked() {
             actions.push(Action::Load(file));
         }
         let save = tf("Save {file}", &[("file", file.file_name())]);
-        if ui.add_enabled(!busy && doc.dirty && doc.loaded.is_some(), widgets::primary_button(&save)).clicked() {
+        if widgets::button(ui, !busy && doc.dirty && doc.loaded.is_some(), widgets::Look::Primary, &save).clicked() {
             actions.push(Action::Save(file));
         }
         if doc.missing {
@@ -462,7 +462,7 @@ fn entry_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
         ui.label(RichText::new(t("A new classname needs a furni bundle and an items_base row with that name.")).size(12.0).color(palette.warning_text));
     }
     ui.horizontal_wrapped(|ui| {
-        if ui.add_enabled(ready && s.fields_dirty, small(t("Apply"))).on_hover_text(t("Puts the changes in the edited copy; Save writes the file.")).clicked() {
+        if widgets::button(ui, ready && s.fields_dirty, widgets::Look::Small, t("Apply")).on_hover_text(t("Puts the changes in the edited copy; Save writes the file.")).clicked() {
             match admin::apply_fields(&mut s.furni.json, kind, index, &s.fields) {
                 Ok(()) => {
                     s.furni.dirty = true;
@@ -473,10 +473,10 @@ fn entry_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
                 Err(problem) => s.error(problem),
             }
         }
-        if ui.add_enabled(s.fields_dirty, small(t("Undo"))).clicked() {
+        if widgets::button(ui, s.fields_dirty, widgets::Look::Small, t("Undo")).clicked() {
             s.select(kind, index);
         }
-        if ui.add_enabled(ready, small(t("Check items_base"))).on_hover_text(t("Looks up this classname and sprite id in the hotel's items_base.")).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Check items_base")).on_hover_text(t("Looks up this classname and sprite id in the hotel's items_base.")).clicked() {
             actions.push(Action::CheckItems);
         }
     });
@@ -500,7 +500,7 @@ fn entry_form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut
         ui.add_sized([100.0, FIELD_HEIGHT], egui::DragValue::new(&mut s.copy_id).range(1..=i64::from(i32::MAX)));
         ui.label(RichText::new(t("Classname")).size(12.5));
         ui.add_sized([220.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.copy_classname));
-        if ui.add_enabled(ready && !s.fields_dirty, small(t("Add copy"))).on_hover_text(t("The copy gets offer id -1: Fix offer IDs gives it one.")).clicked() {
+        if widgets::button(ui, ready && !s.fields_dirty, widgets::Look::Small, t("Add copy")).on_hover_text(t("The copy gets offer id -1: Fix offer IDs gives it one.")).clicked() {
             let classname = s.copy_classname.trim().to_string();
             match admin::add_copy(&mut s.furni.json, kind, index, s.copy_id, &classname) {
                 Ok(new_index) => {
@@ -536,7 +536,7 @@ fn texts_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
         ui.add_sized([220.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.new_key));
         ui.label(RichText::new(t("Text")).size(12.5));
         ui.add_sized([300.0, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.new_value));
-        if ui.add_enabled(!s.busy && !s.new_key.trim().is_empty(), small(t("Add"))).clicked() {
+        if widgets::button(ui, !s.busy && !s.new_key.trim().is_empty(), widgets::Look::Small, t("Add")).clicked() {
             let key = s.new_key.clone();
             if s.texts.json.get(&key).is_some() {
                 s.error(tf("{key} is already there: search for it to change it.", &[("key", &key)]));
@@ -565,7 +565,7 @@ fn texts_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
                 if editing {
                     let width = (ui.available_width() - 150.0).max(200.0);
                     ui.add_sized([width, FIELD_HEIGHT], egui::TextEdit::singleline(&mut s.edit_value));
-                    if ui.add_enabled(!s.busy, small(t("Apply"))).clicked() {
+                    if widgets::button(ui, !s.busy, widgets::Look::Small, t("Apply")).clicked() {
                         let edited = s.edit_value.clone();
                         if admin::set_text(&mut s.texts.json, &key, &edited).is_ok() {
                             s.texts.dirty = true;
@@ -580,11 +580,11 @@ fn texts_tab(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
                 } else {
                     let width = (ui.available_width() - 150.0).max(200.0);
                     ui.add_sized([width, FIELD_HEIGHT], egui::Label::new(RichText::new(&value).size(12.0)).truncate());
-                    if ui.add_enabled(!s.busy, small(t("Edit"))).clicked() {
+                    if widgets::button(ui, !s.busy, widgets::Look::Small, t("Edit")).clicked() {
                         s.edit_key = Some(key.clone());
                         s.edit_value = value.clone();
                     }
-                    if ui.add_enabled(!s.busy, small(t("Delete"))).clicked() {
+                    if widgets::button(ui, !s.busy, widgets::Look::Small, t("Delete")).clicked() {
                         actions.push(Action::DeleteText(key.clone()));
                     }
                 }

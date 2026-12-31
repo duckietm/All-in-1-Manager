@@ -502,7 +502,7 @@ impl View for DoctorView {
                     widgets::muted(ui, palette, &when.unwrap_or_else(|| t("Reads the services, disk, memory, certificate, backups, updates, firewall, clock and the database schema.").into()), 12.5);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!checking, widgets::primary_button(t("Check again"))).clicked() {
+                    if widgets::button(ui, !checking, widgets::Look::Primary, t("Check again")).clicked() {
                         self.check(shared);
                     }
                     if checking {

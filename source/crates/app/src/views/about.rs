@@ -98,7 +98,7 @@ impl View for AboutView {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let checking = *self.checking.lock();
-                if ui.add_enabled(!checking, widgets::secondary_button(t("Check for updates"))).clicked() {
+                if widgets::button(ui, !checking, widgets::Look::Secondary, t("Check for updates")).clicked() {
                     *self.checking.lock() = true;
                     *self.check.lock() = Some(t("Checking GitHub ...").into());
                     let (check, busy) = (self.check.clone(), self.checking.clone());

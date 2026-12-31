@@ -428,7 +428,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            if ui.add_enabled(ready, small(t("Refresh"))).clicked() {
+            if widgets::button(ui, ready, widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::Refresh);
             }
             if s.login_visible && ui.add(widgets::primary_button(t("Log in to MariaDB"))).clicked() {
@@ -443,7 +443,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         let hover = tf("Sends {command} as the staff player typed here, who must be online. Settings the emulator only reads at start need a restart.", &[("command", admin::RELOAD_COMMAND)]);
-        if ui.add_enabled(ready, small(t("Reload in the hotel"))).on_hover_text(hover).clicked() {
+        if widgets::button(ui, ready, widgets::Look::Small, t("Reload in the hotel")).on_hover_text(hover).clicked() {
             actions.push(Action::Reload);
         }
         ui.label(RichText::new(t("Staff player:")).size(12.5));
@@ -549,10 +549,10 @@ fn body(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec<A
     let changed = s.changed().count();
     let ready = s.session.is_some() && !s.busy;
     ui.horizontal(|ui| {
-        if ui.add_enabled(ready && changed > 0, widgets::primary_button(t("Save settings"))).clicked() {
+        if widgets::button(ui, ready && changed > 0, widgets::Look::Primary, t("Save settings")).clicked() {
             actions.push(Action::Save);
         }
-        if ui.add_enabled(changed > 0, small(t("Undo changes"))).clicked() {
+        if widgets::button(ui, changed > 0, widgets::Look::Small, t("Undo changes")).clicked() {
             actions.push(Action::Undo);
         }
         if changed > 0 {

@@ -339,7 +339,7 @@ fn header(ui: &mut egui::Ui, palette: &Palette, s: &mut State, shared: &Shared, 
             if ui.add(widgets::secondary_button(t("Back"))).clicked() {
                 shared.request(Request::Go(AppPage::Dashboard));
             }
-            if ui.add_enabled(!s.busy && shared.session().is_some(), small(t("Refresh"))).clicked() {
+            if widgets::button(ui, !s.busy && shared.session().is_some(), widgets::Look::Small, t("Refresh")).clicked() {
                 actions.push(Action::List);
                 if let Some(name) = s.selected.clone() {
                     actions.push(Action::Open(name));
@@ -538,10 +538,10 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let label = if doc.loaded.is_new() { t("Make the file") } else { t("Save") };
-            if ui.add_enabled(!busy && changed && doc.problem.is_none(), widgets::primary_button(label)).clicked() {
+            if widgets::button(ui, !busy && changed && doc.problem.is_none(), widgets::Look::Primary, label).clicked() {
                 actions.push(Action::Save);
             }
-            if changed && !doc.loaded.is_new() && ui.add_enabled(!busy, small(t("Undo the changes"))).clicked() {
+            if changed && !doc.loaded.is_new() && widgets::button(ui, !busy, widgets::Look::Small, t("Undo the changes")).clicked() {
                 doc.text = doc.saved_text.clone();
                 doc.value = doc.saved_value.clone();
                 doc.mode = if doc.value.is_some() { Mode::Form } else { Mode::Text };
@@ -572,7 +572,7 @@ fn editor(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut Vec
                     tf("This Octane UI version has {count} settings this file lacks: {list}", &[("count", &doc.missing.len().to_string()), ("list", &list)])
                 };
                 ui.label(RichText::new(text).size(12.0));
-                if ui.add_enabled(!busy && doc.mode == Mode::Form, small(t("Add them"))).on_disabled_hover_text(t("Switch to Settings first.")).clicked() {
+                if widgets::button(ui, !busy && doc.mode == Mode::Form, widgets::Look::Small, t("Add them")).on_disabled_hover_text(t("Switch to Settings first.")).clicked() {
                     if let (Some(example), Some(value)) = (doc.loaded.example.as_deref().and_then(|e| config::parse("x.example", e).ok()), doc.value.as_ref()) {
                         doc.value = Some(config::add_from_example(&example, value).0);
                         doc.check();

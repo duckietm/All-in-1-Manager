@@ -35,11 +35,21 @@ echo "kind=repo"
 echo "branch=$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)"
 echo "commit=$(git -c safe.directory="$d" -C "$d" log -1 --format='%h %cd %s' --date=short 2>/dev/null)"
 echo "changed=$(git -c safe.directory="$d" -C "$d" status --porcelain --untracked-files=no 2>/dev/null | wc -l)"
-timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet origin 2>/dev/null
-echo "behind=$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..@{u} 2>/dev/null || echo 0)""#;
+# A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+# branches. Only fetched from there; running the step (update) moves the clone itself.
+from=$(printf '%s' "$origin" | tr 'A-Z' 'a-z')
+case "${from%.git}" in
+{{Moved}}
+  *) from=origin ;;
+esac
+timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
+# Against the remote branch of the same name, ignoring case ("Dev" in the old repository, "dev" in the new one).
+up=$(git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" | head -1)
+if [ -n "$up" ]; then target="origin/$up"; else target='@{u}'; fi
+echo "behind=$(git -c safe.directory="$d" -C "$d" rev-list --count "HEAD..$target" 2>/dev/null || echo 0)""#;
 
 pub async fn inspect(server: &dyn Server, url: &str, target: &str) -> Result<CloneState> {
-    let script = fill(INSPECT, &[("dir", &shell_quote(target))]);
+    let script = fill(INSPECT, &[("dir", &shell_quote(target)), ("Moved", &moved_addresses())]);
     let result = server.run_as_root(&script).await?;
     let values = ScriptValues::parse(&result.output);
     let kind = match values.get("kind") {

@@ -1984,6 +1984,7 @@
   "No catalogue rip with this download": "Bu indirmeyle katalog kopyası yok",
   "No changes recorded yet.": "Henüz kaydedilmiş değişiklik yok.",
   "No countdown is running.": "Çalışan bir geri sayım yok.",
+  "No currency of this hotel": "Bu otelin para birimi değil",
   "No database on this server has an items_base table (looked for {database} first): install the emulator's database first.": "Bu sunucudaki hiçbir veritabanında items_base tablosu yok (önce {database} arandı): önce emülatörün veritabanını kurun.",
   "No default key.": "Varsayılan anahtar yok.",
   "No discount: every item is paid for.": "İndirim yok: her eşya ödenir.",

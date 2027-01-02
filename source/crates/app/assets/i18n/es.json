@@ -1984,6 +1984,7 @@
   "No catalogue rip with this download": "Sin copia del catálogo con esta descarga",
   "No changes recorded yet.": "Aún no hay cambios registrados.",
   "No countdown is running.": "No hay ninguna cuenta atrás en marcha.",
+  "No currency of this hotel": "No es una moneda de este hotel",
   "No database on this server has an items_base table (looked for {database} first): install the emulator's database first.": "Ninguna base de datos de este servidor tiene una tabla items_base (se buscó primero {database}): instala primero la base de datos del emulador.",
   "No default key.": "Sin clave predeterminada.",
   "No discount: every item is paid for.": "Sin descuento: se paga cada objeto.",

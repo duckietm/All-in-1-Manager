@@ -1984,6 +1984,7 @@
   "No catalogue rip with this download": "Tällä latauksella ei kopioida katalogia",
   "No changes recorded yet.": "Muutoksia ei ole vielä kirjattu.",
   "No countdown is running.": "Lähtölaskenta ei ole käynnissä.",
+  "No currency of this hotel": "Ei tämän hotellin valuutta",
   "No database on this server has an items_base table (looked for {database} first): install the emulator's database first.": "Millään tämän palvelimen tietokannalla ei ole items_base-taulua (ensin etsittiin {database}): asenna ensin emulaattorin tietokanta.",
   "No default key.": "Ei oletusavainta.",
   "No discount: every item is paid for.": "Ei alennusta: jokainen esine maksetaan.",

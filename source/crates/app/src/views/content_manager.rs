@@ -1336,6 +1336,7 @@ fn form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, kind: Kind, actions
     let busy = s.busy || s.session.is_none();
     let spec = kind.spec();
     let parent = parent_row(s, kind).cloned();
+    let currencies = currency_choices(s.settings.as_deref().unwrap_or_default());
     let table = s.table(kind);
     let Some(edit) = table.edit.as_mut() else {
         ui.add_space(20.0);
@@ -1358,7 +1359,7 @@ fn form(ui: &mut egui::Ui, palette: &Palette, s: &mut State, kind: Kind, actions
                 continue;
             }
             ui.label(RichText::new(t(field.label)).size(12.0).color(palette.muted));
-            field_editor(ui, kind, field, &mut edit.values[i]);
+            field_editor(ui, palette, kind, field, &mut edit.values[i], &currencies);
             ui.end_row();
         }
     });
@@ -1405,7 +1406,7 @@ fn next_number(spec: &TableSpec, rows: &[Row], row: &Row, column: &str, floor: i
     content_admin::next_number(rows.iter().filter(|r| same(r)).filter_map(|r| r.get(spec, column).trim().parse().ok()), floor)
 }
 
-fn field_editor(ui: &mut egui::Ui, kind: Kind, field: &Field, value: &mut String) {
+fn field_editor(ui: &mut egui::Ui, palette: &Palette, kind: Kind, field: &Field, value: &mut String, currencies: &[(i64, String)]) {
     match field.kind {
         FieldKind::Flag => {
             let mut on = value.trim() == "1";
@@ -1418,6 +1419,23 @@ fn field_editor(ui: &mut egui::Ui, kind: Kind, field: &Field, value: &mut String
                 for option in options {
                     ui.selectable_value(value, option.to_string(), *option);
                 }
+            });
+        }
+        // The currency of a reward, with its name beside the number and a list to choose from.
+        FieldKind::Int { .. } if field.column == "reward_type" => {
+            ui.horizontal(|ui| {
+                ui.add_sized([140.0, FIELD_HEIGHT], egui::TextEdit::singleline(value));
+                egui::ComboBox::from_id_salt(("content-currency", kind.index())).selected_text("").width(28.0).show_ui(ui, |ui| {
+                    for (number, name) in currencies {
+                        ui.selectable_value(value, number.to_string(), format!("{name}  ({number})"));
+                    }
+                });
+                let name = value.trim().parse::<i64>().ok().map(|number| currency_name(currencies, number));
+                match name {
+                    Some(Some(name)) => ui.label(RichText::new(name).size(12.5).strong()),
+                    Some(None) => ui.label(RichText::new(t("No currency of this hotel")).size(12.0).color(palette.warning_text)),
+                    None => ui.label(""),
+                };
             });
         }
         FieldKind::Int { .. } | FieldKind::OptInt { .. } => {
@@ -1629,6 +1647,22 @@ fn discounts(ui: &mut egui::Ui, palette: &Palette, s: &mut State, actions: &mut 
     }
 }
 
+/// The currencies a reward can be in: credits (-1 in Octane-Emulator), duckets (0), diamonds (5), then the other
+/// seasonal currencies the settings name (known once the Currencies tab loaded them), by number.
+fn currency_choices(settings: &[Setting]) -> Vec<(i64, String)> {
+    let mut list: Vec<(i64, String)> = vec![(-1, t("Credits").into()), (0, t("Duckets").into()), (5, t("Diamonds").into())];
+    let mut others: Vec<(i64, String)> = currency_names(settings).into_iter().filter(|(number, _)| !list.iter().any(|(n, _)| n == number)).collect();
+    others.sort();
+    others.dedup_by_key(|(number, _)| *number);
+    list.extend(others);
+    list
+}
+
+/// The name of currency `number`, or None when it is not one of `currencies`.
+fn currency_name(currencies: &[(i64, String)], number: i64) -> Option<&str> {
+    currencies.iter().find(|(n, _)| *n == number).map(|(_, name)| name.as_str())
+}
+
 /// The names the settings give currency types: `seasonal.currency.<name> = <type>`.
 fn currency_names(settings: &[Setting]) -> Vec<(i64, String)> {
     settings
@@ -1793,6 +1827,17 @@ mod tests {
             assert_eq!(content_admin::field_problem(field, "5"), None, "{}", spec.table);
             assert!(content_admin::field_problem(field, "-2").is_some(), "{}", spec.table);
         }
+    }
+
+    #[test]
+    fn a_reward_currency_reads_as_its_name() {
+        let setting = |key: &str, value: &str| Setting { key: key.into(), value: value.into(), comment: String::new() };
+        let choices = currency_choices(&[setting("seasonal.currency.pixel", "5"), setting("seasonal.currency.shell", "103")]);
+        assert_eq!(choices.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [-1, 0, 5, 103]);
+        assert_eq!(currency_name(&choices, -1), Some("Credits"));
+        assert_eq!(currency_name(&choices, 5), Some("Diamonds"));
+        assert_eq!(currency_name(&choices, 103), Some("shell"));
+        assert_eq!(currency_name(&choices, 7), None);
     }
 
     #[test]

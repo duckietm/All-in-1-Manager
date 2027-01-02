@@ -83,6 +83,18 @@ pub struct Facts {
     pub emulator_leftovers: Option<(u32, u64)>,
     /// Who draws photos (see crate::camera::CameraState).
     pub camera: crate::camera::CameraState,
+    /// Octane-Emulator's rcon.secret in config.ini. None without Octane-Emulator (or while Polaris still runs).
+    pub rcon: Option<RconState>,
+}
+
+/// Whether RCON asks for a secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RconState {
+    Set,
+    /// None: anything that reaches RCON may have the hotel do anything.
+    Missing,
+    /// None because Atom CMS, which sends none, is on the server.
+    AtomCms,
 }
 
 const SCRIPT: &str = r#"set +e
@@ -160,6 +172,12 @@ if [ -f {{Octane}}/scripts/sync-config.mjs ] && command -v node >/dev/null 2>&1;
   report=$(cd {{Octane}} && timeout 30 node scripts/sync-config.mjs 2>/dev/null)
   echo "octane_old_names=$(printf '%s\n' "$report" | sed -n 's/.*\[sync-config\] \([0-9][0-9]*\) old name(s) still read.*/\1/p' | head -1)"
 fi
+# RCON's secret, for Octane-Emulator (not while Polaris still runs): Atom CMS next to it sends none.
+if [ -f {{Emulator}}/config.ini ] && [ -x {{Emulator}}/{{Program}} ] && ! grep -qs 'jar-with-dependencies' {{Emulator}}/emulator; then
+  if [ -f {{AtomCms}}/artisan ]; then echo "rcon=atom"
+  elif grep -qsE '^[[:space:]]*rcon\.secret[[:space:]]*=[[:space:]]*[^[:space:]]' {{Emulator}}/config.ini; then echo "rcon=set"
+  else echo "rcon=none"; fi
+fi
 # What Clean up emulator folder would remove (its own listing, which changes nothing), in a subshell for its exits.
 leftovers=$( (
 {{Cleanup}}
@@ -180,6 +198,8 @@ pub fn script() -> String {
         .replace("{{Backups}}", &server_tools::backup_directory())
         .replace("{{Octane}}", &crate::octane::octane())
         .replace("{{FirewallWebCheck}}", &crate::harden::firewall_web_check())
+        .replace("{{Program}}", crate::emulator::PROGRAM)
+        .replace("{{AtomCms}}", &crate::server::shell_quote(&crate::atom_cms::directory()))
         .replace("{{Cleanup}}", &crate::emulator::cleanup_script(false))
         .replace("{{Camera}}", &crate::camera::state_script())
 }
@@ -233,6 +253,12 @@ pub fn parse(output: &str) -> Facts {
             Some((count.parse().ok()?, kb.parse().unwrap_or(0)))
         }),
         camera: crate::camera::CameraState::from_values(&v),
+        rcon: match v.get("rcon") {
+            Some("set") => Some(RconState::Set),
+            Some("none") => Some(RconState::Missing),
+            Some("atom") => Some(RconState::AtomCms),
+            _ => None,
+        },
     }
 }
 
@@ -253,6 +279,14 @@ pub fn emulator_directory() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rcon_secret_state() {
+        assert_eq!(parse("rcon=set\n").rcon, Some(RconState::Set));
+        assert_eq!(parse("rcon=none\n").rcon, Some(RconState::Missing));
+        assert_eq!(parse("rcon=atom\n").rcon, Some(RconState::AtomCms));
+        assert_eq!(parse("").rcon, None);
+    }
 
     #[test]
     fn leftovers_in_the_emulator_folder() {

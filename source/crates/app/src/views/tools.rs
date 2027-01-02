@@ -624,6 +624,7 @@ impl View for ToolsView {
                         Fix::CleanupEmulator => Tool::CleanupEmulator,
                         Fix::CameraUpload => Tool::CameraUpload,
                         Fix::CameraServer => Tool::CameraServer,
+                        Fix::RconSecret => Tool::RconSecret,
                     };
                     self.page = Page::Tools;
                     self.start_tool(tool, shared);

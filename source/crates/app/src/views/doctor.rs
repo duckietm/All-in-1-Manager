@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use aio_remote::doctor::{self, Facts, Service};
+use aio_remote::doctor::{self, Facts, RconState, Service};
 use aio_remote::schema_contract::{self, Found, NAMED_IN_A_LINE};
 use eframe::egui::{self, RichText};
 use parking_lot::Mutex;
@@ -33,6 +33,7 @@ pub enum Fix {
     CleanupEmulator,
     CameraUpload,
     CameraServer,
+    RconSecret,
 }
 
 impl Fix {
@@ -48,6 +49,7 @@ impl Fix {
             Fix::CleanupEmulator => t("Clean up emulator folder"),
             Fix::CameraUpload => t("Camera: browser draws"),
             Fix::CameraServer => t("Camera: server draws"),
+            Fix::RconSecret => t("Set RCON secret"),
         }
     }
 }
@@ -367,6 +369,22 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
             Some(Fix::CleanupEmulator),
         )),
         Some(_) => lines.push(line(Status::Ok, t("Emulator folder"), t("Holds only what Octane-Emulator uses.").into(), None)),
+        None => {}
+    }
+    match facts.rcon {
+        Some(RconState::Missing) => lines.push(line(
+            Status::Warning,
+            t("RCON"),
+            t("config.ini has no rcon.secret: any program that reaches the emulator's RCON port may have the hotel do anything (a hotel migrated from Polaris keeps its old config.ini). Set RCON secret adds one and gives Octane CMS the same.").into(),
+            Some(Fix::RconSecret),
+        )),
+        Some(RconState::Set) => lines.push(line(Status::Ok, t("RCON"), t("RCON asks for its secret (rcon.secret).").into(), None)),
+        Some(RconState::AtomCms) => lines.push(line(
+            Status::Ok,
+            t("RCON"),
+            t("No rcon.secret, because Atom CMS sends none; RCON only answers the addresses in rcon.allowed.").into(),
+            None,
+        )),
         None => {}
     }
     if let Some(camera) = camera_line(facts) {

@@ -129,6 +129,7 @@ pub async fn perform(tool: Tool, job: &Job) -> Result<()> {
         Tool::CameraUpload => camera(job, CameraMode::Upload).await,
         Tool::CameraServer => camera(job, CameraMode::Server).await,
         Tool::FixVisitorIps => fix_visitor_ips(job).await,
+        Tool::RconSecret => rcon_secret(job).await,
         Tool::FirewallRules => firewall_rules(job).await,
         Tool::EnableFirewall => enable_firewall(job).await,
         Tool::DisableFirewall => disable_firewall(job).await,
@@ -170,6 +171,51 @@ async fn restart_emulator(job: &Job) -> Result<()> {
     server_tools::restart_emulator(job.server(), &log).await?;
     run.done(t("loaded"));
     run.result(ResultKind::Success, t("The emulator is running again"), t("It has loaded; players can log in again."));
+    Ok(())
+}
+
+/// Tools → Set RCON secret: rcon.secret in config.ini when it has none, the same for Octane CMS, and a restart of
+/// the emulator so it reads it.
+async fn rcon_secret(job: &Job) -> Result<()> {
+    if !job
+        .confirm(
+            t("Set the RCON secret?"),
+            t("Without rcon.secret, any program that reaches the emulator's RCON port may have the hotel do anything. A long random secret goes into the emulator's config.ini (a backup is made) and Octane CMS gets the same, so it keeps working. The emulator then restarts to read it: everyone in the hotel is disconnected until it has loaded again. A secret that is already there stays."),
+            t("Set the RCON secret"),
+        )
+        .await
+    {
+        return Ok(());
+    }
+    let server = job.server();
+    let run = job.start_run(&[n("rcon.secret and Octane CMS"), n("Restart the emulator")]);
+    let log = run.logger();
+    match emulator::set_rcon_secret(server, &log).await? {
+        emulator::RconSecret::AtomCms => {
+            run.done(t("not set"));
+            run.done(t("not needed"));
+            run.result(
+                ResultKind::Warning,
+                t("No RCON secret next to Atom CMS"),
+                t("Atom CMS sends no RCON secret, so with one the emulator would refuse its RCON (badges, currency, alerts). RCON stays on 127.0.0.1 and only answers the addresses in rcon.allowed."),
+            );
+        }
+        emulator::RconSecret::AlreadySet => {
+            run.done(t("already set"));
+            run.done(t("not needed"));
+            run.result(ResultKind::Success, t("RCON already has a secret"), t("It stays as it is; Octane CMS sends the same one."));
+        }
+        emulator::RconSecret::Set => {
+            run.done(t("set"));
+            server_tools::restart_emulator(server, &log).await?;
+            run.done(t("loaded"));
+            run.result(
+                ResultKind::Success,
+                t("RCON has a secret"),
+                t("The emulator only does what RCON asks when the request comes with it; Octane CMS sends the same one. Players can log in again."),
+            );
+        }
+    }
     Ok(())
 }
 

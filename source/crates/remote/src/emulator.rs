@@ -989,6 +989,30 @@ pub async fn install_in(server: &dyn Server, source: EmulatorSource, directory: 
     Ok(Installed { version: values.or_empty("VERSION").to_string(), changed: values.yes("CHANGED") })
 }
 
+/// Octane CMS sends RCON requests with RCON_SECRET: the same as the emulator's rcon.secret, set (and the service
+/// restarted) when it differs. Needs $d (the emulator folder) and $work (a scratch folder).
+const SECRET_TO_CMS: &str = r#"# RCON's secret: Octane CMS has to send the same one, also when the emulator got it after the CMS was set up.
+secret=$(grep -sE '^rcon.secret=' "$d/config.ini" | head -1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+if [ -n "$secret" ]; then
+  echo "  rcon.secret is set (the website has to send the same one)"
+  cmsenv={{OctaneCms}}/.env
+  case "$secret" in *"'"*) val="\"$secret\"" ;; *) val="'$secret'" ;; esac
+  if [ -f "$cmsenv" ] && ! grep -qxF "RCON_SECRET=$val" "$cmsenv"; then
+    if grep -q '^RCON_SECRET=' "$cmsenv"; then
+      KEY=RCON_SECRET VALUE="$val" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' "$cmsenv" > "$work/cms.env"
+      cat "$work/cms.env" > "$cmsenv"
+    else
+      printf 'RCON_SECRET=%s\n' "$val" >> "$cmsenv"
+    fi
+    echo "  $cmsenv: RCON_SECRET is now the emulator's"
+    systemctl try-restart {{OctaneCmsService}} 2>/dev/null || true
+  fi
+fi"#;
+
+fn secret_to_cms(cms: &str) -> String {
+    fill(SECRET_TO_CMS, &[("OctaneCms", &crate::server::shell_quote(cms)), ("OctaneCmsService", crate::octane_cms::SERVICE)])
+}
+
 const CONFIGURE: &str = r#"umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -1034,23 +1058,7 @@ awk -F'=' '
 ' "$work/overrides" "$base" "$base" > "$work/config.ini"
 install -m 0640 -o {{Account}} -g www-data "$work/config.ini" "$d/config.ini"
 grep -E '^db\.(hostname|port|database|username|params|ssl\.mode)=' "$d/config.ini" | sed 's/^/  /'
-# RCON's secret: Octane CMS has to send the same one, also when the emulator got it after the CMS was set up.
-secret=$(grep -sE '^rcon.secret=' "$d/config.ini" | head -1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-if [ -n "$secret" ]; then
-  echo "  rcon.secret is set (the website has to send the same one)"
-  cmsenv={{OctaneCms}}/.env
-  case "$secret" in *"'"*) val="\"$secret\"" ;; *) val="'$secret'" ;; esac
-  if [ -f "$cmsenv" ] && ! grep -qxF "RCON_SECRET=$val" "$cmsenv"; then
-    if grep -q '^RCON_SECRET=' "$cmsenv"; then
-      KEY=RCON_SECRET VALUE="$val" awk 'index($0, ENVIRON["KEY"] "=") == 1 { print ENVIRON["KEY"] "=" ENVIRON["VALUE"]; next } { print }' "$cmsenv" > "$work/cms.env"
-      cat "$work/cms.env" > "$cmsenv"
-    else
-      printf 'RCON_SECRET=%s\n' "$val" >> "$cmsenv"
-    fi
-    echo "  $cmsenv: RCON_SECRET is now the emulator's"
-    systemctl try-restart {{OctaneCmsService}} 2>/dev/null || true
-  fi
-fi
+{{SecretToCms}}
 
 echo "> Writing the start script $d/emulator"
 cat > "$d/emulator" <<'START'
@@ -1157,13 +1165,80 @@ pub async fn configure(server: &dyn Server, credentials: Option<&DatabaseCredent
             ("LogDirectory", &log_directory()),
             ("Program", PROGRAM),
             ("AtomCms", &crate::server::shell_quote(&crate::atom_cms::directory())),
-            ("OctaneCms", &crate::server::shell_quote(crate::octane_cms::directory())),
-            ("OctaneCmsService", crate::octane_cms::SERVICE),
+            ("SecretToCms", &secret_to_cms(crate::octane_cms::directory())),
             ("EmulatorUser", &user),
             ("Database", &database),
         ],
     );
     script::run(server, &script::with_prelude(&body), log, "Configuring the emulator failed", Some(&stdin)).await
+}
+
+/// What [`set_rcon_secret`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RconSecret {
+    /// config.ini had none: a new one is in it, and in Octane CMS. The emulator reads it at its next start.
+    Set,
+    /// config.ini had one already: Octane CMS got the same, when it differed.
+    AlreadySet,
+    /// Atom CMS is on this server: it sends no secret (its RCON service has none), so none is set.
+    AtomCms,
+}
+
+const SET_RCON_SECRET: &str = r#"umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+d={{Directory}}
+ini="$d/config.ini"
+[ -f "$ini" ] || fail "$ini is missing: run the Emulator step first."
+if [ -f {{AtomCms}}/artisan ]; then
+  echo "  Atom CMS is on this server and sends no RCON secret: with one, the emulator would refuse its RCON."
+  echo "RCON=atom"
+  exit 0
+fi
+IFS= read -r new
+secret=$(grep -sE '^rcon.secret=' "$ini" | head -1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+if [ -n "$secret" ]; then
+  echo "  $ini has an rcon.secret already: it stays"
+  echo "RCON=kept"
+else
+  cp -p "$ini" "$ini.bak-$(date +%Y%m%d-%H%M%S)"
+  # The empty line of the key, else the commented-out one of the example, else a new line at the end.
+  VALUE="$new" awk '
+    !done && /^[ \t]*rcon\.secret[ \t]*=/ { print "rcon.secret=" ENVIRON["VALUE"]; done = 1; next }
+    { print }
+    END { if (!done) print "__ADD__" }' "$ini" > "$work/config.ini"
+  if grep -qx '__ADD__' "$work/config.ini"; then
+    sed -i '/^__ADD__$/d' "$work/config.ini"
+    VALUE="$new" awk '!done && /^#[ \t]*rcon\.secret[ \t]*=/ { print "rcon.secret=" ENVIRON["VALUE"]; done = 1; next } { print }
+      END { if (!done) print "rcon.secret=" ENVIRON["VALUE"] }' "$work/config.ini" > "$work/config2.ini"
+    mv "$work/config2.ini" "$work/config.ini"
+  fi
+  cat "$work/config.ini" > "$ini"
+  echo "> rcon.secret set in $ini (a backup was made): RCON requests have to come with it"
+  echo "RCON=set"
+fi
+{{SecretToCms}}"#;
+
+/// The script of [`set_rcon_secret`] for these folders.
+fn rcon_secret_script(emulator: &str, atom_cms: &str, octane_cms: &str) -> String {
+    fill(
+        SET_RCON_SECRET,
+        &[("Directory", &crate::server::shell_quote(emulator)), ("AtomCms", &crate::server::shell_quote(atom_cms)), ("SecretToCms", &secret_to_cms(octane_cms))],
+    )
+}
+
+/// Gives RCON a secret: a new long random `rcon.secret` in config.ini when it has none (Octane-Emulator warns that
+/// anything reaching RCON may then do anything), and the same as Octane CMS' RCON_SECRET. The emulator still has to
+/// restart to read it. Left alone next to Atom CMS, which sends no secret.
+pub async fn set_rcon_secret(server: &dyn Server, log: Log<'_>) -> Result<RconSecret> {
+    let body = rcon_secret_script(&directory(), &crate::atom_cms::directory(), crate::octane_cms::directory());
+    let stdin = format!("{}{}\n", aio_core::credentials::new_password(), aio_core::credentials::new_password());
+    let values = script::run_capturing(server, &script::with_prelude(&body), log, "Setting the RCON secret failed", &["RCON"], Some(&stdin)).await?;
+    Ok(match values.or_empty("RCON") {
+        "set" => RconSecret::Set,
+        "atom" => RconSecret::AtomCms,
+        _ => RconSecret::AlreadySet,
+    })
 }
 
 const NEW_SETTINGS: &str = r#"ini={{Directory}}/config.ini
@@ -1381,6 +1456,66 @@ mod tests {
         assert_eq!(paths, [".git", "Database", "Emulator/emulator.polaris", "Emulator/pom.xml", "Emulator/src", "Emulator/target", "README.md"]);
         assert_eq!(found.stopped, None);
         assert_eq!(found.archive, None);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn rcon_secret_run(root: &std::path::Path, ini: &str, env: Option<&str>) -> (String, String, Option<String>) {
+        let (emu, cms) = (root.join("emu"), root.join("cms"));
+        std::fs::create_dir_all(&emu).unwrap();
+        std::fs::write(emu.join("config.ini"), ini).unwrap();
+        if let Some(env) = env {
+            std::fs::create_dir_all(&cms).unwrap();
+            std::fs::write(cms.join(".env"), env).unwrap();
+        }
+        let script = format!(
+            "fail() {{ echo \"FAIL $*\"; exit 1; }}\n{}",
+            rcon_secret_script(&emu.display().to_string(), &root.join("atom").display().to_string(), &cms.display().to_string())
+        );
+        let mut child = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(b"NewSecret123456789012345678901234\n").unwrap();
+        let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+        let ini = std::fs::read_to_string(emu.join("config.ini")).unwrap();
+        let env = std::fs::read_to_string(cms.join(".env")).ok();
+        (out, ini, env)
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn rcon_gets_a_secret_in_config_ini_and_octane_cms() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("db.port=3306\n", "db.port=3306\nrcon.secret=NewSecret"),
+            ("a=1\n#rcon.secret=\nb=2\n", "a=1\nrcon.secret=NewSecret"),
+            ("rcon.secret=\n#rcon.secret=\n", "rcon.secret=NewSecret123456789012345678901234\n#rcon.secret=\n"),
+        ];
+        for (i, (before, after)) in cases.iter().enumerate() {
+            let root = dir.path().join(i.to_string());
+            let (out, ini, env) = rcon_secret_run(&root, before, Some("PORT=3000\nRCON_SECRET=''\n"));
+            assert!(out.contains("RCON=set"), "{out}");
+            assert!(ini.starts_with(after), "{ini}");
+            assert_eq!(ini.matches("rcon.secret=NewSecret").count(), 1, "{ini}");
+            assert_eq!(env.as_deref(), Some("PORT=3000\nRCON_SECRET='NewSecret123456789012345678901234'\n"));
+            assert_eq!(std::fs::read_dir(root.join("emu")).unwrap().count(), 2, "config.ini and its backup");
+        }
+        // A secret that is there stays; the CMS gets it.
+        let (out, ini, env) = rcon_secret_run(&dir.path().join("kept"), "rcon.secret=Old\n", Some("RCON_SECRET=''\n"));
+        assert!(out.contains("RCON=kept"), "{out}");
+        assert_eq!(ini, "rcon.secret=Old\n");
+        assert_eq!(env.as_deref(), Some("RCON_SECRET='Old'\n"));
+        // Next to Atom CMS nothing is set.
+        let root = dir.path().join("atom");
+        std::fs::create_dir_all(root.join("atom")).unwrap();
+        std::fs::write(root.join("atom/artisan"), "").unwrap();
+        let (out, ini, _) = rcon_secret_run(&root, "a=1\n", None);
+        assert!(out.contains("RCON=atom"), "{out}");
+        assert_eq!(ini, "a=1\n");
     }
 
     #[test]

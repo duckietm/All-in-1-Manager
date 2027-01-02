@@ -54,6 +54,7 @@ enum Tool {
     RestartTraefik,
     RestartAll,
     CleanupEmulator,
+    RconSecret,
     CameraUpload,
     CameraServer,
     FixVisitorIps,
@@ -95,6 +96,7 @@ impl Tool {
             Tool::RestartTraefik => (n("Restart Traefik"), n("The Docker container on 80/443"), Icon::Swap),
             Tool::RestartAll => (n("Restart all"), n("MariaDB, emulator, NGINX, Traefik"), Icon::Play),
             Tool::CleanupEmulator => (n("Clean up emulator folder"), n("Polaris' leftovers and other stray files out, packed in an archive in /root first"), Icon::Folder),
+            Tool::RconSecret => (n("Set RCON secret"), n("rcon.secret for the emulator and the same for Octane CMS, so only they can use RCON"), Icon::Key),
             Tool::CameraUpload => (n("Camera: browser draws"), n("Photos drawn in the player's browser and uploaded (camera.render.mode upload)"), Icon::Image),
             Tool::CameraServer => (n("Camera: server draws"), n("The emulator draws photos from the room, with the gamedata's bundles (camera.render.mode server)"), Icon::Server),
             Tool::FixVisitorIps => (n("Fix visitor IPs"), n("The players' real IP behind Cloudflare: Traefik, NGINX and the emulator"), Icon::Globe),
@@ -147,7 +149,7 @@ impl Tool {
 /// The sections of the page, in order.
 const SECTIONS: [(&str, &[Tool]); 9] = [
     (n("Status"), &[Tool::HealthCheck, Tool::ServerStatus, Tool::EmulatorMonitor, Tool::Terminal]),
-    (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll, Tool::CleanupEmulator]),
+    (n("Services"), &[Tool::RestartEmulator, Tool::RestartMariaDb, Tool::RestartNginx, Tool::RestartTraefik, Tool::RestartAll, Tool::CleanupEmulator, Tool::RconSecret]),
     (n("Visitors"), &[Tool::FixVisitorIps]),
     (n("Camera"), &[Tool::CameraUpload, Tool::CameraServer]),
     (n("Firewall"), &[Tool::FirewallRules, Tool::EnableFirewall, Tool::DisableFirewall]),

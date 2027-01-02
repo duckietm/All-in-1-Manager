@@ -415,7 +415,14 @@ pub fn parse_versions(output: &str) -> Vec<RepositoryVersion> {
 
 const UPDATE_BLOCK: &str = r#"d={{Directory}}
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+{{Moved}}
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want={{want}}
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
@@ -424,6 +431,18 @@ if [ -d "$d/.git" ]; then
   echo "repo{{i}} $(git -c safe.directory="$d" -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)|$ref|$(git -c safe.directory="$d" -C "$d" rev-list --count HEAD..$target 2>/dev/null || echo 0)|$(git -c safe.directory="$d" -C "$d" log -1 --format='%h|%cd|%s' --date=format:'%Y-%m-%d %H:%M' $target 2>/dev/null)"
   echo "head{{i}} $(git -c safe.directory="$d" -C "$d" log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M' HEAD 2>/dev/null)"
 fi"#;
+
+/// The case lines of [`UPDATE_BLOCK`] that fetch a clone of a repository that moved from its new address.
+fn moved_addresses() -> String {
+    aio_core::settings::MOVED_REPOSITORIES
+        .iter()
+        .map(|(old, new)| {
+            let old = old.to_lowercase();
+            format!("    *github.com/{old}|*github.com:{old}) from=https://github.com/{new}.git ;;")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// The command [`updates`] runs with these settings.
 /// The blocks at the same time (each waits on the network: git fetch, Docker Hub), their output in their own order.
@@ -446,7 +465,7 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
         .enumerate()
         .map(|(i, r)| {
             let want = shell_quote(&r.2.map(|github| settings.branch_for(github)).unwrap_or_default());
-            let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want)]);
+            let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want), ("Moved", &moved_addresses())]);
             if i == 0 {
                 let dev = fill(DEV_UPDATE_BLOCK, &[("Source", &emulator::source_directory()), ("Branch", emulator::DEV_BRANCH)]);
                 fill(
@@ -954,6 +973,19 @@ octanecms 0.9.1\n";
         // 0.35 s for three subshells, and the run that spent 0.95 s had in fact run the blocks at once.
         let (_, one_by_one) = run(blocks.join("\n"));
         assert!(at_once < one_by_one - 0.25, "at once ({at_once:.2} s), one after the other ({one_by_one:.2} s)");
+    }
+
+    #[test]
+    fn a_clone_of_a_moved_repository_is_checked_at_its_new_address() {
+        let script = updates_script(&InstallerSettings::default());
+        if let Some(path) = std::env::var_os("AIO_PRINT_UPDATES") {
+            std::fs::write(path, &script).unwrap();
+        }
+        let octane = script.find(&format!("d={}\n", octane::octane())).expect("the Octane UI block");
+        let block = &script[octane..];
+        let moved = block.find("from=https://github.com/Octane-Emulator/Octane-UI.git").expect("the new address");
+        assert!(moved < block.find("fetch --quiet --prune \"$from\"").unwrap(), "fetched from the new address");
+        assert!(!script.contains("remote set-url"), "the check leaves the clone's address to the update");
     }
 
     #[test]

@@ -26,7 +26,15 @@ fi ;;
   *)
 d=/var/www/emulator
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+    *github.com/duckietm/octane|*github.com:duckietm/octane) from=https://github.com/Octane-Emulator/Octane-UI.git ;;
+    *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) from=https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want='main'
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
@@ -40,7 +48,15 @@ esac
 (
 d=/var/www/Octane-UI
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+    *github.com/duckietm/octane|*github.com:duckietm/octane) from=https://github.com/Octane-Emulator/Octane-UI.git ;;
+    *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) from=https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want='main'
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
@@ -53,7 +69,15 @@ fi
 (
 d=/var/www/Octane-Renderer
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+    *github.com/duckietm/octane|*github.com:duckietm/octane) from=https://github.com/Octane-Emulator/Octane-UI.git ;;
+    *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) from=https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want='main'
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
@@ -66,7 +90,15 @@ fi
 (
 d=/var/www/octane-cms
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+    *github.com/duckietm/octane|*github.com:duckietm/octane) from=https://github.com/Octane-Emulator/Octane-UI.git ;;
+    *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) from=https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want='main'
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)
@@ -79,7 +111,15 @@ fi
 (
 d=/var/www/atomcms
 if [ -d "$d/.git" ]; then
-  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune origin 2>/dev/null
+  # A clone of a repository that moved is checked against its new address: the old one still answers, with its old
+  # branches. Only fetched from there; the update moves the clone itself (git_clone::update).
+  o=$(git -c safe.directory="$d" -C "$d" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+  case "${o%.git}" in
+    *github.com/duckietm/octane|*github.com:duckietm/octane) from=https://github.com/Octane-Emulator/Octane-UI.git ;;
+    *github.com/duckietm/octane-renderer|*github.com:duckietm/octane-renderer) from=https://github.com/Octane-Emulator/Octane-Renderer.git ;;
+    *) from=origin ;;
+  esac
+  timeout 30 git -c safe.directory="$d" -C "$d" fetch --quiet --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null
   want=''
   # The chosen branch as the remote really writes it ("dev" there, "Dev" in another repository).
   ref=$([ -n "$want" ] && git -c safe.directory="$d" -C "$d" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$want" | head -1)

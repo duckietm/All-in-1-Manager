@@ -79,6 +79,12 @@ pub struct Found {
     pub hotel: BTreeMap<String, BTreeSet<String>>,
     /// Every table this emulator's own migrations create, drop or rename, lowercase: what Polaris has ever owned.
     pub migration_tables: BTreeSet<String>,
+    /// Of those, the ones whose last statement in the migrations drops them or renames them away: what the emulator
+    /// itself removes.
+    pub dropped_tables: BTreeSet<String>,
+    /// Octane-Emulator (not a Polaris jar): it drops the old wide `permissions` table itself once the migrations have
+    /// taken it apart, so its contract's `permissions` is no table the hotel needs.
+    pub octane: bool,
     /// Why there is nothing to compare, when the script could say.
     pub note: Option<String>,
 }
@@ -97,6 +103,9 @@ impl Found {
         }
         let mut gaps = Vec::new();
         for (table, columns) in &contract.tables {
+            if self.octane && table == OCTANE_DROPS {
+                continue;
+            }
             match self.hotel.get(table) {
                 None => gaps.push(Gap { table: table.clone(), missing_columns: Vec::new(), table_missing: true }),
                 Some(have) => {
@@ -111,20 +120,24 @@ impl Found {
         gaps
     }
 
-    /// Tables the database still has that this emulator's own migrations made and it no longer reads.
+    /// Tables the database still has that this emulator's own migrations remove, and it does not read.
     ///
-    /// A name gets here only when a CREATE, DROP or RENAME in Polaris' own migrations names it, so a CMS' tables in
-    /// the same hotel database - AtomCMS' website_* among them - are never named, however many of them the contract
-    /// leaves out. Two things put a table here: its removal is still waiting for the restart that runs the
-    /// migration, or a migration stopped halfway and left a table it builds in passing behind.
+    /// A name gets here only when the last CREATE, DROP or RENAME naming it in the emulator's own migrations drops
+    /// it or renames it away, so a CMS' tables in the same hotel database - AtomCMS' website_* among them - are never
+    /// named, and neither is a table a newer migration made that the (older) contract does not list yet. Two things
+    /// put a table here: its removal is still waiting for the restart that runs the migration, or a migration stopped
+    /// halfway and left a table it builds in passing behind.
     pub fn retired(&self) -> Vec<String> {
         let Some(contract) = &self.contract else { return Vec::new() };
         if self.hotel.is_empty() || self.migration_tables.is_empty() {
             return Vec::new();
         }
-        self.hotel.keys().filter(|t| self.migration_tables.contains(*t) && !contract.tables.contains_key(*t)).cloned().collect()
+        self.hotel.keys().filter(|t| self.dropped_tables.contains(*t) && !contract.tables.contains_key(*t)).cloned().collect()
     }
 }
+
+/// The table Octane-Emulator's contract still lists but the emulator drops itself (see [`Found::octane`]).
+const OCTANE_DROPS: &str = "permissions";
 
 /// The statements whose table this emulator owns. ALTER is left out on purpose: it never introduces a table, and
 /// what this set is for is the tables the migrations themselves made or removed.
@@ -134,8 +147,35 @@ const OWNING_VERBS: [&str; 3] = ["create", "drop", "rename"];
 /// already cut off; a line whose first word is another verb names nothing here, so a sentence inside a /* */
 /// comment cannot invent a table. A CREATE or DROP gives its first name only, a RENAME every name it holds.
 pub fn tables_named(lines: &str) -> BTreeSet<String> {
-    let mut tables = BTreeSet::new();
+    statements(lines).into_iter().flat_map(|(_, names)| names).collect()
+}
+
+/// The tables whose last statement, in the order the migrations run, drops them or renames them away.
+pub fn tables_dropped(lines: &str) -> BTreeSet<String> {
+    let mut gone = BTreeSet::new();
+    for (verb, names) in statements(lines) {
+        match verb.as_str() {
+            "create" => names.iter().for_each(|n| _ = gone.remove(n)),
+            "drop" => gone.extend(names),
+            // RENAME TABLE a TO b, c TO d: the first of each pair goes, the second comes.
+            _ => {
+                for pair in names.chunks(2) {
+                    gone.insert(pair[0].clone());
+                    if let Some(to) = pair.get(1) {
+                        gone.remove(to);
+                    }
+                }
+            }
+        }
+    }
+    gone
+}
+
+/// Each owning statement's verb and the tables it names, in order.
+fn statements(lines: &str) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
     for line in lines.lines() {
+        let mut tables = Vec::new();
         let mut words = line.split_whitespace();
         let verb = words.next().unwrap_or_default().to_lowercase();
         if !OWNING_VERBS.contains(&verb.as_str()) {
@@ -154,13 +194,16 @@ pub fn tables_named(lines: &str) -> BTreeSet<String> {
             if ["table", "if", "not", "exists", "to", "temporary", "or", "replace", "like", "as", "select"].contains(&name.as_str()) {
                 continue;
             }
-            tables.insert(name);
+            tables.push(name);
             if only_first || column_list_starts {
                 break;
             }
         }
+        if !tables.is_empty() {
+            found.push((verb, tables));
+        }
     }
-    tables
+    found
 }
 
 /// The marker that ends a block of the script's output. It cannot appear in the JSON or in a column name.
@@ -173,6 +216,7 @@ jar=
 octane=
 if [ -x "$d/{{Program}}" ] && ! grep -qs 'jar-with-dependencies' "$d/emulator"; then
   octane=yes
+  echo "emulator=octane"
   # Octane-Emulator: the copy of its contract that the install keeps beside it.
   echo "jar=$d/{{Program}} ($(head -1 "$d/{{SourceFile}}" 2>/dev/null))"
   s="$d/{{SchemaFolder}}"
@@ -252,6 +296,7 @@ pub fn parse(output: &str) -> Found {
         jar: values.string("jar").filter(|j| !j.is_empty()),
         database: values.string("database").filter(|d| !d.is_empty()),
         note: values.string("note").filter(|n| !n.is_empty()),
+        octane: values.string("emulator").as_deref() == Some("octane"),
         ..Found::default()
     };
     for (name, body) in blocks {
@@ -270,7 +315,10 @@ pub fn parse(output: &str) -> Found {
                     found.hotel.entry(table.to_lowercase()).or_default().insert(column.to_lowercase());
                 }
             }
-            "statements" => found.migration_tables = tables_named(&body),
+            "statements" => {
+                found.migration_tables = tables_named(&body);
+                found.dropped_tables = tables_dropped(&body);
+            }
             _ => {}
         }
     }
@@ -333,7 +381,7 @@ mod tests {
     #[test]
     fn octane_emulators_kept_copy_is_compared_like_a_jar() {
         let output = format!(
-            "database=hotel\njar=/var/www/emulator/Emulator/octane-emulator (release v1.00)\ncontract\n{CONTRACT}\n{END}\nstatements\nCREATE TABLE `users` (\nCREATE TABLE IF NOT EXISTS `old_table` (\n{END}\ncolumns\nusers.id\nusers.username\nold_table.id\n{END}\n"
+            "database=hotel\nemulator=octane\njar=/var/www/emulator/Emulator/octane-emulator (release v1.00)\ncontract\n{CONTRACT}\n{END}\nstatements\nCREATE TABLE `users` (\nCREATE TABLE IF NOT EXISTS `old_table` (\nDROP TABLE IF EXISTS `old_table`;\n{END}\ncolumns\nusers.id\nusers.username\nold_table.id\n{END}\n"
         );
         let found = parse(&output);
         assert_eq!(found.jar.as_deref(), Some("/var/www/emulator/Emulator/octane-emulator (release v1.00)"));
@@ -486,10 +534,40 @@ mod tests {
                 ("website_settings".to_string(), BTreeSet::from(["id".to_string()])),
             ]),
             migration_tables: BTreeSet::from(["users".to_string(), "pet_foods".to_string()]),
+            dropped_tables: BTreeSet::from(["pet_foods".to_string()]),
             ..Found::default()
         };
         // website_settings is AtomCMS', in the same database and in no migration of Polaris': it stays out of this.
         assert_eq!(found.retired(), vec!["pet_foods".to_string()]);
+    }
+
+    #[test]
+    fn a_table_is_retired_only_when_the_migrations_last_drop_it() {
+        let gone = tables_dropped(
+            "DROP TABLE IF EXISTS `bots`;\nCREATE TABLE `bots` (\nCREATE TABLE `tmp_copy` (\nCREATE TABLE IF NOT EXISTS `users_reserved_names` (\nDROP TABLE `tmp_copy`;\nRENAME TABLE `groups_items` TO `guilds_elements`;",
+        );
+        assert_eq!(gone.iter().map(String::as_str).collect::<Vec<_>>(), ["groups_items", "tmp_copy"]);
+        // A table a newer migration made, that the older contract does not list yet, is read all the same.
+        let found = Found {
+            contract: Some(Contract::parse(r#"{"schemaVersion":1,"tables":{"users":["id"]}}"#).unwrap()),
+            hotel: BTreeMap::from([
+                ("users".to_string(), BTreeSet::from(["id".to_string()])),
+                ("users_reserved_names".to_string(), BTreeSet::from(["id".to_string()])),
+                ("tmp_copy".to_string(), BTreeSet::from(["id".to_string()])),
+            ]),
+            migration_tables: BTreeSet::from(["users".to_string(), "users_reserved_names".to_string(), "tmp_copy".to_string()]),
+            dropped_tables: gone,
+            ..Found::default()
+        };
+        assert_eq!(found.retired(), ["tmp_copy"]);
+    }
+
+    #[test]
+    fn octane_emulator_does_not_need_the_old_permissions_table() {
+        let contract = r#"{"schemaVersion":1,"tables":{"users":["id"],"permissions":["id","rank_name"]}}"#;
+        let output = |emulator: &str| format!("database=hotel\n{emulator}contract\n{contract}\n{END}\ncolumns\nusers.id\n{END}\n");
+        assert!(parse(&output("emulator=octane\n")).gaps().is_empty());
+        assert_eq!(parse(&output("")).gaps().len(), 1, "a Polaris jar still reads it");
     }
 
     #[test]

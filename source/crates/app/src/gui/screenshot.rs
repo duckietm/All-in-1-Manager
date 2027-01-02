@@ -15,8 +15,8 @@ fn var(name: &str) -> Option<String> {
 }
 
 /// What the health check finds on the screenshot server: a stopped emulator, a certificate close to its end, an old
-/// backup and security updates; the rest is fine.
-const DOCTOR_SAMPLE: &str = "emulator=failed\nemulator_port=\nmariadb=active\nnginx=active\nphp=active\ndocker=active\n\
+/// backup, security updates, no RCON secret and Polaris' files left in the emulator folder; the rest is fine.
+const DOCTOR_SAMPLE: &str = "emulator=failed\nrcon=none\nleftovers=3 61440\nemulator_port=\nmariadb=active\nnginx=active\nphp=active\ndocker=active\n\
 traefik=true\ncrowdsec=true\nfail2ban=missing\nhotel=200\ndisk_used=46\ndisk_free=41231686041\nmem_total=8331239424\n\
 mem_available=3123345408\nload=0.62\ncores=4\nhttps=hotel.example.com\ncert_days=12\nbackup_age=9\nupdates=14\n\
 security=3\nreboot=\nufw_installed=yes\nufw=yes\nntp=yes\nmachine=x86_64\n\

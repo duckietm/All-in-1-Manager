@@ -81,6 +81,21 @@ pub fn same_repository(origin: Option<&str>, url: &str) -> bool {
     origin.is_some_and(|origin| moved(normalize(origin)) == moved(normalize(url)))
 }
 
+/// The case lines that set $from to the new address of a clone of a repository that moved (the old repositories
+/// still answer, with their old branches), for a script that only fetches: `case "${o%.git}" in` with $o the
+/// origin in lower case, these lines, then `*) from=origin ;;` and `esac`. The clone's own address is moved by
+/// [`update`].
+pub(crate) fn moved_addresses() -> String {
+    aio_core::settings::MOVED_REPOSITORIES
+        .iter()
+        .map(|(old, new)| {
+            let old = old.to_lowercase();
+            format!("    *github.com/{old}|*github.com:{old}) from=https://github.com/{new}.git ;;")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Points a clone of a repository that moved (see `MOVED_REPOSITORIES`) at its new address, before it is fetched.
 fn moved_origin_script() -> String {
     // moved=yes, and whether HEAD is on a branch of the old remote (no commits made only here), for the pull below.

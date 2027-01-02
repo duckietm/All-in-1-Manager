@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 
 use crate::script::fill;
 use crate::server::{shell_quote, Result, Server};
-use crate::{atom_cms, crowdsec, emulator, gitea, octane, octane_cms};
+use crate::{atom_cms, crowdsec, emulator, git_clone, gitea, octane, octane_cms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskUsage {
@@ -432,18 +432,6 @@ if [ -d "$d/.git" ]; then
   echo "head{{i}} $(git -c safe.directory="$d" -C "$d" log -1 --format='%h  %cd  %s' --date=format:'%Y-%m-%d %H:%M' HEAD 2>/dev/null)"
 fi"#;
 
-/// The case lines of [`UPDATE_BLOCK`] that fetch a clone of a repository that moved from its new address.
-fn moved_addresses() -> String {
-    aio_core::settings::MOVED_REPOSITORIES
-        .iter()
-        .map(|(old, new)| {
-            let old = old.to_lowercase();
-            format!("    *github.com/{old}|*github.com:{old}) from=https://github.com/{new}.git ;;")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// The command [`updates`] runs with these settings.
 /// The blocks at the same time (each waits on the network: git fetch, Docker Hub), their output in their own order.
 fn in_parallel(blocks: &[String]) -> String {
@@ -465,7 +453,7 @@ pub fn updates_script(settings: &InstallerSettings) -> String {
         .enumerate()
         .map(|(i, r)| {
             let want = shell_quote(&r.2.map(|github| settings.branch_for(github)).unwrap_or_default());
-            let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want), ("Moved", &moved_addresses())]);
+            let block = fill(UPDATE_BLOCK, &[("Directory", &r.1), ("i", &i.to_string()), ("want", &want), ("Moved", &git_clone::moved_addresses())]);
             if i == 0 {
                 let dev = fill(DEV_UPDATE_BLOCK, &[("Source", &emulator::source_directory()), ("Branch", emulator::DEV_BRANCH)]);
                 fill(

@@ -137,6 +137,7 @@ impl ClientDirs {
 
 // ---------------------------------------------------------------------------------------------------------------
 
+use crate::git_clone;
 use crate::script::{self, fill, ScriptValues};
 use crate::server::{shell_quote, Log, Result, Server};
 use crate::web_access::{self, WebAccessSettings};
@@ -403,7 +404,16 @@ trap 'rm -rf "$examples"' EXIT
 branch={{Branch}}
 [ -n "$branch" ] || branch=$(git -C "$o" rev-parse --abbrev-ref HEAD 2>/dev/null)
 echo "> The newest configuration examples of Octane's $branch branch (git fetch; the code on the server is not changed)"
-if git -C "$o" fetch -q origin "$branch" >/dev/null 2>&1 \
+# A clone made before Octane UI moved fetches from the new address: the old repository still has its old branches.
+from=$(git -C "$o" config --get remote.origin.url 2>/dev/null | tr 'A-Z' 'a-z')
+case "${from%.git}" in
+{{Moved}}
+  *) from=origin ;;
+esac
+# The branch as that remote writes it ("dev" there, "Dev" in the old one).
+b=$(timeout 30 git -C "$o" ls-remote --heads "$from" 2>/dev/null | sed 's#.*refs/heads/##' | grep -ix "$branch" | head -1)
+[ -z "$b" ] || branch=$b
+if git -C "$o" fetch -q "$from" "+refs/heads/$branch:refs/remotes/origin/$branch" >/dev/null 2>&1 \
    && git -C "$o" archive "origin/$branch" public/configuration 2>/dev/null | tar -x -C "$examples" --strip-components=2 --wildcards '*example*' 2>/dev/null; then
   echo "  $(find "$examples" -type f | wc -l) example files"
 else
@@ -435,7 +445,7 @@ pub async fn serve_configuration(server: &dyn Server, log: Log<'_>) -> Result<()
 /// hotel's files lack, with the rest of the configuration step (URLs, missing files), and makes them live in
 /// dist/configuration. The hotel's own values stay.
 pub async fn sync_configuration(server: &dyn Server, site: &WebAccessSettings, branch: Option<&str>, log: Log<'_>) -> Result<()> {
-    let fetch = fill(FETCH_EXAMPLES, &[("Octane", &shell_quote(&octane())), ("Branch", &shell_quote(branch.unwrap_or("")))]);
+    let fetch = fill(FETCH_EXAMPLES, &[("Octane", &shell_quote(&octane())), ("Branch", &shell_quote(branch.unwrap_or(""))), ("Moved", &git_clone::moved_addresses())]);
     let copy = fill(COPY_TO_DIST, &[("ConfigurationDirectory", &configuration_directory()), ("Dist", &dist())]);
     let body = format!("{fetch}\n{}\n{copy}", configure_body(site, false, "$examples"));
     script::run(server, &script::with_prelude(&body), log, "Syncing the Octane configuration failed", None).await

@@ -46,7 +46,7 @@ const ACHIEVEMENTS: TableSpec = TableSpec {
         int("level", n("Level"), 1, 1000, "1"),
         int("progress_needed", n("Progress needed"), 1, MAX_INT, "1"),
         int("reward_amount", n("Reward amount"), 0, MAX_INT, "100"),
-        int("reward_type", n("Reward currency type"), 0, 1000, "0"),
+        int("reward_type", n("Reward currency type"), -1, 1000, "0"),
         int("points", n("Achievement score"), 0, MAX_INT, "10"),
         int("state", n("State"), 0, 4, "1"),
         int("display_method", n("Display method"), 0, 100, "0"),
@@ -90,7 +90,7 @@ const QUESTS: TableSpec = TableSpec {
         text_field("goal_type", n("Goal"), 32, "place_item"),
         text_field("goal_data", n("Goal data"), 255, ""),
         int("goal_count", n("Times"), 1, MAX_INT, "1"),
-        int("reward_type", n("Reward currency type"), 0, 1000, "0"),
+        int("reward_type", n("Reward currency type"), -1, 1000, "0"),
         int("reward_amount", n("Reward amount"), 0, MAX_INT, "0"),
         text_field("reward_badge", n("Reward badge"), 32, ""),
         flag("easy", n("Easy"), "1"),
@@ -1782,6 +1782,17 @@ mod tests {
         assert_eq!(Kind::Questions.problem(&question, &[], None), None);
         question.values[5] = "Yes".into();
         assert!(Kind::Questions.problem(&question, &[], None).is_some());
+    }
+
+    #[test]
+    fn quests_and_achievements_can_reward_credits() {
+        // Octane-Emulator's currency -1 is credits (Currency::CREDITS); below that there is none.
+        for spec in [QUESTS, ACHIEVEMENTS] {
+            let field = spec.fields.iter().find(|f| f.column == "reward_type").unwrap();
+            assert_eq!(content_admin::field_problem(field, "-1"), None, "{}", spec.table);
+            assert_eq!(content_admin::field_problem(field, "5"), None, "{}", spec.table);
+            assert!(content_admin::field_problem(field, "-2").is_some(), "{}", spec.table);
+        }
     }
 
     #[test]

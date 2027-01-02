@@ -331,16 +331,27 @@ pub fn classify(facts: &Facts) -> Vec<Line> {
         }
     }
     if facts.mariadb != Service::Missing {
+        // Where the backups are, and which one is the newest: the folder is the server profile's backup folder.
+        let folder = facts.backup_folder.as_deref().unwrap_or("?");
+        let newest = |text: String| match &facts.backup_file {
+            Some(file) => format!("{text} {}", tf("Newest: {folder}/{file}", &[("folder", folder), ("file", file)])),
+            None => text,
+        };
         match facts.backup_age_days {
-            None => lines.push(line(Status::Warning, t("Database backup"), t("No backup of the hotel database yet.").into(), Some(Fix::BackupDatabase))),
+            None => lines.push(line(
+                Status::Warning,
+                t("Database backup"),
+                tf("No backup of the hotel database yet in {folder}.", &[("folder", folder)]),
+                Some(Fix::BackupDatabase),
+            )),
             Some(days) if days > 7 => lines.push(line(
                 Status::Warning,
                 t("Database backup"),
-                tf("The newest backup is {days} days old.", &[("days", &days.to_string())]),
+                newest(tf("The newest backup is {days} days old.", &[("days", &days.to_string())])),
                 Some(Fix::BackupDatabase),
             )),
-            Some(0) => lines.push(line(Status::Ok, t("Database backup"), t("The newest backup is from today.").into(), None)),
-            Some(days) => lines.push(line(Status::Ok, t("Database backup"), tf("The newest backup is {days} days old.", &[("days", &days.to_string())]), None)),
+            Some(0) => lines.push(line(Status::Ok, t("Database backup"), newest(t("The newest backup is from today.").into()), None)),
+            Some(days) => lines.push(line(Status::Ok, t("Database backup"), newest(tf("The newest backup is {days} days old.", &[("days", &days.to_string())])), None)),
         }
     }
     match facts.octane_old_names {
@@ -614,6 +625,15 @@ mod tests {
         // Polaris: the client's side only.
         assert_eq!(check("camera_client=upload\n"), Some((Status::Ok, None)));
         assert_eq!(check("camera_emulator=server\ncamera_assets=1\n"), Some((Status::Ok, None)));
+    }
+
+    #[test]
+    fn the_backup_line_names_the_folder_and_the_newest_file() {
+        let backup = |output: &str| classify(&facts(output)).into_iter().find(|l| l.title == "Database backup").unwrap().detail;
+        let old = backup("mariadb=active\nbackup_folder=/var/backups/all-in-1\nbackup_age=10\nbackup_file=hotel-20261223-031500.sql.gz\n");
+        assert!(old.contains("10 days old") && old.contains("/var/backups/all-in-1/hotel-20261223-031500.sql.gz"), "{old}");
+        let none = backup("mariadb=active\nbackup_folder=/var/backups/all-in-1\n");
+        assert!(none.contains("in /var/backups/all-in-1"), "{none}");
     }
 
     #[test]

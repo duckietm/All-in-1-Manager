@@ -61,6 +61,10 @@ pub struct Facts {
     pub certificate_days: Option<i64>,
     /// Days since the newest database backup in the backup folder; None when there is none.
     pub backup_age_days: Option<i64>,
+    /// The folder the backups are looked for in.
+    pub backup_folder: Option<String>,
+    /// The newest backup's file name; None when there is none.
+    pub backup_file: Option<String>,
     pub updates: Option<u32>,
     pub security_updates: Option<u32>,
     pub reboot_required: bool,
@@ -150,8 +154,12 @@ if [ -f "$env" ] && grep -q '^SCHEME=https' "$env"; then
   end=$(echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$address" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
   [ -n "$end" ] && echo "cert_days=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))"
 fi
-newest=$(find {{Backups}} -maxdepth 1 -name '*.sql.gz' -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1)
-[ -n "$newest" ] && echo "backup_age=$(( ($(date +%s) - newest) / 86400 ))"
+echo "backup_folder="{{Backups}}
+newest=$(find {{Backups}} -maxdepth 1 -name '*.sql.gz' -printf '%T@ %f\n' 2>/dev/null | sort -n | tail -1)
+if [ -n "$newest" ]; then
+  echo "backup_age=$(( ($(date +%s) - ${newest%%.*}) / 86400 ))"
+  echo "backup_file=${newest#* }"
+fi
 if command -v apt-get >/dev/null 2>&1; then
   pending=$(apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | grep '^Inst ')
   echo "updates=$(printf '%s\n' "$pending" | grep -c '^Inst ')"
@@ -233,6 +241,8 @@ pub fn parse(output: &str) -> Facts {
         https_address: v.string("https"),
         certificate_days: v.get("cert_days").and_then(|x| x.parse().ok()),
         backup_age_days: v.get("backup_age").and_then(|x| x.parse().ok()),
+        backup_folder: v.get("backup_folder").map(str::trim).filter(|x| !x.is_empty()).map(str::to_string),
+        backup_file: v.get("backup_file").map(str::trim).filter(|x| !x.is_empty()).map(str::to_string),
         updates: v.get("updates").and_then(|x| x.parse().ok()),
         security_updates: v.get("security").and_then(|x| x.parse().ok()),
         reboot_required: v.yes("reboot"),

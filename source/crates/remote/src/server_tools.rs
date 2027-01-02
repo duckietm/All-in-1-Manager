@@ -57,7 +57,7 @@ pub async fn update_image(
 // ---------------------------------------------------------------------------------------------------------------
 
 use crate::script::{self, fill};
-use crate::server::{shell_quote, ServerError};
+use crate::server::shell_quote;
 use crate::{atom_cms, crowdsec, emulator, hotel_site, web_access};
 
 /// HardenInstaller.UfwLog (not exported by harden.rs).
@@ -365,31 +365,6 @@ pub async fn update_system(server: &dyn Server, log: Log<'_>) -> Result<bool> {
     Ok(result.yes("REBOOT"))
 }
 
-const EMULATOR_VERSION: &str = r#"d={{Repository}}
-echo "commit=$(git -c safe.directory="$d" -C "$d" rev-parse --short HEAD 2>/dev/null)"
-src=$(head -1 {{Directory}}/{{SourceFile}} 2>/dev/null)
-jar=$(ls -t {{Directory}}/target/Polaris-*-jar-with-dependencies.jar {{Directory}}/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-if [ -n "$src" ]; then echo "version=${src#release }"; else echo "version=$(basename "$jar" -jar-with-dependencies.jar 2>/dev/null)"; fi"#;
-
-/// The emulator's git commit (of a Polaris clone) and its version: Octane-Emulator's release or dev build, else the
-/// version of Polaris' built JAR.
-pub async fn emulator_version(server: &dyn Server) -> Result<(Option<String>, Option<String>)> {
-    let command = fill(
-        EMULATOR_VERSION,
-        &[("Repository", &emulator::repository()), ("Directory", &emulator::directory()), ("SourceFile", emulator::SOURCE_FILE)],
-    );
-    let values = script::ScriptValues::parse(&server.run_as_root(&command).await?.output);
-    Ok((values.string("commit"), values.string("version")))
-}
-
-pub async fn java_home(server: &dyn Server) -> Result<String> {
-    let java = server.run_as_root(emulator::FIND_JAVA).await?.output.trim().to_string();
-    if java.is_empty() {
-        return Err(ServerError("JDK 25 is not installed. Run the Emulator step first.".into()).into());
-    }
-    Ok(java)
-}
-
 /// Gives the emulator account its repository back after a git pull as root.
 pub async fn fix_emulator_owner(server: &dyn Server, log: Log<'_>) -> Result<()> {
     let body = format!("chown -R {}:www-data {}\n", emulator::account(), emulator::repository());
@@ -430,7 +405,7 @@ pub fn debug_log_sources() -> Vec<DebugLogSource> {
     vec![
         source(
             "Emulator",
-            format!("{logs}/emulator.log: what Polaris prints (startup, errors, wired, players)"),
+            format!("{logs}/emulator.log: what the emulator prints (startup, errors, wired, players)"),
             format!("{logs}/emulator.log"),
             format!("tail -n 200 -F {logs}/emulator.log"),
         ),

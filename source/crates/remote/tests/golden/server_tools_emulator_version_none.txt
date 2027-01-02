@@ -1,7 +1,0 @@
-=== root
-d=/var/www/emulator
-echo "commit=$(git -c safe.directory="$d" -C "$d" rev-parse --short HEAD 2>/dev/null)"
-src=$(head -1 /var/www/emulator/Emulator/octane-emulator.source 2>/dev/null)
-jar=$(ls -t /var/www/emulator/Emulator/target/Polaris-*-jar-with-dependencies.jar /var/www/emulator/Emulator/target/Habbo-*-jar-with-dependencies.jar 2>/dev/null | head -1)
-if [ -n "$src" ]; then echo "version=${src#release }"; else echo "version=$(basename "$jar" -jar-with-dependencies.jar 2>/dev/null)"; fi
-result: -|-

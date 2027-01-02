@@ -109,34 +109,6 @@ async fn server_tools_updates() {
         Ok(())
     })
     .await;
-    check(
-        "server_tools_emulator_version",
-        reply(0, "commit=a1b2c3d\nversion=Polaris-4.2.0\njava=/usr/lib/jvm/java-25-openjdk-amd64\n", ""),
-        |s| async move {
-            let (commit, version) = server_tools::emulator_version(&*s).await?;
-            result(&s, &format!("{}|{}", n(commit), n(version)));
-            Ok(())
-        },
-    )
-    .await;
-    check("server_tools_emulator_version_none", None, |s| async move {
-        let (commit, version) = server_tools::emulator_version(&*s).await?;
-        result(&s, &format!("{}|{}", n(commit), n(version)));
-        Ok(())
-    })
-    .await;
-    check("server_tools_java_home", reply(0, "/usr/lib/jvm/java-25-openjdk-amd64\n", ""), |s| async move {
-        let java = server_tools::java_home(&*s).await?;
-        result(&s, &java);
-        Ok(())
-    })
-    .await;
-    check("server_tools_java_home_missing", None, |s| async move {
-        let java = server_tools::java_home(&*s).await?;
-        result(&s, &java);
-        Ok(())
-    })
-    .await;
     check("server_tools_fix_emulator_owner", None, |s| async move { server_tools::fix_emulator_owner(&*s, &log).await }).await;
 }
 

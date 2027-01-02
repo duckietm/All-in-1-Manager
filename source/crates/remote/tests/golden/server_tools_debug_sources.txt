@@ -1,5 +1,5 @@
 ### Emulator
-/var/log/emu/emulator.log: what Polaris prints (startup, errors, wired, players)
+/var/log/emu/emulator.log: what the emulator prints (startup, errors, wired, players)
 /var/log/emu/emulator.log
 setsid bash -c 'tail -n 200 -F /var/log/emu/emulator.log' &
 follower=$!

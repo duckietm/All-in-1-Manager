@@ -550,7 +550,7 @@ async fn import_plus(job: &Job) -> Result<()> {
             t("Import Plus database"),
             t("What should come from the Plus database?"),
             &tf(
-                "{file} ({size}) is converted to Polaris: furniture Polaris already has keeps its id and settings, the rest is added with the matching Polaris interaction. A safety backup is made first, and the emulator is stopped during the import.",
+                "{file} ({size}) is converted for the hotel: furniture the hotel already has keeps its id and settings, the rest is added with the matching interaction. A safety backup is made first, and the emulator is stopped during the import.",
                 &[("file", &name), ("size", &size(bytes))],
             ),
             None,
@@ -574,7 +574,7 @@ async fn import_plus(job: &Job) -> Result<()> {
 
     let server = job.server();
     let directory = server_tools::backup_directory();
-    let run = job.start_run(&[n("Upload to the server"), n("Safety backup, convert to Polaris, start the emulator")]);
+    let run = job.start_run(&[n("Upload to the server"), n("Safety backup, convert for the hotel, start the emulator")]);
     let log = run.logger();
     let remote = format!("{directory}/plus-import-{}{}", config_dir::timestamp(), dump_extension(&local));
     server.run_as_root(&format!("install -d -m 700 {directory}")).await?;
@@ -983,7 +983,7 @@ async fn fix_visitor_ips(job: &Job) -> Result<()> {
             ResultKind::Warning,
             t("The hotel is set up without Cloudflare"),
             &tf(
-                "Without Cloudflare, Traefik writes every visitor's address itself and Polaris and NGINX already read it. If {address} is behind Cloudflare (the orange cloud in Cloudflare's DNS), run Install New Server → Web access again with Cloudflare on: then Traefik, NGINX and Polaris trust Cloudflare's ranges and see the players' real IP.",
+                "Without Cloudflare, Traefik writes every visitor's address itself and the emulator and NGINX already read it. If {address} is behind Cloudflare (the orange cloud in Cloudflare's DNS), run Install New Server → Web access again with Cloudflare on: then Traefik, NGINX and the emulator trust Cloudflare's ranges and see the players' real IP.",
                 &[("address", &site.address)],
             ),
         );
@@ -993,7 +993,7 @@ async fn fix_visitor_ips(job: &Job) -> Result<()> {
         .confirm(
             t("Fix the visitor IPs?"),
             &tf(
-                "Polaris, NGINX and Traefik get Cloudflare's current IP ranges, so they read the player's address past Cloudflare. The emulator restarts when its setting changes (everyone is disconnected for a moment), and Traefik when its list changes. A weekly refresh ({script}, Sunday 04:00) keeps the ranges current.",
+                "The emulator, NGINX and Traefik get Cloudflare's current IP ranges, so they read the player's address past Cloudflare. The emulator restarts when its setting changes (everyone is disconnected for a moment), and Traefik when its list changes. A weekly refresh ({script}, Sunday 04:00) keeps the ranges current.",
                 &[("script", web_access::CLOUDFLARE_REFRESH_SCRIPT)],
             ),
             t("Fix the visitor IPs"),
@@ -1002,7 +1002,7 @@ async fn fix_visitor_ips(job: &Job) -> Result<()> {
     {
         return Ok(());
     }
-    let run = job.start_run(&[n("Polaris: trust Cloudflare's ranges"), n("NGINX: real IP past Cloudflare"), n("Weekly refresh, Traefik")]);
+    let run = job.start_run(&[n("Emulator: trust Cloudflare's ranges"), n("NGINX: real IP past Cloudflare"), n("Weekly refresh, Traefik")]);
     let log = run.logger();
     let polaris = web_access::configure_polaris(server, &site, &log).await?;
     run.done(if polaris { "ws.ip.header.trusted" } else { t("emulator not set up yet") });
@@ -1014,7 +1014,7 @@ async fn fix_visitor_ips(job: &Job) -> Result<()> {
         ResultKind::Success,
         t("The players' real IP is passed on"),
         &tf(
-            "Polaris logs \"logged in from IP <the player>\" from the next login; NGINX's access log shows the visitor too (Debug → NGINX access). The ranges are refreshed every Sunday at 04:00 ({script}, output in /var/log/cf-refresh.log).",
+            "The emulator sees the player's own address from the next login (the users' IP, IP bans); NGINX's access log shows the visitor too (Debug → NGINX access). The ranges are refreshed every Sunday at 04:00 ({script}, output in /var/log/cf-refresh.log).",
             &[("script", web_access::CLOUDFLARE_REFRESH_SCRIPT)],
         ),
     );

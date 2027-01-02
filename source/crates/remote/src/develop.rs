@@ -227,11 +227,38 @@ else
   [ -n "$origin" ] && g -C "$dst" remote set-url origin "$origin"
   echo "  $(g -C "$dst" log -1 --format='%h %s')${origin:+, origin $origin}"
 fi
+# A repository that moved: the dev clone pulls from its new address (the old one still answers, with its old
+# branches), its branch following the new remote's of the same name ("Dev" there, "dev" here). Its files stay;
+# the next git pull brings the new commits.
+o=$(g -C "$dst" remote get-url origin 2>/dev/null | tr 'A-Z' 'a-z')
+case "${o%.git}" in
+{{Moved}}
+  *) from= ;;
+esac
+# Moved only once the new address answered, so a run that could not reach it tries again the next time.
+if [ -n "$from" ]; then
+  echo "> $dst: git fetch $from  (the repository moved)"
+  if timeout 60 git -c safe.directory='*' -C "$dst" fetch -q --prune "$from" '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null; then
+    g -C "$dst" remote set-url origin "$from"
+    echo "  git remote set-url origin $from"
+    now=$(g -C "$dst" rev-parse --abbrev-ref HEAD)
+    up=$(g -C "$dst" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin | grep -ix "$now" | head -1)
+    if [ -n "$up" ]; then
+      g -C "$dst" branch -q --set-upstream-to "origin/$up"
+      echo "  $now follows origin/$up: $(g -C "$dst" rev-list --count "HEAD..origin/$up") new commit(s) for a git pull"
+    fi
+  else
+    echo "  It could not be reached now: the dev clone keeps its old address until the next time."
+  fi
+fi
 {{owner}}"#;
 
 async fn clone(server: &dyn Server, source: &str, target: &str, owner: &str, log: Log<'_>) -> Result<()> {
     let owner = if owner.is_empty() { String::new() } else { format!("chown -R {owner} \"$dst\"") };
-    let body = fill(CLONE, &[("source", &shell_quote(source)), ("target", &shell_quote(target)), ("Root", ROOT), ("owner", &owner)]);
+    let body = fill(
+        CLONE,
+        &[("source", &shell_quote(source)), ("target", &shell_quote(target)), ("Root", ROOT), ("owner", &owner), ("Moved", &crate::git_clone::moved_addresses())],
+    );
     script::run(server, &script::with_prelude(&body), log, &format!("Cloning {source} to {target} failed"), None).await
 }
 
